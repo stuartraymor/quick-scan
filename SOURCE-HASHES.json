@@ -1374,7 +1374,7 @@
   "scripts/e2e-thickness.mjs": "f18e272e31de04715ba4a49a1ca56c0d39b39a372c58fe8789db1dcdacbadf46",
   "scripts/e2e-torus.mjs": "f11e43972438c57719fd32adf2a5451a03b056621f1de12559b76d4e6e941b9a",
   "scripts/e2e-touch.mjs": "5fca8dd6f45842352ac5132ef157a30b4e490cce12ffe6cb6c4b284219fde09e",
-  "scripts/e2e-units.mjs": "9e97b16fa6bb165550ad0b339d201d1416178d879be3837e0cbc95d32fdad158",
+  "scripts/e2e-units.mjs": "3eea6acf711a3100d562c447db1f2ffe76aa2cc6eaf7f6fe08dcd33981268244",
   "scripts/e2e-volume.mjs": "dde8a8ae7097d2f90701274979e1c37c30f11f6ce87158d427820005affca163",
   "scripts/edge-lab/README.md": "7d613ccfba923ed4ed40f3921b93513835a7e9fdb746ad021c076a203d901890",
   "scripts/edge-lab/bench.ts": "b3150e71c8ab3de76f4bdede678e03bb56abc8333c830da114c80ad9983adc69",

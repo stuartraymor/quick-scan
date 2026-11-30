@@ -15,7 +15,6 @@ import { join } from 'node:path'
 import { writeBinarySTL } from 'meshstep'
 import {
   awaitDownload,
-  canvasRect,
   check,
   click,
   downloadsTo,
@@ -28,7 +27,6 @@ import {
   shotPath,
   sleep,
   withSettings,
-  startFit,
   setUnits,
 } from './e2e-lib.mjs'
 
@@ -107,28 +105,29 @@ check(
 )
 
 await loadScan(page, STL, { settle: 600 })
-const rect = await canvasRect(page)
-
-// ---- a cylinder fitted: its row reads in inches ---------------------------------
-let fitted = null
-for (const [fx, fy] of [[0.5, 0.5], [0.5, 0.62], [0.5, 0.38], [0.62, 0.5], [0.38, 0.5]]) {
-  await startFit(page, 'cylinder')
-  await page.mouse.click(rect.x + rect.w * fx, rect.y + rect.h * fy)
-  await sleep(350)
-  const ready = await page
-    .waitForSelector('[data-test="create-element"]:not([disabled])', { timeout: 4_000 })
-    .then(() => true)
-    .catch(() => false)
-  if (ready) {
-    await click(page, '[data-test="create-element"]')
-    await sleep(250)
-    await click(page, '[data-test="cancel-draft"]').catch(() => {})
-    const rows = await rowTexts(page)
-    fitted = rows[rows.length - 1]
-    break
-  }
-  await click(page, '[data-test="cancel-draft"]').catch(() => {})
-}
+// Fit a point on the cylinder wall that faces the camera. Construct's
+// Cylinder command creates from construction inputs, not marked scan faces.
+await click(page, '[data-test="ribbon-extract-primitives"]')
+const point = await page.evaluate((radius) => {
+  const scene = window.__scanruler.scene()
+  const scan = scene.marking.ctx.mesh()
+  const camera = scene.viewLink().camera
+  const towardCamera = scan.worldToLocal(camera.position.clone())
+  towardCamera.z = 0
+  towardCamera.normalize().multiplyScalar(radius)
+  towardCamera.z = 20
+  const projected = scan.localToWorld(towardCamera).project(camera)
+  const rect = document.querySelector('.viewport canvas').getBoundingClientRect()
+  return { x: rect.x + (projected.x + 1) * rect.width / 2, y: rect.y + (1 - projected.y) * rect.height / 2 }
+}, R)
+await page.mouse.click(point.x, point.y)
+await click(page, '[data-test="extract-type-cylinder"]')
+await click(page, '[data-test="extract-create-stay"]:not([disabled])')
+await click(page, '[data-test="extract-close"]')
+const inspectorButton = await page.$('[data-test="show-tool-inspector"]')
+if (inspectorButton && await inspectorButton.isVisible()) await inspectorButton.click()
+const rows = await rowTexts(page)
+const fitted = rows.at(-1)
 if (!fitted) {
   fail('no cylinder was fitted')
   await finish(browser, consoleErrors)
@@ -206,7 +205,7 @@ await setUnits(page, 'mm')
 await sleep(300)
 const row = (await texts('[data-test="dimension-row"]'))[0] ?? ''
 console.log('dimension row in mm:', row)
-check(/40\.0\d\d\s*mm/i.test(row) && !saysIn(row), 'in millimetres the row reads 40 mm again')
+check(Math.abs(figure(row) - 2 * R) < 0.002 && saysMm(row) && !saysIn(row), 'in millimetres the measured diameter reads 40 mm again')
 const after = await page.evaluate(async () => {
   const { useStore } = await import('/src/state/store.ts')
   const d = useStore.getState().dimensions.at(-1)
