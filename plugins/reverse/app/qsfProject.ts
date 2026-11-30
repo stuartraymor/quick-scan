@@ -19,7 +19,7 @@ import { decodeQsfSurface } from '../core/qsfSurface'
 import { decodeQsfFitSurface } from '../core/qsfFitSurface'
 import { DEFAULT_SURFACE_FIT } from '../core/surfaceFit'
 import type { Feature, SketchFeature } from '../core/features'
-import { splineAnchor, type AnchorAt, type Sketch, type SketchEntity } from '../core/sketch'
+import { arcPoint, arcThrough, splineAnchor, type AnchorAt, type Sketch, type SketchEntity } from '../core/sketch'
 import { findRegions } from '../core/regions'
 import { PART_VERSION, featureToJson, validateFeatureJson, type ReversePart } from './projectSection'
 
@@ -64,7 +64,14 @@ export interface QsfInspection {
 export class QsfProjectUnsupportedError extends Error {
   constructor(readonly report: QsfInspection) {
     const failures = report.records.filter(r => !r.supported)
-    super(`QSF project cannot be opened without losing editable data: ${failures.slice(0, 8).map(r => `record ${r.index} (type ${r.type}): ${(r.reason ?? 'Unsupported data').slice(0, 180)}`).join('; ') || 'Exactly one supported scan is required'}${failures.length > 8 ? `; and ${failures.length - 8} more unsupported records` : ''}. The current project was not changed.`)
+    // Say first what a person can act on: a project saved with no scan (CAD
+    // bodies alone), or with a scan Quick Scan cannot read, before the
+    // record-by-record detail.
+    const scans = report.records.filter(r => r.type === 4)
+    const lead = scans.length === 0
+      ? `${report.name} holds no scan mesh — QuickSurface saved it with ${report.records.some(r => r.type === 24) ? 'CAD bodies' : 'objects'} only, and Quick Scan opens a QuickSurface project through its scan. `
+      : !scans.some(r => r.supported) ? `The scan in ${report.name} is saved in a form Quick Scan cannot read yet. ` : ''
+    super(`${lead}QSF project cannot be opened without losing editable data: ${failures.slice(0, 8).map(r => `record ${r.index} (type ${r.type}): ${(r.reason ?? 'Unsupported data').slice(0, 180)}`).join('; ') || 'Exactly one supported scan is required'}${failures.length > 8 ? `; and ${failures.length - 8} more unsupported records` : ''}. The current project was not changed.`)
   }
 }
 const guid = (r: QsfRecord) => Array.from(r.bytes.subarray(12, 28), b => b.toString(16).padStart(2, '0')).join('')
@@ -93,17 +100,28 @@ function verifiedObjectHeader(r: QsfRecord) {
  *  the right way holds on it to rounding. One that does not hold, or whose
  *  pieces are not lines and circles as read, is left out (and said): read
  *  the wrong way it would move the drawing the first time it is solved. */
-function nativeConstraint(c: ReturnType<typeof decodeQsfSketch>['constraints'][number], entities: SketchEntity[], id: number): Sketch['constraints'][number] | null {
+function nativeConstraint(c: ReturnType<typeof decodeQsfSketch>['constraints'][number], entities: SketchEntity[], id: number, nativeStartIsA: ReadonlyMap<number, boolean> = new Map()): Sketch['constraints'][number] | null {
   const [ea, eb] = c.entityIndices.map(i => entities[i])
   const [pa, pb] = c.pointIndices
-  const size = Math.max(1, ...entities.flatMap(e => e.kind === 'line' ? [...e.a, ...e.b].map(Math.abs) : e.kind === 'circle' ? [...e.c.map(Math.abs), e.r] : []))
+  const size = Math.max(1, ...entities.flatMap(e => e.kind === 'line' ? [...e.a, ...e.b].map(Math.abs) : e.kind === 'circle' || e.kind === 'arc' ? [...e.c.map(Math.abs), e.r] : []))
   const tol = 1e-6 * size
+  // An arc's native start (selector 0) or end (2) as Quick Scan's anchor:
+  // its 'a' runs counter-clockwise to 'b', so a native clockwise arc has
+  // the two the other way round.
+  const arcEnd = (e: SketchEntity, at: number): AnchorAt | null => {
+    if (e.kind !== 'arc' || (at !== 0 && at !== 2)) return null
+    const startIsA = nativeStartIsA.get(e.id) ?? true
+    return (at === 0) === startIsA ? 'a' : 'b'
+  }
   // A point as the native point selector names it: a line's start (0) or
-  // end (1), a spline's control point by its index (0 and the last are its
-  // ends — a clamped curve passes through both).
-  const end = (e: SketchEntity | undefined, at: number): [number, number] | null =>
-    e?.kind === 'line' ? (at === 0 ? e.a : at === 1 ? e.b : null) : e?.kind === 'spline' && e.controlKnots ? (e.pts[at] ?? null) : null
-  const anchor = (e: SketchEntity, n: number): AnchorAt => e.kind === 'spline' ? splineAnchor(e, n) : n === 0 ? 'a' : 'b'
+  // end (1), an arc's start (0) or end (2), a spline's control point by its
+  // index (0 and the last are its ends — a clamped curve passes through both).
+  const end = (e: SketchEntity | undefined, at: number): [number, number] | null => {
+    if (e?.kind === 'line') return at === 0 ? e.a : at === 1 ? e.b : null
+    if (e?.kind === 'arc') { const k = arcEnd(e, at); return k ? arcPoint(e, k === 'a' ? e.start : e.start + e.sweep) : null }
+    return e?.kind === 'spline' && e.controlKnots ? (e.pts[at] ?? null) : null
+  }
+  const anchor = (e: SketchEntity, n: number): AnchorAt => e.kind === 'spline' ? splineAnchor(e, n) : e.kind === 'arc' ? arcEnd(e, n)! : n === 0 ? 'a' : 'b'
   switch (c.semantic) {
     case 'coincident': {
       const p = end(ea, pa), q = end(eb, pb)
@@ -132,9 +150,26 @@ function nativeConstraint(c: ReturnType<typeof decodeQsfSketch>['constraints'][n
       if (!(len > 0) || Math.abs((p[0] - eb.a[0]) * dy - (p[1] - eb.a[1]) * dx) / len > tol) return null
       return { id, kind: 'pointOn', p: { entity: ea.id, at: anchor(ea, pa) }, on: { line: eb.id } }
     }
+    case 'tangent': {
+      // An arc and a line at a shared end: tangent there, the line square to
+      // the arc's radius at that point — read only where the drawing is.
+      const arc = ea?.kind === 'arc' ? ea : eb?.kind === 'arc' ? eb : null
+      const line = ea?.kind === 'line' ? ea : eb?.kind === 'line' ? eb : null
+      if (!arc || !line) return null
+      const p = end(ea, pa), q = end(eb, pb)
+      if (!p || !q || Math.hypot(p[0] - q[0], p[1] - q[1]) > tol) return null
+      const [dx, dy] = [line.b[0] - line.a[0], line.b[1] - line.a[1]], len = Math.hypot(dx, dy)
+      if (!(len > 0)) return null
+      const off = Math.abs((arc.c[0] - line.a[0]) * dy - (arc.c[1] - line.a[1]) * dx) / len
+      if (Math.abs(off - arc.r) > tol) return null
+      // Line first, arc second, as Quick Scan's own fillets keep it.
+      return { id, kind: 'tangent', a: line.id, b: arc.id }
+    }
     case 'radius': {
-      if (ea?.kind !== 'circle' || !(c.value > 0) || Math.abs(ea.r - c.value) > tol) return null
-      return { id, kind: 'diameter', entity: ea.id, value: 2 * c.value }
+      // QUICKSURFACE keeps the radius for both; a circle's is shown as its
+      // diameter, an arc's (a rounded corner, as Auto Fillet makes) as R.
+      if ((ea?.kind !== 'circle' && ea?.kind !== 'arc') || !(c.value > 0) || Math.abs(ea.r - c.value) > tol) return null
+      return ea.kind === 'arc' ? { id, kind: 'radius', entity: ea.id, value: c.value } : { id, kind: 'diameter', entity: ea.id, value: 2 * c.value }
     }
     default:
       return null
@@ -142,7 +177,7 @@ function nativeConstraint(c: ReturnType<typeof decodeQsfSketch>['constraints'][n
 }
 
 function sketchFeature(s: ReturnType<typeof decodeQsfSketch>, id: number, dropped: string[] = []): SketchFeature {
-  if (s.entities.some(e => e.kind === 'arc')) throw Error(s.limitations.join('; ') || 'Unverified sketch settings')
+  if (s.limitations.includes('Arc points and circle disagree')) throw Error('Arc points and circle disagree')
   const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
   const same = (a: readonly number[], b: readonly number[]) => a.every((x, i) => Math.abs(x - b[i]) <= 1e-12)
   // A sketch on a tilted plane: the frame's columns are its x, y and normal
@@ -155,6 +190,7 @@ function sketchFeature(s: ReturnType<typeof decodeQsfSketch>, id: number, droppe
   if (s.entities.some(e => !same(e.transform, identity) && !same(e.transform, s.frame.transform))) throw Error('Entity-local transform is not verified')
   const { origin, normal, basisU, basisV } = s.frame
   const frame = { origin, normal, basisU, basisV }
+  const nativeStartIsA = new Map<number, boolean>()
   if (!s.frame.supported) {
     const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
     const cross = [basisU[1] * basisV[2] - basisU[2] * basisV[1], basisU[2] * basisV[0] - basisU[0] * basisV[2], basisU[0] * basisV[1] - basisU[1] * basisV[0]]
@@ -171,6 +207,21 @@ function sketchFeature(s: ReturnType<typeof decodeQsfSketch>, id: number, droppe
       if (Math.abs(e.center[2]) > 1e-9) throw Error('Nonplanar sketch circle')
       return { id: i + 1, kind: 'circle', c: [e.center[0], e.center[1]], r: e.radius }
     }
+    if (e.kind === 'arc' && e.center && e.radius) {
+      // From its start through its stored point to its end: Quick Scan's
+      // arcs run counter-clockwise, so a native clockwise arc starts at its
+      // native end (nativeStartIsA says which anchor the native start is).
+      if ([2, 5, 8].some(k => Math.abs(e.points[k]) > 1e-9) || Math.abs(e.center[2]) > 1e-9) throw Error('Nonplanar sketch arc')
+      const arc = arcThrough([e.points[0], e.points[1]], [e.points[3], e.points[4]], [e.points[6], e.points[7]])
+      const tol = 1e-6 * Math.max(1, e.radius)
+      if (!arc || Math.abs(arc.r - e.radius) > tol || Math.hypot(arc.c[0] - e.center[0], arc.c[1] - e.center[1]) > tol) throw Error('Arc points and circle disagree')
+      nativeStartIsA.set(i + 1, arc.startsAtP)
+      // The through-point stays where QUICKSURFACE kept it (the midpoint on
+      // an Auto Fillet arc, elsewhere on one drawn by three points).
+      const two = 2 * Math.PI, through = Math.atan2(e.points[7] - e.center[1], e.points[6] - e.center[0])
+      const gripT = (((through - arc.start) % two + two) % two) / arc.sweep
+      return { id: i + 1, kind: 'arc', c: [e.center[0], e.center[1]], r: e.radius, start: arc.start, sweep: arc.sweep, ...(Math.abs(gripT - 0.5) > 1e-9 && gripT > 0 && gripT < 1 ? { gripT } : {}) }
+    }
     if (e.kind === 'spline' && e.poles && e.knots) {
       // QUICKSURFACE's fitted curve as Quick Scan's own control-point
       // spline: the same poles, the same uniform clamped cubic knots.
@@ -186,7 +237,7 @@ function sketchFeature(s: ReturnType<typeof decodeQsfSketch>, id: number, droppe
   if (flagged) dropped.push(`${s.name}: a QuickSurface setting on ${flagged === 1 ? 'one piece' : `${flagged} pieces`}, not read yet (the pieces come across as drawn)`)
   const constraints: Sketch['constraints'] = []
   for (const c of s.constraints) {
-    const made = nativeConstraint(c, entities, entities.length + constraints.length + 1)
+    const made = nativeConstraint(c, entities, entities.length + constraints.length + 1, nativeStartIsA)
     if (made) constraints.push(made)
     else dropped.push(c.semantic === 'other' ? `${s.name}: a relation of a kind not read yet (native type ${c.nativeType})` : `${s.name}: a ${c.semantic} relation`)
   }

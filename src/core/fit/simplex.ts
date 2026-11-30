@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-/** Nelderâ€“Mead search for a nonnegative geometric residual. Each coordinate
+/** Nelder–Mead search for a nonnegative geometric residual. Each coordinate
  *  starts on its lower-cost side. The evaluation budget covers complete search
  *  steps after initialization. */
 export function minimizeSimplex(

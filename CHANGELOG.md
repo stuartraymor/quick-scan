@@ -1,3 +1,19 @@
+## Quick Scan 1.3.67 | Drag the stacked-section arrows again
+
+With Stacked sections on in Create Sketch, the arrows on the box's lower and upper planes and the sketch plane's own green arrow follow the mouse for the whole drag again. Since 1.3.64 they moved one step and stopped. The green arrow snaps onto the middle section again.
+
+This release includes everything in 1.3.66: more QuickSurface projects open, every QuickSurface Fit Surface comes across, and bodies show on the tab a project was saved on.
+
+## Quick Scan 1.3.66 | Open more QuickSurface projects and check save, reopen and export
+
+QuickSurface sketches with arcs now open, with their tangent, radius and coincident relations. Before, these sketches were refused, and they made up over a third of native sketches. Every QuickSurface Fit Surface now opens too: those that other objects were built on, and those saved with other fitting settings or a point grid. Of the 2,669 QuickSurface projects on the test machine, 1,633 open with nothing left out, up from 1,301. A project saved with CAD bodies and no scan now says so plainly.
+
+A project saved while the Main or Elements tab was open now shows its bodies straight away, not only once the CAD tab is opened. Clicking a face of a surface body offers only the commands that work on a surface, not Shell, Delete faces or Hole, which needed a solid. The STEP export check the AI tools use no longer reports a correct file as failed when a combined body has a round hole split at export.
+
+A body imported from a STEP file without part names is called Solid 1, not "Open CASCADE STEP translator". The CAD Mirror buttons no longer show the scan Mirror's tooltip. Garbled dashes and symbols in some messages are fixed.
+
+Real projects were opened, exported to STEP, saved, reopened and saved again in the app. Every feature, body, element, panel row and file member came back as saved.
+
 ## Quick Scan 1.3.65 | Preserve Auto Fillet radii
 
 Use the continuous profile for nearly circular sections and refine the arc on its own for visibly noncircular corners. The measured plate matches in both section directions, and the elliptical corner keeps its reference radius.

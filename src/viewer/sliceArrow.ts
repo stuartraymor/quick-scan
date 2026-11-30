@@ -53,10 +53,16 @@ export class SliceArrow {
   set(spec: SliceArrowSpec | null, onOffset?: (offset: number) => void): void {
     this.onOffset = onOffset ?? null
     if (!spec || spec.normal.some((c) => !Number.isFinite(c)) || spec.origin.some((c) => !Number.isFinite(c))) {
+      // A drag in progress is not ended here: the tools take the arrow away
+      // and stand it again on every offset it reports (an effect's cleanup,
+      // then its body), and the drag goes on with the new `onOffset`. Taken
+      // away for good, it reports to nothing and ends on pointer up, which
+      // removes its listeners. 1.3.64 ended it here, and Stacked sections'
+      // arrows moved one mouse step and stopped (e2e-stack-box). dispose()
+      // still ends it.
       this.spec = null
       this.group.visible = false
-      this.finishDrag?.()
-      this.release()
+      if (!this.dragging) this.release()
       this.host.invalidate()
       return
     }

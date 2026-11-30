@@ -251,6 +251,13 @@ it('keeps a circular rim selectable between the real shoulder intersections afte
     const verify = builder.check(body.id, 0, undefined, true)?.roundTrip
     expect(verify?.problems).toEqual([])
     expect(verify?.body?.faces).toEqual([body.faces + 1, body.faces + 1])
+    // The export's own check (reverse.export.step { verify: true }) holds
+    // the file against what it was written from, the cylinder split: 1.3.65
+    // held it against the body unsplit and said it did not come back.
+    const held = builder.verifyStep([body.id], builder.exportStep([body.id]))
+    expect(held.problems).toEqual([])
+    expect(held.ok).toBe(true)
+    expect(held.bodies[0].faces).toEqual([body.faces + 1, body.faces + 1])
     const rebuilt = (await build(builder, [...features, corrected])).bodies[0]
     expect(rebuilt.topology.edges.map(edge => edge.fingerprint)).toEqual(body.topology.edges.map(edge => edge.fingerprint))
     const fallback = new Builder(kernel)

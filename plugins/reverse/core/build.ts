@@ -5509,10 +5509,14 @@ export class Builder {
   }
 
   /** The STEP file exportStep wrote of these bodies, read back and held
-   *  against them (ReKernel.verifyStep). */
+   *  against them (ReKernel.verifyStep) — against the shapes the file was
+   *  written from: a joined body's closed cylinders are split on export,
+   *  and before 1.3.66 its file was held against the body unsplit, two
+   *  faces short, and said not to come back (19 faces against 21 on the
+   *  bearing housing's cut). */
   verifyStep(ids: readonly number[], text: string): StepCheck {
     const bodies = this.stepBodies(ids).map((x) => x.body)
-    return this.withMakers(this.kernel.verifyStep(text, bodies.map((b) => b.shape), { sheets: bodies.map((b) => b.surface === true), groups: bodies.map(b => !!b.groupedSheets) }), bodies)
+    return this.withStepShapes(bodies, shapes => this.withMakers(this.kernel.verifyStep(text, shapes, { sheets: bodies.map((b) => b.surface === true), groups: bodies.map(b => !!b.groupedSheets) }), bodies))
   }
 
   /** The requested bodies and their labels, including open sheets. */

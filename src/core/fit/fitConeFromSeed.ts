@@ -2,7 +2,7 @@
 // A cone from a click or from a painted selection, ready to be an element:
 // the cylinder's seed-and-grow pipeline with the cone's estimators in it,
 // the checks that turn down a flat or a stray patch passing for a taper, and
-// the report â€” the radius at the middle and at both ends read off the taper,
+// the report — the radius at the middle and at both ends read off the taper,
 // the half-angle in degrees, the arc of the surface the scan covers.
 
 import type { AxialWindow, Cone, ConeFit, FitBase, FitSettings, MeshGraph } from '../types'
@@ -60,7 +60,7 @@ function coneOutward(c: Cone) {
   }
 }
 
-/** Full auto-fit pipeline from a single user click â€” the cylinder's pipeline
+/** Full auto-fit pipeline from a single user click — the cylinder's pipeline
  *  with the cone estimators plugged in:
  *  1. BFS a local patch around the seed,
  *  2. robust LMedS cone estimate on the patch (normal-plane axis plus
@@ -106,7 +106,7 @@ export function fitConeFromSeed(
       if (!fin) return null
       const c = fin.cone
       if (!Number.isFinite(c.r) || c.r <= 0) return null
-      // Steeper than ~83Â° is a face, not a taper â€” the plane tool's territory.
+      // Steeper than ~83° is a face, not a taper — the plane tool's territory.
       if (!(Math.abs(c.phi) < 1.45)) return null
 
       const report = coneReport(g.positions, grown.region, c)
@@ -115,7 +115,7 @@ export function fitConeFromSeed(
       // was a flat patch or a junk region, not a cone.
       if (report.radius2 > 0.8 * g.bboxDiag) return null
       if (fin.sigma > 0.03 * report.radius) return null
-      // Under ~30Â° of arc the circle through the points is barely curved, so
+      // Under ~30° of arc the circle through the points is barely curved, so
       // the radius and the axis position are guesses.
       if (!(report.coverage >= 29)) return null
       if (guided) {
@@ -133,7 +133,7 @@ export function fitConeFromSeed(
   if (fit) return fit
   if (guided) throw new FitError(guideRefusal('cone', guided, seen))
   throw new FitError(
-    "Couldn't fit a cone at this point â€” try clicking in the middle of the tapered surface, away from its edges.",
+    "Couldn't fit a cone at this point — try clicking in the middle of the tapered surface, away from its edges.",
   )
 }
 
@@ -187,7 +187,7 @@ export function fitConeOnSelection(
   if (!init) init = ransacCone(g.positions, g.normals, selection, { seed: 0x5eed })?.cone ?? null
   if (!init) {
     throw new FitError(
-      "Couldn't find an axis in the marked surface â€” it curves too little to be told from a plane. Mark more of the way around the cone.",
+      "Couldn't find an axis in the marked surface — it curves too little to be told from a plane. Mark more of the way around the cone.",
     )
   }
 

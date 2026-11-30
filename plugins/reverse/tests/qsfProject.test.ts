@@ -61,6 +61,13 @@ describe('atomic supported QSF project conversion', () => {
     await expect(readQsfProject(file([{ type: 4, bytes: m }]), 'pose.qsf')).rejects.toThrow()
     await expect(readQsfProject(file([{ type: 4, bytes: mesh() }, { type: 4, bytes: mesh() }]), 'two.qsf')).rejects.toThrow()
   })
+  it('says first that a project saved without a scan, or with one it cannot read, has nothing to open through', async () => {
+    // 148 of the 2,669 native projects surveyed in 1.3.66 are CAD bodies alone.
+    await expect(readQsfProject(file([{ type: 24, bytes: new Uint8Array(64) }]), 'cad-only.qsf', () => true))
+      .rejects.toThrow(/^cad-only\.qsf holds no scan mesh — QuickSurface saved it with CAD bodies only.*cannot be opened without losing editable data.*current project was not changed/s)
+    const m = mesh(); m[40] = 1
+    await expect(readQsfProject(file([{ type: 4, bytes: m }]), 'pose.qsf', () => true)).rejects.toThrow(/^The scan in pose\.qsf is saved in a form Quick Scan cannot read yet\./)
+  })
   it('bounds unsupported-record error text', async () => {
     const b = file([{ type: 4, bytes: mesh() }, ...Array.from({ length: 100 }, () => ({ type: 99, bytes: new Uint8Array(4) }))])
     try { await readQsfProject(b, 'many.qsf'); throw Error('Expected rejection') }

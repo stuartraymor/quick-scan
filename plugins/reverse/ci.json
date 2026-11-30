@@ -52,6 +52,7 @@
     "scripts/e2e-revolve-sketch.mjs",
     "scripts/e2e-closed-panel.mjs",
     "scripts/e2e-reverse-select.mjs",
+    "scripts/e2e-sheet-chips.mjs",
     "scripts/e2e-reverse-history.mjs",
     "scripts/e2e-qsf-project.mjs",
     "scripts/e2e-stacked-reference.mjs",

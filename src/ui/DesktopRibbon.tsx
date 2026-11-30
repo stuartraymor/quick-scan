@@ -296,7 +296,7 @@ export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPoin
   const surfacingMenu = <details className="ribbon-dropdown"><summary className="desktop-ribbon-tool" title="Surface creation and editing"><Icon name="loft" size={25}/><span>Surfacing ▾</span></summary><div className="ribbon-menu">
     {/* QUICKSURFACE 8.0.128's Main → Surfacing ▾, in its order (recorded live, 2026-11-03); Fit Surface, From 2D sketch and Thicken are on the Surfacing tab. */}{cad('network','3D Sketch …','sketch3',true)}{cad('thread','Helix …','rotateCw')}{cad('surfaceLoft','Loft …','loft')}{cad('sweep','Sweep …','spline')}{cad('pipe','Pipe …','elCylinder')}{tool('Fill Surface …', 'fillHoles', () => {}, true, 'Fill Surface is not built in Quick Scan yet')}{cad('extendSurface', 'Extend Surface …', 'extendSurface')}{cad('flatten', 'Flatten …', 'sheet')}
   </div></details>
-  const patternMenu = <details className="ribbon-dropdown"><summary className="desktop-ribbon-tool" title="Patterns and mirror"><Icon name="pattern" size={25}/><span>Pattern ▾</span></summary><div className="ribbon-menu">{cad('pattern','Linear / circular pattern','pattern')}{cad('mirror','Mirror','mirror')}</div></details>
+  const patternMenu = <details className="ribbon-dropdown"><summary className="desktop-ribbon-tool" title="Patterns and mirror"><Icon name="pattern" size={25}/><span>Pattern ▾</span></summary><div className="ribbon-menu">{cad('pattern','Linear / circular pattern','pattern')}{cad('mirror','Mirror','mirror',false,false,'CAD:Mirror')}</div></details>
   const [localExamples, setLocalExamples] = useState<typeof BUNDLED_EXAMPLES>([])
   const [library,setLibrary]=useState<Library|null>(null)
   useEffect(() => {
@@ -459,7 +459,7 @@ export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPoin
       <div className="ribbon-text-stack">{cadText('scaleBody', 'Scale body', 'dimLength')}{cadText('split', 'Split solid', 'split')}</div>
     </Group>
     <Group label="Edges">{cad('fillet', 'Fillet / Chamfer', 'fillet')}</Group>
-    <Group label="Patterns"><div className="ribbon-text-stack">{cadText('patternCircular', 'Circular pattern', 'rotateCcw')}{cadText('patternLinear', 'Linear pattern', 'pattern')}{cadText('mirror', 'Mirror', 'mirror')}</div></Group>
+    <Group label="Patterns"><div className="ribbon-text-stack">{cadText('patternCircular', 'Circular pattern', 'rotateCcw')}{cadText('patternLinear', 'Linear pattern', 'pattern')}{cadText('mirror', 'Mirror', 'mirror', false, 'CAD:Mirror')}</div></Group>
     {exportGroup}</>
   const settingsTab = <>
     {/* units-ok: setUnits receives the stored unit identifier. */}

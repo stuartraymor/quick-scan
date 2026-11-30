@@ -139,6 +139,9 @@ describe('QUICKSURFACE ribbon parity', () => {
         const name = decode(m[2])
         const native = NATIVE_TIPS[name]
         if (!native) continue
+        // QUICKSURFACE's CAD Mirror (a body about a plane) has no tooltip of
+        // its own; the scan Mirror's text would tell the wrong story there.
+        if (tab !== 'scan' && name === 'Mirror') { expect(decode(m[1]), `${tab} › Mirror`).not.toContain('scan data'); continue }
         expect(decode(m[1]).split('\n')[0], `${tab} › ${name}`).toBe(native)
         checked++
       }
