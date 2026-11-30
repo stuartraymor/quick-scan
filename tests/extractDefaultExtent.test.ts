@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Extract primitives draws a new primitive past the selected patch, carried as
-// the stored extension: plane edges by 0.55 × the half extent on that axis,
+// the stored extension: plane edges by 0.55 × the longer half extent,
 // cylinder ends by 0.55 × the length, a cone's larger end by 0.55 × the
 // length. The numbers are the parent's measurement of QUICKSURFACE's saved
 // QSF geometry (plane half extent 10 → 15.5, 20 → 31; cylinder length 20 → 42,
@@ -51,13 +51,16 @@ describe('the default Extract primitives extent', () => {
     expect(EXTRACT_EXTENT_FACTOR).toBe(0.55)
   })
 
-  it('grows a plane on each edge by 0.55 × the half extent of that axis', () => {
-    for (const [h, want] of [[10, 15.5], [20, 31]] as const) {
-      const fit = plane(h, h / 2)
+  it('draws the measured cap and rectangular block boundaries from the native projects', () => {
+    // plane-cap.qsf, large-plane.qsf, baseline-quicksurface.qsf, and
+    // the other marked face in pass2-quicksurface.qsf.
+    for (const [u, v, wantU, wantV] of [[10, 10, 15.5, 15.5], [20, 20, 31, 31],
+      [30, 10, 46.5, 26.5], [5, 30, 21.5, 46.5]] as const) {
+      const fit = plane(u, v)
       const before = JSON.stringify(fit)
       const out = applyExtension(fit, defaultExtractExtension(fit)) as PlaneFit
-      expect(out.extentU).toBeCloseTo(want, 12)
-      expect(out.extentV).toBeCloseTo(want / 2, 12)
+      expect(out.extentU).toBeCloseTo(wantU, 12)
+      expect(out.extentV).toBeCloseTo(wantV, 12)
       // Same middle, same frame: QuickScan's own fitted frame is kept.
       close(out.center, fit.center)
       close(out.basisU, fit.basisU)

@@ -12,6 +12,7 @@ import type { MeshGraph, ParsedMesh, TextureNote, Vec3 } from './types'
 import type { WorkerRequest, WorkerResponse } from './workerProtocol'
 import { parseSTL } from './parsers/stl'
 import { parsePLY } from './parsers/ply'
+import { parseASC } from './parsers/asc'
 import { parseOBJ } from './parsers/obj'
 import { parse3MF } from './parsers/threemf'
 import type { ObjCompanions } from './parsers/objTexture'
@@ -43,7 +44,7 @@ import { meanCurvature } from './geometry/curvature'
 import { scanSpot } from './geometry/nearest'
 import { boundsOf } from './geometry/bounds'
 import { gatherVertices, queryVertices } from './geometry/query'
-import { findSymmetryPlane } from './symmetry'
+import { analyzeSymmetryPlane, findSymmetryPlane } from './symmetry'
 import { autoAlign } from './autoAlign'
 import { workerPlugins } from './workerPlugins'
 import type { WorkerContext } from './workerPluginApi'
@@ -164,6 +165,8 @@ function parseByName(name: string, buffer: ArrayBuffer, onProgress: (t: string) 
  *  than measured against. */
 function parseScan(name: string, buffer: ArrayBuffer, onProgress: (t: string) => void, companions?: ObjCompanions): { parsed: ParsedMesh; step?: StepInfo } {
   const ext = extensionOf(name)
+  if (ext === 'asc') return { parsed: parseASC(buffer) }
+  if (ext === 'ply') return { parsed: parsePLY(buffer, onProgress, true) }
   if (ext === 'step' || ext === 'stp') {
     const imported = parseSTEP(buffer, onProgress, true)
     return { parsed: imported.mesh, step: imported.info }
@@ -251,6 +254,7 @@ function answer(msg: Exclude<WorkerRequest, { type: 'align-abort' }>): void {
  *  reference gets — built on first use and kept until the scan or its
  *  vertices change. */
 function scanSurfaceOf(g: MeshGraph, progress: (t: string) => void, why: string): NominalSurface {
+  if (!g.triangleCount) throw new Error('This operation requires a triangle mesh.')
   let surface = scanSurfaces.get(g)
   if (!surface) {
     progress(why)
@@ -268,10 +272,11 @@ const scanReplaced = () => {
 
 /** What the worker lends a plugin's request. */
 const contextOf = (progress: (t: string) => void): WorkerContext => ({
-  scan: () => graph,
+  scan: () => graph?.triangleCount ? graph : null,
   takeStaged: (id) => {
     const g = stagedScans.get(id)
     stagedScans.delete(id)
+    if (g && !g.triangleCount) throw new Error('An edited mesh requires triangles.')
     return g
   },
   progress,
@@ -338,6 +343,11 @@ function handle(msg: Exclude<WorkerRequest, { type: 'align-abort' }>): void {
     } catch (e) {
       post({ type: 'error', requestId: msg.requestId, message: errorText(e) })
     }
+    return
+  }
+
+  if (graph && !graph.triangleCount && !['load-nominal', 'nearest', 'bounds', 'query', 'transform', 'fit-selection', 'plugin'].includes(msg.type)) {
+    post({ type: 'error', requestId: msg.requestId, message: 'This operation requires a triangle mesh.' })
     return
   }
 
@@ -627,7 +637,7 @@ function handle(msg: Exclude<WorkerRequest, { type: 'align-abort' }>): void {
     return
   }
 
-  if (msg.type === 'symmetry') {
+  if (msg.type === 'symmetry' || msg.type === 'symmetry-analysis') {
     if (!graph) {
       post({ type: 'error', requestId: msg.requestId, message: 'No model loaded.' })
       return
@@ -647,6 +657,11 @@ function handle(msg: Exclude<WorkerRequest, { type: 'align-abort' }>): void {
         surface = new NominalSurface(graph.positions, marked)
       } else {
         surface = scanSurfaceOf(graph, progress, 'Preparing the scan for the symmetry search…')
+      }
+      if (msg.type === 'symmetry-analysis') {
+        const result = analyzeSymmetryPlane(surface, graph.positions, msg.plane, msg.vertices)
+        post({ type: 'symmetry-analysis-ok', requestId: msg.requestId, result }, [result.points.buffer, result.distances.buffer])
+        return
       }
       // Without a seed the part's own face directions stand beside the
       // principal planes as candidates: a lug or a patch the scanner missed

@@ -28,11 +28,11 @@ const TEXTURE_EXTENSIONS = ['mtl', ...IMAGE_EXTENSIONS, 'bmp', 'webp'] as const
 const accept = (exts: readonly string[]) => exts.map((e) => `.${e}`).join(',')
 
 /** What the scan's picker offers: a model, and a texture's files with it. */
-export const SCAN_ACCEPT = accept([...MODEL_EXTENSIONS, ...TEXTURE_EXTENSIONS])
+export const SCAN_ACCEPT = accept([...MODEL_EXTENSIONS, 'asc', ...TEXTURE_EXTENSIONS])
 export const REFERENCE_ACCEPT = accept(MODEL_EXTENSIONS)
 export const IMAGE_ACCEPT = accept(IMAGE_EXTENSIONS)
 
-export const SCAN_FORMATS = 'STL, PLY, OBJ, 3MF or STEP · mm' // units-ok: the unit a scan file is read in, not the display's
+export const SCAN_FORMATS = 'STL, PLY, OBJ, 3MF, STEP or ASC · mm' // units-ok: the unit a scan file is read in, not the display's
 export const REFERENCE_FORMATS = 'STL, PLY, OBJ, 3MF or STEP'
 export const IMAGE_FORMATS = 'PNG or JPEG'
 
@@ -42,7 +42,7 @@ export function extensionOf(fileName: string): string {
 
 /** A file the scan or the reference opens: a mesh, or CAD. */
 export function isModelFile(fileName: string): boolean {
-  return (MODEL_EXTENSIONS as readonly string[]).includes(extensionOf(fileName))
+  return extensionOf(fileName) === 'asc' || isReferenceFile(fileName)
 }
 
 /** A file that comes with a textured OBJ: its material library or an image. */
@@ -60,7 +60,7 @@ export function isStepFile(fileName: string): boolean {
 }
 
 export function isReferenceFile(fileName: string): boolean {
-  return isModelFile(fileName)
+  return (MODEL_EXTENSIONS as readonly string[]).includes(extensionOf(fileName))
 }
 
 export function isImageFile(fileName: string): boolean {

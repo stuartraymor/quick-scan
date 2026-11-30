@@ -76,7 +76,7 @@ export function FreeformSketchDialog() {
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setWorking(false) }
   }
-  return <div ref={backdrop} className="modalback" style={{ background: 'transparent', alignItems: 'flex-start', justifyContent: 'flex-start', paddingTop: 176, paddingLeft: 'min(244px, max(12px, calc(100vw - 350px)))' }} data-test="freeform-sketch-dialog" onKeyDown={e => {
+  return <div ref={backdrop} className="modalback tool-backdrop" style={{ background: 'transparent', alignItems: 'flex-start', justifyContent: 'flex-start', paddingTop: 176, paddingLeft: 'min(244px, max(12px, calc(100vw - 350px)))' }} data-test="freeform-sketch-dialog" onKeyDown={e => {
     e.stopPropagation()
     if (e.key === 'Escape') { e.preventDefault(); close() }
   }}>

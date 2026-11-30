@@ -215,6 +215,7 @@ export class BodyPicks {
   private group = new THREE.Group()
   private entries = new Map<number, Entry>()
   private mode: BodyPickMode | null = null
+  private edgeFilter: ReadonlySet<number> | null = null
   private inPlay: ReadonlySet<number> | null = null
   private pickedFaces = new Set<string>()
   private suggestedEdges: { bodyId: number; hash: number }[] = []
@@ -227,6 +228,7 @@ export class BodyPicks {
   private pickedEdges = new Set<string>()
   /** Edges a feature reaches along a tangent chain from the picked ones. */
   private chainEdges = new Set<string>()
+  private chainColor = CHAIN_COLOR
   /** Bodies a preview stands in for: their edges at rest are put away. */
   private replaced: ReadonlySet<number> = new Set()
   /** The edges of the preview that stands in for them, what they are drawn
@@ -346,8 +348,9 @@ export class BodyPicks {
 
   /** Arm the faces or the edges of the bodies in play (null: all of them)
    *  as click targets, or (null mode) stand down. */
-  setMode(mode: BodyPickMode | null, inPlay: readonly number[] | null): void {
+  setMode(mode: BodyPickMode | null, inPlay: readonly number[] | null, edgeFilter: ReadonlySet<number> | null = null): void {
     this.mode = mode
+    this.edgeFilter = edgeFilter
     this.inPlay = inPlay ? new Set(inPlay) : null
     this.hoveredFace = null
     this.hoveredEdge = null
@@ -447,11 +450,12 @@ export class BodyPicks {
 
   /** Light the faces and edges a feature has picked, and — fainter — the
    *  edges its tangent chains run on along. */
-  setPicked(faces: readonly { bodyId: number; hash: number }[], edges: readonly { bodyId: number; hash: number }[], chain: readonly { bodyId: number; hash: number }[] = [], vertices: readonly BodyVertexHit[] = []): void {
+  setPicked(faces: readonly { bodyId: number; hash: number }[], edges: readonly { bodyId: number; hash: number }[], chain: readonly { bodyId: number; hash: number }[] = [], vertices: readonly BodyVertexHit[] = [], chainColor = CHAIN_COLOR): void {
     this.pickedVertices = [...vertices]
     this.pickedFaces = new Set(faces.map((f) => key(f.bodyId, f.hash)))
     this.pickedEdges = new Set(edges.map((e) => key(e.bodyId, e.hash)))
     this.chainEdges = new Set(chain.map((e) => key(e.bodyId, e.hash)).filter((k) => !this.pickedEdges.has(k)))
+    this.chainColor = chainColor
     this.rebuildLights()
   }
 
@@ -627,6 +631,7 @@ export class BodyPicks {
     for (const e of this.entries.values()) {
       if (!(measuring ? this.measurable(e) : this.playing(e.id))) continue
       for (const edge of e.topology.edges) {
+        if (!measuring && this.edgeFilter && !this.edgeFilter.has(edge.hash)) continue
         const p = edge.polyline
         if (p.length < 6 || !this.shows(e.id, edge)) continue
         let bestD = EDGE_REACH_PX
@@ -813,6 +818,7 @@ export class BodyPicks {
       if (!this.playing(e.id)) continue
       if (wantEdges) {
         for (const edge of e.topology.edges) {
+          if (this.edgeFilter && !this.edgeFilter.has(edge.hash)) continue
           const p = edge.polyline
           if (p.length < 6 || !this.shows(e.id, edge)) continue
           const pts: [number, number][] = []
@@ -1205,7 +1211,7 @@ export class BodyPicks {
         // rest of it: the far side's picks do not shine through.
         // The edge under the cursor is drawn over everything, as the lit
         // face and corner are: the arrow keys reach edges behind the body.
-        const mat = new LineMaterial({ color: new THREE.Color(e.hover ? HOVER_COLOR : e.chain ? CHAIN_COLOR : PICKED_COLOR).getHex(), linewidth: EDGE_LIT_PX * this.lineScale, transparent: true, opacity: 0.95, depthTest: !e.hover, depthWrite: false, worldUnits: false })
+        const mat = new LineMaterial({ color: new THREE.Color(e.hover ? HOVER_COLOR : e.chain ? this.chainColor : PICKED_COLOR).getHex(), linewidth: EDGE_LIT_PX * this.lineScale, transparent: true, opacity: 0.95, depthTest: !e.hover, depthWrite: false, worldUnits: false })
         mat.resolution.copy(this.resolution)
         mat.clippingPlanes = this.clipping
         const line = new LineSegments2(geo, mat)

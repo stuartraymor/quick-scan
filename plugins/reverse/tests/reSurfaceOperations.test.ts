@@ -96,3 +96,151 @@ it('cuts the full corner with a short touching plane and leaves a separated plan
     expect(separate.results.at(-1)?.message).toMatch(/do not cut/)
   } finally { b.dispose() }
 })
+
+// A nearby perpendicular scan supports the floor on both sides of the cut.
+// Its narrow band around the intersection has no area projected onto the wall.
+it.each([false, true])('excludes crossing scan support in Automatic Trim (reversed winding %s)', async reversed => {
+  const builder = new Builder(await kernel)
+  try {
+    const positions = new Float32Array([-5,-5,0, 5,-5,0, 5,5,0, -5,5,0])
+    const indices = new Uint32Array(reversed ? [0,2,1, 0,3,2] : [0,1,2, 0,2,3])
+    builder.setScan(new NominalSurface(positions, indices), positions)
+    const floor = rectangleSketch(1, 10, 10, [-5,-5])
+    const wall = rectangleSketch(3, 10, 10, [-5,-5])
+    wall.plane = { kind: 'world', axis: 'x', offset: 0 }
+    wall.frame = { origin: [0,0,0], normal: [1,0,0], basisU: [0,1,0], basisV: [0,0,1] }
+    const trim: TrimFeature = {
+      id: 5, kind: 'trim', name: 'Automatic Trim', visible: true,
+      tools: [{kind:'body', id:2}, {kind:'body', id:4}], tolerance: 1, overlap: 0.1,
+    }
+    const result = await build(builder, [floor, face(2,1), wall, face(4,3), trim])
+    expect(result.results.at(-1)?.trim).toMatchObject({ faces: 4, kept: 2, closed: false })
+  } finally {
+    builder.dispose()
+  }
+})
+
+it('commits an empty fitted-sheet trim and lets a correction restore a piece', async () => {
+  const builder = new Builder(await kernel)
+  try {
+    const points: number[] = [], triangles: number[] = []
+    const fits: Feature[] = []
+    for (const wall of [false, true]) {
+      const start = points.length / 3
+      for (let u = -4; u <= 4; u++) for (let v = -4; v <= 4; v++) {
+        const index = points.length / 3
+        points.push(...(wall ? [0, u, v] : [u, v, 0]))
+        if (u < 4 && v < 4) triangles.push(index, index + 9, index + 10, index, index + 10, index + 1)
+      }
+      fits.push({ id: fits.length + 1, name: wall ? 'Wall' : 'Floor', kind: 'surface', shape: 'freeform',
+        region: Uint32Array.from({ length: 81 }, (_, i) => start + i), fit: { ...INTERACTIVE_SURFACE_FIT, expandPct: 40 }, visible: true })
+    }
+    const positions = Float32Array.from(points)
+    builder.setScan(new NominalSurface(positions, Uint32Array.from(triangles)), positions)
+    const trim: TrimFeature = { id: 3, name: 'Trim', kind: 'trim', tools: [{ kind: 'body', id: 1 }, { kind: 'body', id: 2 }],
+      tolerance: 0.03, overlap: 1, visible: true }
+    const ordinary = await build(builder, [...fits, { ...trim, overlap: 0.1 }])
+    expect(ordinary.results.at(-1)?.trim?.kept).toBe(4)
+    const empty = await build(builder, [...fits, trim])
+    expect(empty.results.at(-1)).toMatchObject({ status: 'ok', trim: { faces: 4, kept: 0, openEdges: [] } })
+    expect(empty.bodies.map(b => b.id)).toEqual([1, 2])
+    const corrected = await build(builder, [...fits, { ...trim, corrections: [{ at: [2,1,0], keep: true }] }])
+    expect(corrected.results.at(-1)?.trim?.kept).toBe(1)
+    expect(corrected.bodies.some(b => b.id === 3)).toBe(true)
+    expect((await build(builder, [...fits, trim])).bodies.map(b => b.id)).toEqual([1, 2])
+  } finally {
+    builder.dispose()
+  }
+})
+
+it.each([
+  { name: 'a crossing scan facet', patch: [0.1,-4,-0.2, 0.75,-4,0.2, 0.75,4,0.2, 0.1,4,-0.2] },
+  { name: 'a small coplanar island at a three-face seam', patch: [0.1,-1.5,0, 0.75,-1.5,0, 0.75,1.5,0, 0.1,1.5,0] },
+])('rejects a surplus strip supported by $name', async ({ patch }) => {
+  const builder = new Builder(await kernel)
+  try {
+    const points: number[] = [], triangles: number[] = []
+    const fits: Feature[] = []
+    for (const wall of [false, true]) {
+      const start = points.length / 3
+      for (let depth = 0; depth <= 4; depth++) for (let y = -4; y <= 4; y++) {
+        const index = points.length / 3
+        points.push(...(wall ? [0, y, depth] : [-depth, y, 0]))
+        if (depth < 4 && y < 4) triangles.push(index, index + 1, index + 10, index, index + 10, index + 9)
+      }
+      fits.push({ id: fits.length + 1, kind: 'surface', name: wall ? 'Wall' : 'Floor', shape: 'freeform',
+        region: Uint32Array.from({ length: 45 }, (_, i) => start + i), fit: { ...INTERACTIVE_SURFACE_FIT, expandPct: 40 }, visible: true })
+    }
+    const start = points.length / 3
+    points.push(...patch)
+    triangles.push(start, start + 1, start + 2, start, start + 2, start + 3)
+    const xyz = Float32Array.from(points)
+    builder.setScan(new NominalSurface(xyz, Uint32Array.from(triangles)), xyz)
+    const trim: TrimFeature = { id: 3, name: 'Trim', kind: 'trim', tools: [{kind:'body',id:1}, {kind:'body',id:2}],
+      tolerance: 0.1, overlap: 0.1, visible: true }
+    const result = await build(builder, [...fits, trim])
+    expect(result.results.at(-1)?.trim).toMatchObject({ faces: 4, kept: 2 })
+    expect(result.bodies.find(body => body.id === 3)?.box?.max[0]).toBeLessThan(0.01)
+    const restored = await build(builder, [...fits, { ...trim, corrections: [{ at: [0.4,1,0], keep: true }] }])
+    expect(restored.results.at(-1)?.trim?.kept).toBe(3)
+  } finally {
+    builder.dispose()
+  }
+})
+
+it('assigns a shallow measured junction to its two original fitted flanks', async () => {
+  const builder = new Builder(await kernel)
+  try {
+    const points: number[] = [], triangles: number[] = [], fits: Feature[] = []
+    for (const upper of [false, true]) {
+      const start = points.length / 3
+      for (let u = 0; u <= 8; u++) for (let y = -4; y <= 4; y++) {
+        const vertex = points.length / 3
+        const x = upper ? u / 2 : -u / 2
+        points.push(x, y, upper ? 0.18 * x : 0)
+        if (u < 8 && y < 4) triangles.push(vertex,vertex + 9,vertex + 10, vertex,vertex + 10,vertex + 1)
+      }
+      fits.push({ id: fits.length + 1, name: upper ? 'Upper flank' : 'Lower flank', kind: 'surface', shape: 'freeform',
+        region: Uint32Array.from({ length: 81 }, (_, i) => start + i), fit: { ...INTERACTIVE_SURFACE_FIT, expandPct: 40 }, visible: true })
+    }
+    const xyz = Float32Array.from(points)
+    builder.setScan(new NominalSurface(xyz, Uint32Array.from(triangles)), xyz)
+    const trim: TrimFeature = { id: 3, name: 'Flank junction', kind: 'trim', tools: [{kind:'body',id:1},{kind:'body',id:2}],
+      tolerance: 0.3, overlap: 0.1, visible: true }
+    const out = await build(builder, [...fits, trim])
+    expect(out.results.at(-1)?.trim).toMatchObject({ faces: 4, kept: 2, closed: false })
+    const joined = out.bodies.find(body => body.id === 3)!
+    expect(joined.box!.min[0]).toBeLessThan(-4)
+    expect(joined.box!.max[0]).toBeGreaterThan(4)
+  } finally {
+    builder.dispose()
+  }
+})
+
+it('exports the separate sheets in a grouped Trim and verifies the original group', async () => {
+  const k = await kernel, b = new Builder(k)
+  try {
+    const points: number[] = [], triangles: number[] = [], fits: Feature[] = []
+    for (const z of [0, 2]) {
+      const start = points.length / 3
+      for (let x = 0; x < 5; x++) for (let y = 0; y < 5; y++) {
+        const i = points.length / 3
+        points.push(x, y, z)
+        if (x < 4 && y < 4) triangles.push(i, i + 5, i + 6, i, i + 6, i + 1)
+      }
+      fits.push({ id: fits.length + 1, name: 'Flat face', kind: 'surface', shape: 'freeform',
+        region: Uint32Array.from({ length: 25 }, (_, i) => start + i), fit: INTERACTIVE_SURFACE_FIT, visible: true })
+    }
+    const xyz = Float32Array.from(points)
+    b.setScan(new NominalSurface(xyz, Uint32Array.from(triangles)), xyz)
+    const trim: TrimFeature = { kind: 'trim', id: 3, name: 'Pair', tolerance: 0.1, overlap: 0.1,
+      groupFaces: true, tools: [{ kind: 'body', id: 1 }, { kind: 'body', id: 2 }], visible: true }
+    const result = await build(b, [...fits, trim])
+    expect(result.results.at(-1)?.trim?.kept).toBe(2)
+    const text = b.exportStep([3], [{ name: 'Pair' }]), parts = k.readStepParts(text)
+    try {
+      expect(parts.map(p => k.faceCount(p.shape))).toEqual([1, 1])
+      expect(b.verifyStep([3], text).problems).toEqual([])
+    } finally { k.release(...parts.map(p => p.shape)) }
+  } finally { b.dispose() }
+})

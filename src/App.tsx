@@ -33,7 +33,7 @@ import {
 import { chainBounds, projectCut } from './core/section/slice'
 import { shadowFlatFits } from './core/section/shadow'
 import { elementKindInfo } from './core/elements/kinds'
-import { creationMethod, takesSurface } from './core/elements/construct'
+import { creationMethod, pathStation, takesSurface } from './core/elements/construct'
 import { defaultExtractExtension, extensionOf, fitWindow, isExtendable, sideValue } from './core/elements/extend'
 import { roleOf } from './core/elements/refs'
 import { type AutoChoice, autoConstrainFit, canConstrain, constrainFit, constraintLabel, pointsBeyond, canHoldCoincidentAxis } from './core/elements/constrain'
@@ -89,6 +89,7 @@ import { CompareView } from './ui/CompareView'
 import { formatSigned } from './ui/format'
 import { HoverReadout, type HoverReading } from './ui/HoverReadout'
 import { SplitPicker } from './ui/SplitPicker'
+import { Registration, type RegistrationMode } from './ui/Registration'
 import { MARK_COLOR, useDeviation } from './state/deviationStore'
 import { usePrefs } from './state/prefsStore'
 import { boundLength, useLength } from './app/useUnits'
@@ -96,11 +97,12 @@ import { tetraVolume6, triangleAreaSum } from './core/geometry/centroid'
 import { lengthInputText, unitWord, type DisplayUnits } from './core/units'
 import { useNavigationView } from './state/navigationViewStore'
 import { useShell } from './state/shellStore'
+import { panelRefusal, panelTool } from './state/panelAccess'
 import { EXTRACT_MARK_COLOR, useMark } from './state/markStore'
 import {useInteractiveAlign} from './state/interactiveAlignStore'
 import { PrepareSymmetry } from './ui/PrepareSymmetry'
 import { PrepareScanWizard } from './ui/PrepareScanWizard'
-import { ExtractPrimitives } from './ui/ExtractPrimitives'
+import { ExtractPrimitives, ExtractToleranceLegend } from './ui/ExtractPrimitives'
 import { useThickness } from './state/thicknessStore'
 import { imageScaleX, useFlat } from './state/flatStore'
 import { sectionViewFrames, useSectionView } from './state/sectionViewStore'
@@ -128,7 +130,7 @@ import { useOpenFromAddress } from './app/useOpenFromAddress'
 import { useProject } from './app/useProject'
 import { prepareImage, runImport, type PreparedImage } from './app/imports'
 import { plugins } from './plugins/registry'
-import type { PluginHost, PluginRuntime } from './plugins/api'
+import type { PluginHost, PluginRuntime, RegistrationTarget } from './plugins/api'
 import { markHintOf, openSlotHintOf, paintHintOf, stageHintOf } from './app/stageHints'
 
 /** What a plugin without a hook adds: nothing. */
@@ -139,6 +141,7 @@ const NO_RUNTIME: PluginRuntime = {}
 const CREASE_SETTLE_MS = 250
 
 export default function App() {
+  const [registration, setRegistration] = useState<{ mode: RegistrationMode; selectedVertices?: Uint32Array } | null>(null)
   const clientRef = useRef<MeshWorkerClient | null>(null)
   if (!clientRef.current) clientRef.current = new MeshWorkerClient()
   const sceneRef = useRef<SceneManager | null>(null)
@@ -166,6 +169,7 @@ export default function App() {
     confirmDraft: handleConfirmDraft,
     cancelDraft: handleCancelDraft,
     findSymmetry: handleFindSymmetry,
+    symmetryPreview,
   } = session.measure
   const { commitScan, openScan: openFile } = session.scan
   // In development the viewport, the worker and the Measure store are
@@ -176,6 +180,11 @@ export default function App() {
       scene: () => sceneRef.current,
       client: () => clientRef.current,
       measure: useStore,
+      // For the panel checks (e2e-panels-in-tools): the shell, the view aids
+      // and what the Objects and History panels would refuse right now.
+      shell: useShell,
+      view: useNavigationView,
+      panel: { refusal: panelRefusal, tool: panelTool },
     }
   }
   // The 2D Measure viewport and its decoded scan image. The bitmap stays out
@@ -783,7 +792,14 @@ export default function App() {
     // theirs to consume — unless a point slot has asked for one, in which
     // case the click becomes a picked Point element that fills the slot.
     if (method.mode === 'construct') {
-      if (store.draft.pickSlot != null) store.pickDraftPoint(hit.point)
+      const coordinate = store.draft.pickCoordinates
+      if (coordinate !== undefined) {
+        const params = [...store.draft.params]
+        if (coordinate === -1) params.splice(0, 6, ...hit.normal, ...hit.point)
+        else params.splice(coordinate, 3, ...hit.point)
+        store.setDraftParams(params)
+        useStore.setState(s => s.draft ? { draft: { ...s.draft, pickCoordinates: undefined } } : {})
+      } else if (!store.draft.constructPanel && store.draft.pickSlot != null && method.slots[store.draft.pickSlot]?.role === 'point') store.pickDraftPoint(hit.point)
       return
     }
     if (method.mode === 'pick') {
@@ -896,6 +912,10 @@ export default function App() {
         return
       }
       const usedSlot = store.draft.refs.indexOf(id)
+      if (store.draft.method === 'line-average' && usedSlot >= 0) {
+        store.setDraftRefs(store.draft.refs.filter((ref): ref is number => ref !== null && ref !== id))
+        return
+      }
       if (usedSlot >= 0) {
         store.setDraftRef(usedSlot, null)
         return
@@ -904,18 +924,26 @@ export default function App() {
       // slots narrowed to specific kinds (the cylinder of an intersection
       // circle), when it is one of those kinds. A circle plays the point role
       // on a click but also provides an axis, so slots of either kind take it.
-      const slot = method.slots.findIndex(
-        (sl, i) =>
-          store.draft!.refs[i] === null &&
-          (sl.role === roleOf(el.kind) || (sl.role === 'axis' && el.kind === 'circle')) &&
-          (!sl.kinds || sl.kinds.includes(el.kind)),
-      )
+      const fitsSlot = (sl: typeof method.slots[number]) =>
+        (sl.role === roleOf(el.kind) || sl.also === roleOf(el.kind) || (sl.role === 'axis' && el.kind === 'circle')) &&
+        (!sl.kinds || sl.kinds.includes(el.kind))
+      if (store.draft.method === 'line-average' && fitsSlot(method.slots[0])) {
+        store.setDraftRefs([...store.draft.refs.filter((ref): ref is number => ref !== null), id])
+        return
+      }
+      const waiting = store.draft.pickSlot
+      const slot = waiting != null && method.slots[waiting] && fitsSlot(method.slots[waiting])
+        ? waiting
+        : method.slots.findIndex((sl, i) => store.draft!.refs[i] === null && fitsSlot(sl))
       if (slot >= 0) store.setDraftRef(slot, id)
       else store.setStatus(`No open slot takes ${el.name} in this construction.`)
       return
     }
     if (store.alignDraft) {
       store.selectAlignmentElement(id)
+      // The tree follows the view inside the tool too: the row of what was
+      // clicked is the selected one.
+      useShell.getState().setSelection([`element:${id}`])
       return
     }
     if (store.dimDraft) store.selectDimensionElement(id)
@@ -990,6 +1018,10 @@ export default function App() {
   /** The primitive fitted in Extract primitives and shown, not yet created. */
   const [extractPreview, setExtractPreview] = useState<{ kind: ElementKind; sigma: number | null; selection: Uint32Array; problem?: string; autoChoice?: AutoChoice; autoCoincident?: boolean } | null>(null)
   const createExtracted = (stay = true) => {
+    const draft = useStore.getState().draft
+    if (extractPreview && !extractPreview.problem && (draft?.fit?.kind === 'cone' || draft?.fit?.kind === 'cylinder')) {
+      useStore.setState({ draft: { ...draft, fit: { ...draft.fit, solid: useExtract.getState().solid } } })
+    }
     const made = extractPreview && !extractPreview.problem ? handleConfirmDraft() : null
     if (!extractPreview || made === null) return false
     // Ordinary primitive editing keeps the same type armed after a commit.
@@ -1042,23 +1074,16 @@ export default function App() {
     }
     return next === fit && notes.length === 0 ? null : { fit: next, notes }
   }
-  /** Analysis: the marked points further than the tolerance from the previewed
-   *  primitive, shown in orange; the rest of the marking waits for the next type. */
+  /** Recount the fit selection and apply the entered tolerance to the scan. */
   const applyExtractAnalysis = () => {
     const fit = useStore.getState().draft?.fit
     const pos = sceneRef.current?.scanPositions()
     if (!extractPreview || !fit || !pos) return
     const ex = useExtract.getState()
     const { far, worst } = pointsBeyond(fit, pos, extractPreview.selection, ex.analysisMm)
+    ex.applyAnalysis()
     const units = boundLength(usePrefs.getState().units)
     ex.setAnalysed({ far: far.length, total: extractPreview.selection.length, worst })
-    if (far.length === 0) {
-      sceneRef.current?.setPaintedVertices(extractPreview.selection, EXTRACT_MARK_COLOR)
-      useMark.getState().setCount(extractPreview.selection.length)
-    } else {
-      sceneRef.current?.setPaintedVertices(Uint32Array.from(far, (i) => extractPreview.selection[i]), '#ff7a2f')
-      useMark.getState().setCount(far.length)
-    }
     useStore.getState().setStatus(`${far.length.toLocaleString('en-US')} of ${extractPreview.selection.length.toLocaleString('en-US')} marked points lie more than ${units.fmt(ex.analysisMm, 3)} from the ${extractPreview.kind} — the worst ${units.fmt(worst, 3)}.`)
   }
   /** Analysis off, or its tolerance changed: the marked area comes back whole. */
@@ -1088,7 +1113,7 @@ export default function App() {
       store.startDraft(kind)
       if (kind === 'line') store.setDraftMethod('fit')
       store.setSelectMode('paint')
-      useStore.setState((s) => (s.draft ? { draft: { ...s.draft, settings: { ...s.draft.settings, sigma: 0 } } } : {}))
+      useStore.setState((s) => (s.draft ? { draft: { ...s.draft, settings: { ...s.draft.settings, sigma: 0, extractPrimitive: true } } } : {}))
       await runDraftPaintFit(kind, selection)
       let d = useStore.getState().draft
       const held = d && d.status !== 'failed' && d.fit ? constrainedPreview(d.fit, selection) : null
@@ -1109,7 +1134,8 @@ export default function App() {
       // the preview, grips, Create, save, undo and export all read the same
       // numbers. Computed from this (possibly constrained) fit and set, never
       // added: every type click starts a fresh draft, so a refit cannot stack it.
-      const extractExtent = d && d.status === 'ready' ? defaultExtractExtension(d.fit) : undefined
+      const positions = d?.fit?.kind === 'plane' ? sceneRef.current?.scanPositions() : undefined
+      const extractExtent = d?.status === 'ready' ? defaultExtractExtension(d.fit, positions ? { positions, selection } : undefined) : undefined
       if (extractExtent) {
         useStore.setState((s) => (s.draft ? { draft: { ...s.draft, extend: extractExtent } } : {}))
         d = useStore.getState().draft
@@ -1460,7 +1486,27 @@ export default function App() {
    *  whole angle so far, so the plane never drifts under a hand that goes
    *  back and forth. */
   const turnStart = useRef<{ axis: CutAxis; about: Vec3; offset: number } | null>(null)
+  const pathDrag = useRef<{ distance: number; length: number; relative: boolean } | null>(null)
   const handleExtendDrag =(side: GripSide, delta: number, phase: 'start' | 'move' | 'end', pointer?: { x: number; y: number }) => {
+    if (side === 'construct-path') {
+      const store = useStore.getState()
+      const draft = store.draft
+      if (phase === 'end' || draft?.method !== 'plane-path' || draft.status !== 'ready') {
+        pathDrag.current = null
+        return
+      }
+      if (phase === 'start') {
+        const { length } = pathStation(draft.params)
+        const relative = Boolean(draft.params[1])
+        pathDrag.current = { relative, length, distance: relative ? length * draft.params[0] / 100 : draft.params[0] }
+        useStore.setState({ draft: { ...draft, pathOffset: undefined } })
+      } else if (pathDrag.current) {
+        const { distance, relative, length } = pathDrag.current
+        const moved = Math.min(length, Math.max(0, distance + delta))
+        store.setDraftParams([relative ? 100 * moved / length : moved, ...draft.params.slice(1)], draft.note)
+      }
+      return
+    }
     if (side.startsWith('align-')) { useInteractiveAlign.getState().drag(side, delta, phase); return }
     // A plugin's manipulator — see PluginRuntime.gripDrag.
     for (const r of runtimesRef.current) if (r.gripDrag?.(side, delta, phase, pointer)) return
@@ -1600,6 +1646,8 @@ export default function App() {
   const wall = (v: number): string => len.fmt(v, 3, { bare: true })
   const align = useDeviation((s) => s.align)
   const nominalName = useDeviation((s) => s.nominalName)
+  const nominalIsCad = useDeviation((s) => s.nominalStep !== null)
+  const nominalVisible = useDeviation((s) => s.showNominal)
   const picking = useDeviation((s) => s.picking)
   const split = useDeviation((s) => s.split)
   const hasThicknessMap = useThickness((s) => s.status === 'ready')
@@ -1867,6 +1915,15 @@ export default function App() {
 
   const scanGeometry = sceneRef.current?.scanGeometry() ?? null
   const nominalGeometry = sceneRef.current?.nominalGeometry() ?? null
+  const references: RegistrationTarget[] = runtimes.flatMap(runtime => runtime.registrationTargets ?? [])
+  const sectionSketches = runtimes.find(runtime => runtime.sectionSketches)?.sectionSketches
+  if (nominalName && nominalGeometry?.index && nominalVisible) references.push({
+    id: 'external-reference', name: nominalName, kind: nominalIsCad ? 'cad' : 'mesh', version: nominalGeometry,
+    read: async () => [{
+      positions: Float32Array.from(nominalGeometry.getAttribute('position').array),
+      indices: Uint32Array.from(nominalGeometry.index!.array),
+    }],
+  })
   // Both parts, side by side, in two viewports held in one pose. Only where
   // there is a second part to stand beside the scan: measuring against a fitted
   // element there is no reference model in the question at all, and the point
@@ -1904,7 +1961,7 @@ export default function App() {
   // look at it gets out of the way for good — a card over the model is a card
   // over the thing the user came to see, and whatever else the workspace still
   // needs has its own row in the panel to say so.
-  const needsModels = !fileName
+  const needsModels = !fileName && elements.length === 0 && !draft && !runtimes.some(r => r.canSave)
   const measuringGeometry = useMeasureTool(s => s.open) && runtimes.some(r => r.measure?.modes.some(mode => !mode.disabled))
   const [exampleBusy, setExampleBusy] = useState(false)
   const openExample = async (id: string) => {
@@ -1935,20 +1992,26 @@ export default function App() {
         onExportModel={() => { const cad = ribbonActions.export; if (cad) cad.run(); else handleExportStep() }}
         onExportMesh={handleExportMesh}
         onImportCadFile={handleImportCad}
-        savable={(fileName !== null && vertexCountLoaded) || flatImageName !== null || runtimes.some((r) => r.canSave)}
+        savable={(fileName !== null && vertexCountLoaded) || elements.length > 0 || flatImageName !== null || runtimes.some((r) => r.canSave)}
       />
       <DesktopRibbon
         onExample={id => void openExample(id)}
         exampleBusy={exampleBusy}
         onView={(view) => sceneRef.current?.viewFrom(view)}
         onFitView={() => sceneRef.current?.fitToView()}
+        currentPlane={() => {
+          const scene = sceneRef.current
+          return scene ? [...scene.viewDirection().map(v => -v), ...scene.stageCentre()] : [0, 0, 1, 0, 0, 0]
+        }}
         onOpen={() => document.querySelector<HTMLInputElement>('[data-test="project-input"]')?.click()}
         onFit={handleStartDraft}
         onSection={handleStartSection}
         onAlign={handleStartAlignment}
         onAutoAlign={() => void session.alignment.proposeAutoAlign()}
-        onFineAlign={() => void runAlign(false)}
-        onPointAlign={startPicking}
+        onFineAlign={() => setRegistration({ mode: 'fine', selectedVertices: sceneRef.current?.paintedVertices() })}
+        onPointAlign={() => setRegistration({ mode: 'points' })}
+        canRegister={references.length > 0}
+        registrationOpen={Boolean(registration)}
         onExport={handleExportStep}
         onExportVisible={() => exportVisibleScan(sceneRef)}
         pluginTools={active?.ribbon}
@@ -1956,7 +2019,7 @@ export default function App() {
         measureReady={runtimes.some((r) => r.measure?.modes.some((m) => !m.disabled) ?? false)}
         onSave={saveProject}
         onSaveAs={saveProjectAs}
-        savable={(fileName !== null && vertexCountLoaded) || flatImageName !== null || runtimes.some((r) => r.canSave)}
+        savable={(fileName !== null && vertexCountLoaded) || elements.length > 0 || flatImageName !== null || runtimes.some((r) => r.canSave)}
         onDeselect={clearPaint}
         onSnapshot={() => void handleSnapshot()}
         onSurfaceArea={() => handleMeshReadout('area')}
@@ -1984,8 +2047,8 @@ export default function App() {
           onDeleteSection={handleDeleteSection}
           onEditElement={handleEditElement}
           onEditSection={handleEditSection}
-          interactionBlocked={picking}
-          scanVisibility={active?.scanKey?.shown ? { shown: active.scanKey.shown.on, toggle: () => active.scanKey!.shown!.set(!active.scanKey!.shown!.on), disabled: Boolean(active.scanKey.shown.disabled) } : undefined}
+          onPickReference={key => runtimes.some(runtime => runtime.explorerPick?.(key) === true)}
+          scanVisibility={active?.scanKey?.shown ? { shown: active.scanKey.shown.on, toggle: () => active.scanKey!.shown!.set(!active.scanKey!.shown!.on), disabled: Boolean(active.scanKey.shown.disabled), reason: typeof active.scanKey.shown.disabled === 'string' ? active.scanKey.shown.disabled : undefined } : undefined}
           scanActions={{
             edit: () => useShell.getState().openEditScan(),
             tinted: scanTinted,
@@ -2029,7 +2092,7 @@ export default function App() {
             onCopy={handleCopyThicknessReport}
           />
         ) : prepareStep === 1 ? (
-          <PrepareSymmetry rebuild={handleFindSymmetry}/>
+          <PrepareSymmetry rebuild={handleFindSymmetry} preview={symmetryPreview}/>
         ) : active?.panel ? (
           active.panel
         ) : onFlat ? (
@@ -2071,7 +2134,8 @@ export default function App() {
             onExportStep={handleExportStep}
             onExportMesh={handleExportMesh}
             onExportCloud={handleExportCloud}
-            onFindSymmetry={() => void handleFindSymmetry()}
+            onFindSymmetry={handleFindSymmetry}
+            symmetryPreview={symmetryPreview}
           />
         )}
         </ToolInspector>
@@ -2154,7 +2218,12 @@ export default function App() {
               />
             </div>
           )}
+          {extractPreview && !extractPreview.problem && <ExtractToleranceLegend />}
           {active?.stage}
+          {registration && scanGeometry && fileName && <Registration key={`${registration.mode}:${fileName}:${clientRef.current?.scanVersion}`}
+            mode={registration.mode} source={fileName} scan={scanGeometry} targets={references} selectedVertices={registration.selectedVertices}
+            apply={transform => session.alignment.applyAlignment(transform, { features: false, importedCad: false, keepOtherMeshes: true })}
+            close={() => setRegistration(null)} />}
           {picking && sceneRef.current && scanGeometry && nominalGeometry && (
             <SplitPicker
               scene={sceneRef.current}
@@ -2320,7 +2389,9 @@ export default function App() {
       <BoxSelect scene={() => sceneRef.current} />
       <ExtractHints />
       <MeasureDialog plugins={runtimes.flatMap((r) => (r.measure ? [r.measure] : []))} />
-      {multipleSectionsOpen && <MultipleSections onClose={() => useShell.getState().setMultipleSectionsOpen(false)} />}
+      {multipleSectionsOpen && sceneRef.current && sectionSketches && <MultipleSections key={`${fileName}:${clientRef.current?.scanVersion}`}
+        scene={sceneRef.current} guides={sectionSketches.guides} commit={sectionSketches.commit}
+        onClose={() => useShell.getState().setMultipleSectionsOpen(false)} />}
       <ViewportMenu
         hasScan={Boolean(fileName)}
         onZoomFit={() => sceneRef.current?.fitToView()}

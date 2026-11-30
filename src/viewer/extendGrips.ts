@@ -185,6 +185,7 @@ export class ExtendGrips {
   private fieldGroup = new THREE.Group()
   private field: { side: GripSide; label: CSS2DObject; input: HTMLInputElement; unit: HTMLElement; value: number; expression?: string; typed: boolean; live: boolean } | null = null
   private hoveredHandle: GripSide | null = null
+  private pathStation: { point: Vec3; tangent: Vec3 } | null = null
   /** The view the grips held on the screen were last fitted to: what a
    *  pixel was worth, and which way the camera looked. */
   private pixel = 0
@@ -312,6 +313,11 @@ export class ExtendGrips {
   setFeatureGrips(grips: readonly PluginGrip[], color: string): void {
     this.feature = grips
     this.handleColor = color
+    this.rebuild()
+  }
+
+  setConstructPathGrip(station: { point: Vec3; tangent: Vec3 } | null): void {
+    this.pathStation = station
     this.rebuild()
   }
 
@@ -652,6 +658,15 @@ export class ExtendGrips {
       // a grip on the part would be — a hairline profile still needs a
       // handle.
       else this.addGrip(g.side, position, dir, Math.max(g.size, this.ctx.modelRadius() * 0.05, 1e-5), { slim: true, planeArrow: g.shaft, color: g.color, standoff: g.standoff, screen, face: g.face?.map((loop) => loop.map((p) => new THREE.Vector3(...p))) })
+    }
+
+    if (this.pathStation) {
+      const { point, tangent } = this.pathStation
+      this.addGrip('construct-path', new THREE.Vector3(...point), new THREE.Vector3(...tangent), SECTION_ARROW_PX, {
+        color: '#ffc53d',
+        planeArrow: true,
+        screen: { size: SECTION_ARROW_PX, standoff: 3 },
+      })
     }
 
     if (this.plane) {

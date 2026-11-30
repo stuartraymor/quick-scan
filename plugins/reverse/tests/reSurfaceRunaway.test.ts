@@ -17,6 +17,25 @@ import { build } from './reKit'
 
 const kernelPromise = ReKernel.load()
 
+it.each([0, 0.61])('expands the Refined three-degree bounds of a skewed selection rotated by %s radians', turn => {
+  const points: number[] = []
+  for (let x = 0; x <= 30; x++) for (let y = 0; y <= 20; y++) {
+    if (x > 7 && y > 6) continue
+    const a = x * Math.cos(turn) - y * Math.sin(turn)
+    const b = x * Math.sin(turn) + y * Math.cos(turn)
+    points.push(11 + a, 9 + b * 0.8, 3 + b * 0.6)
+  }
+  const {fit} = fitSurfaceReported(Float64Array.from(points), {
+    ...DEFAULT_SURFACE_FIT, net: {u:5, v:5}, maxDegree:true,
+    orientation:'bounds', method:'refined', expandPct:40, smoothingLevel:1,
+  })
+  const sides = [fit.uRange[1]-fit.uRange[0], fit.vRange[1]-fit.vRange[0]].sort((a,b)=>a-b)
+  // Independently computed from the 30 candidate rotations of the L-shaped polygon.
+  expect(sides[0]).toBeCloseTo(28.5200065191, 8)
+  expect(sides[1]).toBeCloseTo(42.1011880145, 8)
+  expect(fit.max).toBeLessThan(1e-8)
+})
+
 /** A deterministic noise source, so a failing case fails the same way. */
 function noise(seed: number): () => number {
   let s = seed >>> 0

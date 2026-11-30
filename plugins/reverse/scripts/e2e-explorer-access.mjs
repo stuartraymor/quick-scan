@@ -57,7 +57,9 @@ try {
   await page.click(`[data-test="explorer-history-row-${id}"] .explorer-checkbox`)
   record(await page.$eval(`[data-test="explorer-object-row-${id}"] .explorer-checkbox`, e => e.checked), 'History show synchronizes Objects visibility')
   await page.evaluate(async () => { const { useShell } = await import('/src/state/shellStore.ts'); useShell.getState().setExtractOpen(true) })
-  record(await page.$eval(row('object'), e => e.disabled), 'tree editing is blocked while extraction holds a preview')
+  // Since 1.3.17 the row stays live in a tool; only Edit is refused.
+  await page.click(row('object'), { count: 2 })
+  record(!(await page.$eval(row('object'), e => e.disabled)) && await page.evaluate(() => !window.__re.store.getState().sketchDraft), 'during extraction the row stays live and a double-click opens no editor')
   await page.evaluate(async () => { const { useShell } = await import('/src/state/shellStore.ts'); useShell.getState().setExtractOpen(false) })
   await page.evaluate(id => window.__re.store.getState().setSuppressed([id], true), id)
   await page.waitForFunction(() => !window.__re.store.getState().building)

@@ -187,6 +187,7 @@ export class FlatScene {
    *  own rather than with the curves: they are what the curves were fitted
    *  to, and a hair under a heavy curve is how the two read apart. */
   private edgeSegments: LineSegments2 | null = null
+  private edgePoints: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null
   private edgeMaterial = new LineMaterial({
     color: 0x11b5a5,
     linewidth: EDGE_LINE_DEFAULT,
@@ -504,7 +505,7 @@ export class FlatScene {
       kept.set(key, part)
     })
     for (const part of this.dimLabelPool.values()) {
-      if (part.id !== null && this.hoveredDimension === part.id && ![...kept.values()].some((k) => k.id === part.id)) {
+      if (part.id !== null && this.hoveredDimension === part.id) {
         this.hoveredDimension = null
         this.onDimensionHover?.(null)
       }
@@ -1567,6 +1568,12 @@ export class FlatScene {
    *  null. One instanced LineSegments2 holds every chain — tens of thousands
    *  of segments are one draw call. */
   setEdgeChains(chains: EdgeChains | null): void {
+    if (this.edgePoints) {
+      this.edgePoints.removeFromParent()
+      this.edgePoints.geometry.dispose()
+      this.edgePoints.material.dispose()
+      this.edgePoints = null
+    }
     if (this.edgeSegments) {
       this.edgeGroup.remove(this.edgeSegments)
       this.edgeSegments.geometry.dispose()
@@ -1574,8 +1581,20 @@ export class FlatScene {
     }
     if (chains && chains.offsets.length > 1) {
       let segments = 0
+      const points: number[] = []
       for (let c = 0; c + 1 < chains.offsets.length; c++) {
-        segments += Math.max(0, chains.offsets[c + 1] - chains.offsets[c] - 1)
+        const start = chains.offsets[c], count = chains.offsets[c + 1] - start
+        if (count === 1) points.push(chains.points[start * 2], chains.points[start * 2 + 1], 0.05)
+        segments += Math.max(0, count - 1)
+      }
+      if (points.length) {
+        const geometry = new THREE.BufferGeometry()
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
+        const material = new THREE.PointsMaterial({ color: this.edgeMaterial.color, size: 2, sizeAttenuation: false,
+          depthTest: false, depthWrite: false, transparent: true, opacity: this.edgeMaterial.opacity })
+        this.edgePoints = new THREE.Points(geometry, material)
+        this.edgePoints.renderOrder = 2
+        this.edgeGroup.add(this.edgePoints)
       }
       const positions = new Float32Array(segments * 6)
       let at = 0
@@ -1589,11 +1608,13 @@ export class FlatScene {
           positions[at++] = 0.05
         }
       }
-      const geometry = new LineSegmentsGeometry()
-      geometry.setPositions(positions)
-      this.edgeSegments = new LineSegments2(geometry, this.edgeMaterial)
-      this.edgeSegments.renderOrder = 2
-      this.edgeGroup.add(this.edgeSegments)
+      if (segments) {
+        const geometry = new LineSegmentsGeometry()
+        geometry.setPositions(positions)
+        this.edgeSegments = new LineSegments2(geometry, this.edgeMaterial)
+        this.edgeSegments.renderOrder = 2
+        this.edgeGroup.add(this.edgeSegments)
+      }
     }
     this.layoutEdges()
     this.viewport.invalidate()
@@ -2036,6 +2057,10 @@ export class FlatScene {
   /** The colour of the edge chains — the sketch draws its slice in one
    *  that reads against the cut part under it. */
   setEdgeColor(color: THREE.ColorRepresentation, opacity = 0.85): void {
+    if (this.edgePoints) {
+      this.edgePoints.material.color.set(color)
+      this.edgePoints.material.opacity = opacity
+    }
     this.edgeMaterial.color.set(color)
     this.edgeMaterial.opacity = opacity
     this.viewport.invalidate()

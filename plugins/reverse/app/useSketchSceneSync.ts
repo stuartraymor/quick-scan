@@ -746,9 +746,9 @@ export function useSketchSceneSync({
     // polygon explains what the square grips control without replacing the
     // exact spline with that polygon.
     for (const e of sketch.entities) {
-      if (e.kind !== 'spline' || !e.controlKnots ||
+      if (e.kind !== 'spline' || !(e.controlKnots || e.periodicControl) ||
         !sketchPointVisible(useRePrefs.getState().sketchControlPoints, selected.has(e.id), lit.has(e.id))) continue
-      for (const fit of controlPolygonMarks(e.pts, view.unitsPerScreenPx()))
+      for (const fit of controlPolygonMarks(e.closed ? [...e.pts, e.pts[0]] : e.pts, view.unitsPerScreenPx()))
         items.push({fit, color: palette.construction, name:'', value:'', label:false, width:1, drawOrder:3.8})
     }
     view.setFlatElements(items)

@@ -397,7 +397,11 @@ function boxFields(s: ReverseSession, kind: FeatureDraftKind, input: Json, box: 
     }
     case 'trim':
       if (has('removed')) out.removed = input.removed === null ? undefined : (input.removed as Json[]).map(p => ({ body: bodyNamed(p.body as Ref).id, at: p.at }))
-      if (has('tools')) out.tools = (input.tools as Json[]).map((t): TrimTool => (t.kind === 'body' ? { kind: 'body', id: bodyNamed(t.id as Ref).id } : { kind: 'element', id: elementNamed(t, 'tools').id }))
+      if (has('tools')) out.tools = (input.tools as Json[]).map((t): TrimTool => {
+        if (t.kind === 'body') return { kind: 'body', id: bodyNamed(t.id as Ref).id }
+        if (t.kind === 'sketch') return { kind: 'sketch', id: sketchNamed(t.id as Ref).id }
+        return { kind: 'element', id: elementNamed(t, 'tools').id }
+      })
       if (has('tolerance')) Object.assign(out, { tolerance: input.tolerance, toleranceTyped: true })
       else if (has('tools') && !d) out.tolerance = trimToleranceFor(out.tools as TrimTool[], re().results)
       void d
@@ -500,6 +504,7 @@ function commitRevolve(s: ReverseSession, input: Json): number {
   if (input.axis !== undefined) patch.axis = axisOf(input.axis as Json, sketch)
   if (input.op !== undefined) patch.op = input.op as RevolveDraft['op']
   if (input.leftHanded !== undefined) patch.leftHanded = input.leftHanded as boolean
+  if (input.reversed !== undefined) patch.reversed = input.reversed as boolean
   re().setRevolve(patch)
   // A coil starts as the panel starts one: its pitch, three turns.
   if (typeof input.pitch === 'number' && input.pitch !== 0 && re().revolveDraft!.pitch === 0) re().setRevolveCoil(true)

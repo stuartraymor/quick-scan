@@ -74,6 +74,10 @@ export interface CommandHost {
 
 let host: CommandHost | null = null
 
+/** Whether a file is being read into the session: the document is being
+ *  replaced, and nothing of the old one should be changed meanwhile. */
+export const sessionImporting = (): boolean => Boolean(host?.session.imports.busy)
+
 /** What the session is busy with right now, in a few words, or null when a
  *  command may change it. */
 export function sessionBusy(): string | null {

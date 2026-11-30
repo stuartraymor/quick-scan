@@ -13,7 +13,7 @@ import { useFreeformEditor } from './freeformEditorStore'
 import { findRegions } from '../core/regions'
 import { DEFAULT_SURFACE_FIT } from '../core/surfaceFit'
 import { emptyNetworkDraft, networkDraftOf } from './reNetworkDraft'
-import { DEFAULT_DRAFT_DEG, DEFAULT_FILLET_MM, DEFAULT_SPLIT_OVERLAP, DEFAULT_SPLIT_TOLERANCE_MM, DEFAULT_WALL_MM, featureDraftReady, featureOfDraft, historyEditOf, movePivot, reEditorOpen, roundFaceLength, trimToleranceFor, withMoveBodies } from './reDrafts'
+import { DEFAULT_DRAFT_DEG, DEFAULT_FILLET_MM, DEFAULT_SPLIT_OVERLAP, DEFAULT_SPLIT_TOLERANCE_MM, DEFAULT_WALL_MM, featureDraftReady, manualTrimCanCommit, featureOfDraft, historyEditOf, movePivot, reEditorOpen, roundFaceLength, trimToleranceFor, withMoveBodies } from './reDrafts'
 import { CLOSE_OTHERS, eyesSet, hideElement, hideSection, hideSketches, KIND_LABELS, lastSolid, leanAfterSnap, nameBodies, nameFor, remember, sketchesUsedBy, withExprs } from './reFeatureHelpers'
 import { previewAfterTrimEdit } from './trimDisplay'
 import { unplacedEdge } from './reSketchDraft'
@@ -84,9 +84,16 @@ export const featureSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'featu
         case 'mirror':
           draft = { kind, body, plane: null, join: true, symmetry: { status: 'idle' } }
           break
-        case 'boolean':
-          draft = { kind, op: 'join', body, tool: s.bodies.find((b) => b.id !== body && !b.surface)?.id ?? null, keep: false }
+        case 'boolean': {
+          const selected = bodiesOfPick(s.bodyFolders, s.listSelection)
+          if (!selected.size) for (const item of selectionItems(s.selection)) selected.add(item.bodyId)
+          const picked = [...selected].filter(id => s.bodies.some(b => b.id === id && !b.surface))
+          const target = init && 'body' in init && typeof init.body === 'number' ? init.body : picked[0] ?? body
+          const selectingCutter = picked.length === 1 && init && 'op' in init && init.op === 'cut'
+          const tool = picked.find(id => id !== target) ?? (selectingCutter ? null : s.bodies.find(b => b.id !== target && !b.surface)?.id ?? null)
+          draft = { kind, op: 'join', divideClosedCylinders: 'export', body: target, tool, keep: false }
           break
+        }
         case 'sheet': {
           const sketches = s.features.filter((f): f is SketchFeature => f.kind === 'sketch')
           draft = { kind, sketchId: sketches[sketches.length - 1]?.id ?? null, from: -10, to: 10 }
@@ -134,7 +141,7 @@ export const featureSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'featu
           draft = { kind, body, distance: 1, keep: true }
           break
         case 'import':
-          draft = { kind, file: null }
+          draft = { kind, file: null, simplifyPolygonBoundaries: true, restorePeriodicBands: true }
           break
         case 'moveBody': {
           // The bodies asked for, or none: a Move is opened on what is to
@@ -155,7 +162,9 @@ export const featureSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'featu
           const sheets = s.bodies.filter(b => b.surface)
           const picked = sheets.filter(b => selected.has(b.id))
           const tools: TrimTool[] = (picked.length ? picked : sheets).map(b => ({ kind: 'body', id: b.id }))
-          draft = { kind, tools, ...(picked.length ? { removed: [] } : {}), tolerance: trimToleranceFor(tools, s.results), toleranceTyped: false, overlap: DEFAULT_SPLIT_OVERLAP }
+          const selectedSketch = s.selection?.kind === 'region' || s.selection?.kind === 'sketchLine' ? s.selection.sketchId : undefined
+          if (selectedSketch !== undefined) tools.push({ kind: 'sketch', id: selectedSketch })
+          draft = { kind, tools, singleOpenPath: true, ...(picked.length || selectedSketch !== undefined ? { removed: [] } : {}), tolerance: trimToleranceFor(tools, s.results), toleranceTyped: false, overlap: 0.1 }
           break
         }
       }
@@ -208,7 +217,7 @@ export const featureSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'featu
           draft = { kind: 'mirror', ...head, body: f.body, plane: f.plane, join: f.join, symmetry: { status: 'idle' } }
           break
         case 'boolean':
-          draft = { kind: 'boolean', ...head, op: f.op, body: f.body, tool: f.tool, keep: f.keep ?? false }
+          draft = { kind: 'boolean', ...head, divideClosedCylinders: f.divideClosedCylinders, op: f.op, body: f.body, tool: f.tool, keep: f.keep ?? false }
           break
         case 'sheet':
           draft = { kind: 'sheet', ...head, planar: f.planar, projectOnto: f.projectOnto, sketchId: f.sketchId, from: f.from, to: f.to }
@@ -244,7 +253,7 @@ export const featureSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'featu
           draft = { kind: 'offsetBody', ...head, body: f.body, distance: f.distance, keep: f.keep }
           break
         case 'import':
-          draft = { kind: 'import', ...head, file: { ...f.file },alignment:f.alignment }
+          draft = { kind: 'import', ...head, file: { ...f.file }, alignment: f.alignment, simplifyPolygonBoundaries: f.simplifyPolygonBoundaries, restorePeriodicBands: f.restorePeriodicBands }
           break
         case 'moveBody':
           draft = { kind: 'moveBody', ...head, bodies: [...f.bodies], pivot: [...f.pivot], translate: [...f.translate], rotate: [...f.rotate], ...(f.scale !== undefined ? { scale: f.scale } : {}), copy: f.copy }
@@ -253,7 +262,7 @@ export const featureSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'featu
           draft = { kind: 'surface', ...head, region: f.region, floodDeg: DEFAULT_FLOOD_DEG, paint: false, fit: { ...f.fit, net: f.fit.net ? { ...f.fit.net } : null }, ...(f.controlSurface ? { controlSurface: structuredClone(f.controlSurface) } : {}), shape: f.shape ?? 'freeform', constrain: f.constrain ? { ...f.constrain } : { mode: 'auto' }, ...(f.regionBox ? { regionBox: f.regionBox } : {}), ...(f.regionStale ? { regionStale: f.regionStale } : {}) }
           break
         case 'trim':
-          draft = { kind: 'trim', ...head, ...(f.mergeFaces === false ? { mergeFaces: false } : {}), ...(f.groupFaces === false ? { groupFaces: false } : {}), ...(f.removed ? { removed: f.removed } : {}), ...(f.corrections?.length ? { corrections: f.corrections } : {}), tools: f.tools.map((t) => ({ ...t })), tolerance: f.tolerance, toleranceTyped: true, overlap: f.overlap }
+          draft = { kind: 'trim', ...head, ...(f.singleOpenPath ? { singleOpenPath: true } : {}), ...(f.sewOnly ? { sewOnly: true } : {}), ...(f.mergeFaces === false ? { mergeFaces: false } : {}), ...(f.groupFaces === false ? { groupFaces: false } : {}), ...(f.removed ? { removed: f.removed } : {}), ...(f.corrections?.length ? { corrections: f.corrections } : {}), tools: f.tools.map((t) => ({ ...t })), tolerance: f.tolerance, toleranceTyped: true, overlap: f.overlap }
           break
         case 'network':
           draft = { kind: 'network', ...head, ...networkDraftOf(f) }
@@ -276,7 +285,7 @@ export const featureSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'featu
     if ((d.kind === 'fillet' || d.kind === 'chamfer') && s.preview.status === 'failed') return null
     if (after === 'nextSurface' && (d.kind !== 'surface' || d.featureId !== undefined || s.preview.status !== 'ok' || !s.preview.surface)) return null
     if (after === 'nextFillet' && ((d.kind !== 'fillet' && d.kind !== 'chamfer') || d.featureId !== undefined || s.building || s.preview.status !== 'ok')) return null
-    if (d.kind === 'trim' && (s.preview.status === 'failed' || (s.preview.status === 'building' && s.preview.trimDisplay) || d.removed?.length === 0)) return null
+    if (d.kind === 'trim' && (s.preview.status === 'failed' || (s.preview.status === 'building' && s.preview.trimDisplay) || !manualTrimCanCommit(d))) return null
     // A moved face goes into what made it where the box was ticked to:
     // the extrude's distance, the sketch's line or circle. No feature is
     // added — the list is edited, as the operator would have edited it by
@@ -555,9 +564,8 @@ export const featureSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'featu
     const id = s.nextFeatureId
     const named = nameFor(s, 'extend')
     const next: Feature = { id, kind: 'extend', name: name?.trim() || named.name, ...data, visible: true }
-    set({ ...remember(s), features: [...s.features, next], nextFeatureId: id + 1, nextOfKind: named.nextOfKind, buildVersion: s.buildVersion + 1 })
-    // The sheet run on is put out of view as native replaces it (and as a thickened sheet is): drawn together the two overlap, and a sheet in view goes into a STEP export. The body list's eye brings it back.
-    get().setBodiesVisible([data.sheet], false)
+    // Hide the input in the same history action that adds the extension.
+    set({ ...remember(s), ...eyesSet(s, [data.sheet], false), features: [...s.features, next], nextFeatureId: id + 1, nextOfKind: named.nextOfKind, buildVersion: s.buildVersion + 1 })
     return id
   },
   updateFreeform: (id, data) => {

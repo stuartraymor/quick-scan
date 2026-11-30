@@ -175,6 +175,8 @@ export function validateFeatureJson(e: Record<string, unknown>): void {
     fields(route, 'bendRadius', 'number', 'sweep.route')
   }
   if (e.kind === 'import') {
+    if (e.simplifyPolygonBoundaries !== undefined && typeof e.simplifyPolygonBoundaries !== 'boolean') invalid('import.simplifyPolygonBoundaries')
+    if (e.restorePeriodicBands !== undefined && typeof e.restorePeriodicBands !== 'boolean') invalid('import.restorePeriodicBands')
     if(e.alignment!==undefined){
         const pose=object(e.alignment,'import.alignment')
         for(const [key,n] of [['r',9],['t',3]] as const)if(!Array.isArray(pose[key])||pose[key].length!==n||!pose[key].every(Number.isFinite))invalid('import.alignment')

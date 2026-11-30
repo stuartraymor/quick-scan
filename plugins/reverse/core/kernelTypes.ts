@@ -61,9 +61,12 @@ export interface RawFace {
    *  round its axis — a boss's or a bore's wall does, a fillet's quarter
    *  turn does not. */
   fullTurn?: boolean
+  cone?: { apex: Vec3; axis: Vec3; angle: number }
 }
 
 export interface RawEdge {
+  /** Parametric data for Construct, separate from display tessellation. */
+  pathCarrier?: number[]
   quadrants?: Vec3[]
   center?: Vec3
   hash: number
@@ -117,6 +120,7 @@ export interface StepLabel {
  *  caller's to release — and the name the file gives it, where it gives
  *  one. */
 export interface StepPart {
+  exportImportedPeriods?: boolean
   shape: Shape
   name?: string
 }

@@ -26,7 +26,7 @@ import { ScanPaths } from '../../../../src/core/geometry/scanPath'
 import type { Vec3 } from '../../../../src/core/types'
 import type { AutoTools } from './autoTools'
 import { type DirectionConstraint, type WorkMesh, fillCageHoles, guideConstraints, improveRims, mainPieces, meshArea, mirrored, positiveHalf, scanTopology, simplifyLayoutMesh, subMesh, welded, withoutSlivers } from './autoPrepare'
-import { BALANCED_DETAIL_FACTOR, featureConstraints, featureDetailWeight } from './autoFeatures'
+import { BALANCED_DETAIL_FACTOR, featureConstraints, featureDensityFactor } from './autoFeatures'
 import { offShare, refineToTolerance } from './autoRefine'
 import { type Cage, triangles } from './cage'
 import { coverageProbes, scanCoverage, type ScanCoverage } from './scanCoverage'
@@ -292,17 +292,16 @@ export function runAutoFreeform(scan: { positions: Float32Array | Float64Array; 
   // Native Low, Medium, Fine and Custom runs show diminishing extra rows as
   // the ordinary layout resolves more of each ridge. Normalize the saturating
   // allowance at Medium; smooth regions keep the requested surface density.
-  const detailed = algorithm === 'feature' && detail !== 'low'
+  const detailed = algorithm === 'feature'
   const topology = detailed ? scanTopology(reference) : undefined
-  const weight = detailed
-    ? featureDetailWeight(reference, area, target, topology)
+  const factor = detailed
+    ? featureDensityFactor(reference, area, target, topology, DETAIL_FACTOR[detail])
     : 1
-  const factor = algorithm === 'feature' ? 1 + (DETAIL_FACTOR[detail] - 1) * weight : 1
   const asked = Math.max(16, Math.round(Math.min(AUTO_QUADS_MAX, target * factor) / (axis >= 0 ? 2 : 1)))
   // Read topology before decimation or the symmetry cut. Artificial rims in
   // a working copy must not increase the user's requested layout density.
-  const original = topology ?? (asked <= 2000 && (axis >= 0 || reference.indices.length / 3 > 2 * asked)
-    ? scanTopology(reference) : undefined)
+  const original = (detail === 'low' ? undefined : topology) ?? (asked <= 2000 && (axis >= 0 || reference.indices.length / 3 > 2 * asked)
+    ? topology ?? scanTopology(reference) : undefined)
   const openCycles = original && original.boundaryEdges > 0 && axis < 0 ? Math.max(0, whole.kept - original.euler) : 0
   const layoutArea = axis >= 0 ? meshArea(work) : area
   const scale = Math.sqrt(layoutArea / asked)

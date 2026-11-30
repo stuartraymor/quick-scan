@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-export interface AlignmentScope { features:boolean; importedCad:boolean }
+export interface AlignmentScope { features:boolean; importedCad:boolean; keepOtherMeshes?:boolean }
 export const defaultAlignmentScope:AlignmentScope={features:true,importedCad:false}
 // Store subscribers run synchronously inside the alignment transaction.
 let applying:AlignmentScope|null=null

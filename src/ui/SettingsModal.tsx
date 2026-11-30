@@ -7,7 +7,7 @@
 // are not here: those change with the job in hand and live on the view bar,
 // in the corner of the stage.
 
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useAgentConnectionHint } from '../commands/agentSetup'
 import { COLORMAPS, colormapById, cssRgb, legendGradient } from '../core/field/colormap'
 import { CREASE_ANGLE_DEG, CREASE_ANGLE_MAX, CREASE_ANGLE_MIN, CREASE_ANGLE_STEP, type CreaseMode } from '../core/geometry/crease'
@@ -99,6 +99,8 @@ export function SettingsModal() {
   // The page shown; Navigation first, as QUICKSURFACE opens its options.
   const [page, setPage] = useState<SettingsPage>('navigation')
   const open = usePrefs((s) => s.settingsOpen)
+  const target = usePrefs((s) => s.settingsTarget)
+  useEffect(() => { if (open && target) setPage(target) }, [open, target])
   const close = usePrefs((s) => s.openSettings)
   const uiTheme = usePrefs((s) => s.uiTheme)
   const setUiTheme = usePrefs((s) => s.setUiTheme)
@@ -165,6 +167,7 @@ export function SettingsModal() {
     <div className="modalback" onClick={() => close(false)}>
       <div
         className="modal settings"
+        data-ai-theme={page === 'agents' ? '' : undefined}
         data-test="settings-modal"
         role="dialog"
         aria-labelledby="settings-title"

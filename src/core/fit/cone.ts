@@ -13,6 +13,8 @@ import { fitCircle2d } from './circle2d'
 import { clippedRefit } from './clip'
 import { centroidOf, cross, normalizeOrZ, orthoBasis, projectOntoPlane, rmsOver, solveLinear, symmetricEigen3 } from './linalg'
 import { ransacConsensus } from './ransac'
+import { dot, sub } from '../vec'
+import { minimizeSimplex } from './simplex'
 
 /** Orthogonal distance of a point from the cone surface (positive outside),
  *  plus the unit radial direction, axial position and radial distance there.
@@ -133,6 +135,8 @@ export function fitConeOnAxis(
   positions: Float32Array,
   idx: ArrayLike<number>,
   axis: Vec3,
+  through?: Vec3,
+  refineCenter = false,
 ): Cone | null {
   const n = idx.length
   if (n < 6) return null
@@ -144,33 +148,47 @@ export function fitConeOnAxis(
 
   // Project onto the (u, v) plane through the centroid.
   const { pu, pv } = projectOntoPlane(positions, idx, centre, u, v)
-  const fit2d = fitCircle2d(pu, pv)
+  const offset = through && sub(through, centre)
+  const fit2d = offset
+    ? { cu: dot(offset, u), cv: dot(offset, v) }
+    : fitCircle2d(pu, pv)
   if (!fit2d) return null
-  const { cu, cv } = fit2d
+  let { cu, cv } = fit2d
 
   // rho against t is a straight line on a cone: rho = r + t·tan(phi).
-  let st = 0, stt = 0, sr = 0, str = 0
+  let st = 0, stt = 0
+  const heights = new Float64Array(n)
   for (let i = 0; i < n; i++) {
     const j = idx[i] * 3
     const qx = positions[j] - mx
     const qy = positions[j + 1] - my
     const qz = positions[j + 2] - mz
     const t = qx * d[0] + qy * d[1] + qz * d[2]
-    const rho = Math.hypot(pu[i] - cu, pv[i] - cv)
+    heights[i] = t
     st += t
     stt += t * t
-    sr += rho
-    str += t * rho
   }
   const det = n * stt - st * st
   // All points at one axial position — a circle slice — cannot say how the
   // radius changes along the axis; call it straight and let refinement decide.
-  let tan = 0
-  let r = sr / n
-  if (det > 1e-12 * Math.max(1, stt) * n) {
-    tan = (n * str - st * sr) / det
-    r = (sr - tan * st) / n
+  function taper(x: number, y: number) {
+    let sr = 0, str = 0, srr = 0
+    for (let i = 0; i < n; i++) {
+      const rho = Math.hypot(pu[i] - x, pv[i] - y)
+      sr += rho
+      str += heights[i] * rho
+      srr += rho * rho
+    }
+    const tan = det > 1e-12 * Math.max(1, stt) * n ? (n * str - st * sr) / det : 0
+    const r = (sr - tan * st) / n
+    return { tan, r, squares: Math.max(0, srr - r * sr - tan * str) }
   }
+  if (refineCenter && !through) {
+    // Unevenly sampled conical rings do not project to a single circle.
+    // At each trial center solve the two linear taper parameters exactly.
+    ;[cu, cv] = minimizeSimplex([cu, cv], ([x, y]) => taper(x, y).squares, 300)
+  }
+  const { tan, r } = taper(cu, cv)
   if (!Number.isFinite(r) || !(r > 0) || !Number.isFinite(tan)) return null
 
   return canonical({

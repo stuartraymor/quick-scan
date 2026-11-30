@@ -9,7 +9,7 @@ import { overdefiningConstraints } from '../core/overdefined'
 import type { StoreApi } from 'zustand'
 import type { Vec2 } from '../../../src/core/flat/types'
 import { dot2, len2, perp2, scale2, sub2 } from '../../../src/core/flat/vec2'
-import type { SectionFrame } from '../../../src/core/section/frame'
+import { frameKey, type SectionFrame } from '../../../src/core/section/frame'
 import { addScaled, cross, normalize, scale } from '../../../src/core/vec'
 import { fmtLen } from '../../../src/core/units'
 import { usePrefs } from '../../../src/state/prefsStore'
@@ -22,15 +22,15 @@ import { dimPlaceAt } from '../core/dimLayout'
 import { arcGripFraction, detached, joinedGrips, moveAnchor, reshapeArc, rigidCluster, rotateSketch, translateEntity } from '../core/drag'
 import { arcAbout, circleFrom, coincidentFor, dimensionFor, dimensionIsImmediate, dimPickAt, drawClicks, originHold, rectangleCorners, relPickAt, tangentArc, type DimPick } from '../core/draw'
 import { centresCoincident, referencePull, roundByCentre, sharesCentre, whyUnmet } from '../core/centreRelations'
-import { planeOffset, type PlaneRef, planeTakesOffset, type SketchFeature, withPlaneOffset } from '../core/features'
-import { cornerLinesAt } from '../core/filletCorner'
+import { planeTakesOffset, type SketchFeature, withPlaneOffset } from '../core/features'
+import { cornerLinesAt, resizeTangentFillet } from '../core/filletCorner'
 import { DEFAULT_FIT_OPTIONS } from '../core/fitOptions'
 import { nominalOf } from '../core/nominal'
 import { replaceSketch } from '../core/parameters'
 import { resolvePlaneFrame } from '../core/resolve'
 import { shadowPieceCount, shadowSketch } from '../core/shadowPieces'
-import { addConstraint, addEntity, addPolygon, addRectangle, addRectangleCentre, addTurnedRectangle, type Anchor, type AnchorAt, anchorPoint, anchorsOf, endsOf, arcThrough, cloneSketch, type ConstraintInput, entityOf, fixedEntityOf, isDimension, isQuadrant, lineDir, patternPieces, relationTakes, removeConstraint, rimRadius, removeEntities, type Sketch, sketchBounds, type SketchEntity, type SketchLine, splineJoint, type SketchSpline } from '../core/sketch'
-import { placeForRelation } from '../core/relationPlacement'
+import { constraintEntities, addConstraint, addEntity, addPolygon, addRectangle, addRectangleCentre, addTurnedRectangle, type Anchor, type AnchorAt, anchorPoint, anchorsOf, endsOf, arcThrough, cloneSketch, type ConstraintInput, entityOf, fixedEntityOf, isDimension, isQuadrant, lineDir, patternPieces, relationTakes, removeConstraint, rimRadius, removeEntities, type Sketch, sketchBounds, type SketchEntity, type SketchLine, splineJoint, type SketchSpline } from '../core/sketch'
+import { placeForRelation, resizeFreeAngle, resizeAxisLine } from '../core/relationPlacement'
 import { fitSplineToPoints, splineScatter } from '../core/sketchSpline'
 import { levelImage, moveImage, scaleImage } from '../core/sketchImage'
 import { lineDragCrossings, lineIntent, snapHold, type SnapHold, type SnapKind, snapLineDrag, snapSketchPoint } from '../core/snap'
@@ -84,7 +84,8 @@ function placeLines(sketch: Sketch, kind: string, ids: readonly number[], before
   // Horizontal / Vertical turn the line and the solver carries any line tied
   // to it by direction along; only a length dimension holds it in place.
   const held = (id: number) => kind === 'equal' ? holds(id, sizeKinds) : kind === 'parallel' || kind === 'perpendicular' ? holds(id, turnKinds) : holds(id, new Set(['length']))
-  const placed = placeForRelation(kind, (lines as SketchLine[]).map((l) => (held(l.id) ? { ...l, fixed: true } : l)))
+  const freeDirections = !before.constraints.some(c => !c.driven && constraintEntities(c).some(id => ids.includes(id)))
+  const placed = placeForRelation(kind, (lines as SketchLine[]).map((l) => (held(l.id) ? { ...l, fixed: true } : l)), freeDirections)
   if (!placed || placed.size === 0) return undefined
   sketch.entities = sketch.entities.map((e) => placed.get(e.id) ?? e)
   const pull: Pull[] = []
@@ -252,15 +253,17 @@ function badDimensionValue(kind: string, value: number, sector = false): string 
   return null
 }
 
-/** The angle a plane through an axis is turned to; 0 for any other. */
-const planeAngle = (p: PlaneRef): number => (p.kind === 'radial' ? p.angleDeg : 0)
-
 export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startSketchOn' | 'startSketch' | 'editSketch' | 'projectInto' | 'setSketch' | 'discardSketch' | 'setSketchTool' | 'armRelation' | 'setSketchName' | 'setSketchImage' | 'startImagePick' | 'scaleSketchImage' | 'setSketchOffset' | 'flipSketchOrientation' | 'setSketchLevel' | 'setSketchAngle' | 'setSketchTolerance' | 'sketchClick' | 'sketchTangentArc' | 'finishSpline' | 'moveSplinePoint' | 'fitSplinesToSlice' | 'sketchBoxSelect' | 'sketchDragStart' | 'sketchDrag' | 'sketchDragEnd' | 'alignToSelected' | 'autoFit' | 'refitChains' | 'inferAllCorners' | 'closeAll' | 'joinSelected' | 'addRelation' | 'addDimension' | 'dimensionSelection' | 'setDimensionValue' | 'setDimensionForm' | 'setDimensionDriven' | 'finishDimension' | 'removeSelectedConstraint' | 'overdefining' | 'removeConstraints' | 'selectConstraint' | 'deleteSelected' | 'sharpenSelected' | 'filletSelected' | 'chamferSelected' | 'moveDimension' | 'toggleFixedSelected' | 'toggleConstructionSelected' | 'clearSelection' | 'openSketchPattern' | 'setSketchPattern' | 'applySketchPattern' | 'cancelSketchPattern' | 'putDownDimension' | 'undoSketch' | 'redoSketch' | 'solveNow' | 'commitSketch' | 'finishAndExtrude' | 'finishAndRevolve'> => ({
 
   startSketchOn: (plane) => {
     const store = useStore.getState()
     const frame = resolvePlaneFrame(plane, { sections: store.sections, elements: store.elements, modelCenter: store.modelCenter })
     if (!frame) return false
+    const editing = get().sketchDraft
+    if (editing?.placing && editing.featureId !== undefined) {
+      set({ sketchDraft: { ...editing, plane, frame, fitted: {}, exprs: undefined } })
+      return true
+    }
     get().startSketch(plane, frame)
     // A sketch on a shadow starts with its outline: the lines and arcs it
     // was read to, as they are, not its drawing fitted again. One undo
@@ -1415,7 +1418,9 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
         void _expr
         return expr ? { ...rest, value, expr } : { ...rest, value }
       })
-      return { sketchDraft: settle({ ...d, ...dimensionDone(d, id) }, before) }
+      const resized = held.kind === 'angle' ? resizeFreeAngle(d.sketch, held, value) : (held.kind === 'length' || held.kind === 'distance') ? resizeAxisLine(d.sketch, held, value) : (held.kind === 'radius' || held.kind === 'diameter') &&
+        resizeTangentFillet(d.sketch, held.entity, held.kind === 'radius' ? value : value / 2)
+      return { sketchDraft: settle({ ...d, ...dimensionDone(d, id) }, before, undefined, false, resized) }
     }, 'The dimension')),
 
   setDimensionForm: (id, form, typed, typedExpr = null) =>
@@ -1719,7 +1724,7 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
       // was built from before the sketch was opened, which the worker still
       // holds and hands back without a rebuild. Nor is nothing an undo step.
       const stored = s.features.find((f) => f.id === id)
-      const samePlace = stored?.kind === 'sketch' && planeOffset(stored.plane) === planeOffset(d.plane) && planeAngle(stored.plane) === planeAngle(d.plane) && stored.exprs?.offset === d.exprs?.offset && stored.image === d.image
+      const samePlace = stored?.kind === 'sketch' && JSON.stringify(stored.plane) === JSON.stringify(d.plane) && frameKey(stored.frame) === frameKey(d.frame) && stored.exprs?.offset === d.exprs?.offset && stored.image === d.image
       if (d.history.length === 0 && stored?.kind === 'sketch' && samePlace && (d.name.trim() || stored.name) === stored.name) {
         set({ sketchDraft: null, buildVersion: s.buildVersion + 1 })
         return id

@@ -7,6 +7,7 @@ import type { Vec2 } from '../../../src/core/flat/types'
 import { useSketchBrush } from '../state/sketchBrushStore'
 import { useReverse } from '../state/reStore'
 import { XY } from './reKit'
+import nativeBasicLine from './fixtures/basic-part-line-117.json'
 
 const options = { tolerance: 0.1, axisDegrees: 1, curvePoints: 8 }
 it('keeps curve painting immediate and commits the latest full selection before its preview timer', () => {
@@ -42,6 +43,15 @@ const transform = (p: Vec2): Vec2 => [25 + p[0] * Math.cos(0.37) - p[1] * Math.s
 const polygonPoints = (corners: Vec2[]): Vec2[] => corners.flatMap((a, j) => Array.from({ length: 30 }, (_, i): Vec2 => { const b = corners[(j + 1) % corners.length], u = i / 30; return transform([a[0] * (1 - u) + b[0] * u, a[1] * (1 - u) + b[1] * u]) }))
 
 describe('section-point brush geometry', () => {
+  it('matches the saved QUICKSURFACE basic_part line with all 117 picked samples', () => {
+    const fit = fitBrushPrimitive('line', sample(nativeBasicLine.points.map(([x,y]) => [x,y])), options)
+    if (!fit.ok || fit.entity.kind !== 'line') throw Error('Expected a fitted line')
+    for (const end of ['a', 'b'] as const) {
+      const [x, y] = nativeBasicLine[end]
+      expect(Math.hypot(fit.entity[end][0] - x, fit.entity[end][1] - y)).toBeLessThan(0.000002)
+    }
+    expect(fit.axis).toBeUndefined()
+  })
   it('keeps a continuous curve selectable across repeated section vertices', () => {
     const data=Array.from({length:41},(_,i):Vec2=>[i/2,.02*Math.sin(i*.2)])
     const baseline=fitBrushPrimitive('curve',sample(data),options)

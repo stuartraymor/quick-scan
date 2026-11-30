@@ -17,7 +17,7 @@ export const useFreeformEditor = create<{
 }>(set => ({
   open: false, targetId: null, controlNet: false,
   tolerance: .01, colouring: 'gradient',
-  meshDisplay: 'offset', meshOpacity: 85, meshOffset: 70,
+  meshDisplay: 'offset', meshOpacity: 85, meshOffset: 0,
   setMeshDisplay: meshDisplay => set({meshDisplay}),
   setMeshOpacity: meshOpacity => set({meshOpacity:Math.max(0,Math.min(100,meshOpacity))}),
   setMeshOffset: meshOffset => set({meshOffset:Math.max(0,Math.min(100,meshOffset))}),

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* A compact desktop dialog face, independently styled from live reference
    observations. Scoped tokens leave viewport, AI and stored theme unchanged. */
-.tool-inspector, .qs-quick, .qs-overlay, .modalback > .modal, .ribbon-menu, .re-menu, .picklist, .partmenu, .appmenu {
+.tool-inspector, .qs-quick, .qs-overlay, .modalback > .modal:not([data-ai-theme]), .ribbon-menu, .re-menu, .picklist, .partmenu, .appmenu {
   --chassis: #f0f0f0; --panel: #f0f0f0; --well: #fff; --well-deep: #e5e5e5;
   --ink: #171717; --dim: #666; --faint: #929292;
   --line: #ccc; --line-strong: #a6a6a6;
@@ -141,7 +141,7 @@
   --command-selected:#205f91;
   --command-selected-border:#a4d9ff;
 }
-:root[data-theme='dark'] :is(.tool-inspector,.qs-quick,.qs-overlay,.modalback > .modal,.ribbon-menu,.re-menu,.picklist,.partmenu,.appmenu) {
+:root[data-theme='dark'] :is(.tool-inspector,.qs-quick,.qs-overlay,.modalback > .modal:not([data-ai-theme]),.ribbon-menu,.re-menu,.picklist,.partmenu,.appmenu) {
   --chassis: inherit; --panel: inherit; --well: inherit; --well-deep: inherit;
   --ink: inherit; --dim: inherit; --faint: inherit; --line: inherit; --line-strong: inherit;
   --accent: inherit; --accent-d: inherit; --accent-soft: inherit; --glass: inherit; --strip: inherit;

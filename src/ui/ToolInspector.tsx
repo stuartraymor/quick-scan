@@ -6,6 +6,7 @@ import { documentHistoryToEnd, useDocumentOrder } from '../state/documentOrderSt
 import {useInteractiveAlign} from '../state/interactiveAlignStore'
 import type { PluginRuntime } from '../plugins/api'
 import { Icon } from './icons'
+import { constructTitle } from './ConstructEditor'
 import './tool-inspector.css'
 import './command-widgets.css'
 
@@ -29,7 +30,7 @@ export function ToolInspector({ context, children, scanFooter, onScanStep }: { s
   const align = useStore(s => s.alignDraft)
   const dimension = useStore(s => s.dimDraft)
   const interactive = useInteractiveAlign(s => s.open)
-  const coreTitle = interactive ? 'Align Interactive' : draft ? `${draft.kind[0].toUpperCase()}${draft.kind.slice(1)}` : section ? 'Cross section' : align ? 'Align by coordinate system' : dimension ? 'Dimension' : null
+  const coreTitle = interactive ? 'Align Interactive' : draft ? constructTitle(draft.kind, draft.method) : section ? 'Cross section' : align ? 'Align by coordinate system' : dimension ? 'Dimension' : null
   const step = useShell(s => s.prepareStep)
   const edit = useShell(s => s.editScanOpen)
   const file = useStore(s => s.fileName)

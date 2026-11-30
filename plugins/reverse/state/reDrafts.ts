@@ -5,13 +5,13 @@ import { emptyRoundGroups, mapRoundGroups, roundRoles, validLaw } from '../core/
 // feature box is ready, what a snap edits, the key number a feature shows,
 // what a grip's field reads. No state here; the store calls these.
 
+import { useStore } from '../../../src/state/store'
 import type { WorldAxis } from '../../../src/core/section/frame'
 import type { Vec3 } from '../../../src/core/types'
 import type { DisplayUnits } from '../../../src/core/units'
 import { addScaled, cross, dot, normalize, sub } from '../../../src/core/vec'
-import { PALETTE } from '../../../src/state/palette'
 import type { FaceInfo, FeatureResult } from '../core/build'
-import { bodyMaker, type DraftFeature, extentEndsOnPart, type Feature, islandOf, pickedProfiles, profileSpan, type ResolveContext, revolveMaxDeg, type SketchFeature, SURFACE_MIN_REGION, type TrimTool } from '../core/features'
+import { type DraftFeature, extentEndsOnPart, type Feature, pickedProfiles, profileSpan, type ResolveContext, revolveMaxDeg, type SketchFeature, SURFACE_MIN_REGION, type TrimTool } from '../core/features'
 import { resolveAxis } from '../core/resolve'
 import { movesNothing, pivotOf } from '../core/move'
 import { nominalStep } from '../core/nominal'
@@ -49,6 +49,10 @@ export function featuresToBuild(s: Pick<ReState, 'features' | 'sketchDraft' | 'e
 }
 
 /** Whether a feature being set up has everything it needs to be created. */
+export function manualTrimCanCommit(d: Extract<FeatureDraft, { kind: 'trim' }>): boolean {
+  return d.removed?.length !== 0 || (d.tools.length === 2 && d.tools.some(tool => tool.kind === 'sketch') && d.tools.some(tool => tool.kind === 'body'))
+}
+
 export function featureDraftReady(d: FeatureDraft): boolean {
   switch (d.kind) {
     case 'shell':
@@ -87,7 +91,7 @@ export function featureDraftReady(d: FeatureDraft): boolean {
     case 'network':
       return networkReady(d)
     case 'trim':
-      return d.tools.length >= (d.removed ? 2 : 1) && d.tolerance > 0 && d.overlap > 0 && d.overlap <= 1
+      return d.tools.length >= (d.removed ? 2 : 1) && d.tools.some(t => t.kind !== 'sketch') && d.tolerance > 0 && d.overlap >= 0 && d.overlap <= 1
     case 'draft':
       return d.body !== null && d.neutral !== null && d.faces.length > 0 && [d.angleDeg, ...(d.groups ?? []).map((g) => g.angleDeg)].every((a) => Math.abs(a) > 1e-9 && Math.abs(a) < 89) && (d.groups ?? []).every((g) => g.faces.length > 0)
     case 'moveFace':
@@ -157,10 +161,14 @@ export function snapDraftOf(d: FeatureDraft): Omit<DraftFeature, 'id' | 'name'> 
   }
 }
 
-/** The trim's tolerance from the scan's own scatter, read where it matters:
- *  three times the median σ of the surfaces being trimmed, between 0.05
- *  and 0.5 mm — or 0.3 mm with no fitted surface among the tools. */
-export function trimToleranceFor(tools: readonly TrimTool[], results: Record<number, FeatureResult>): number {
+/** Trim uses 0.5% of the scan's longest side, rounded to tenths of a
+ * millimetre. Keep sub-tenth tolerances positive for the CAD kernel.
+ * Without a scan extent, continue to use the available fit residuals. */
+export function trimToleranceFor(tools: readonly TrimTool[], results: Record<number, FeatureResult>, bounds = useStore.getState().modelBounds): number {
+  if (bounds) {
+    const span = Math.max(...bounds.max.map((value, axis) => value - bounds.min[axis]))
+    if (Number.isFinite(span) && span > 0) return Math.round(span / 20) / 10 || span / 200
+  }
   const sigmas = tools.map((t) => (t.kind === 'body' ? results[t.id]?.surface?.rms : undefined)).filter((s): s is number => s !== undefined && Number.isFinite(s) && s > 0).sort((a, b) => a - b)
   if (sigmas.length === 0) return DEFAULT_SPLIT_TOLERANCE_MM
   return Math.round(Math.min(0.5, Math.max(0.05, 3 * sigmas[sigmas.length >> 1])) * 1000) / 1000
@@ -230,7 +238,7 @@ export function featureOfDraft(d: FeatureDraft, id: number, name: string): Featu
     case 'mirror':
       return { id, kind: 'mirror', name, body: d.body!, plane: d.plane!, join: d.join, visible: true }
     case 'boolean':
-      return { id, kind: 'boolean', name, op: d.op, body: d.body!, tool: d.tool!, ...(d.keep ? { keep: true } : {}), visible: true }
+      return { id, kind: 'boolean', name, ...(d.divideClosedCylinders ? { divideClosedCylinders: d.divideClosedCylinders } : {}), op: d.op, body: d.body!, tool: d.tool!, ...(d.keep ? { keep: true } : {}), visible: true }
     case 'sheet':
       return { id, kind: 'sheet', name, ...(d.planar ? { planar: true } : {}), ...(d.projectOnto !== undefined ? { projectOnto: d.projectOnto } : {}), sketchId: d.sketchId!, from: d.from, to: d.to, visible: true }
     case 'split':
@@ -246,7 +254,7 @@ export function featureOfDraft(d: FeatureDraft, id: number, name: string): Featu
     case 'surface':
       return { id, kind: 'surface', name, region: d.region, fit: { ...d.fit, net: d.fit.net ? { ...d.fit.net } : null }, ...(d.controlSurface ? { controlSurface: structuredClone(d.controlSurface) } : {}), shape: d.shape, constrain: { ...d.constrain }, ...(d.regionBox ? { regionBox: d.regionBox } : {}), ...(d.regionStale ? { regionStale: d.regionStale } : {}), visible: true }
     case 'trim':
-      return { id, kind: 'trim', name, ...(d.mergeFaces === false ? { mergeFaces: false } : {}), ...(d.groupFaces === false ? { groupFaces: false } : {}), ...(d.removed ? { removed: d.removed } : {}), ...(d.corrections?.length && !d.removed ? { corrections: d.corrections } : {}), tools: d.tools.map((t) => ({ ...t })), tolerance: d.tolerance, overlap: d.overlap, visible: true }
+      return { id, kind: 'trim', name, ...(d.singleOpenPath && !d.sewOnly ? { singleOpenPath: true } : {}), ...(d.sewOnly ? { sewOnly: true } : {}), ...(d.mergeFaces === false ? { mergeFaces: false } : {}), ...(d.groupFaces === false ? { groupFaces: false } : {}), ...(d.removed ? { removed: d.removed } : {}), ...(d.corrections?.length && !d.removed ? { corrections: d.corrections } : {}), tools: d.tools.map((t) => ({ ...t })), tolerance: d.tolerance, overlap: d.overlap, visible: true }
     case 'draft':
       return { id, kind: 'draft', name, body: d.body!, neutral: d.neutral!, faces: d.faces.map((f) => f.fingerprint), angleDeg: d.angleDeg, ...(d.groups?.length ? { groups: d.groups.map((g) => ({ faces: g.faces.map((f) => f.fingerprint), angleDeg: g.angleDeg })) } : {}), visible: true }
     case 'moveFace':
@@ -258,7 +266,7 @@ export function featureOfDraft(d: FeatureDraft, id: number, name: string): Featu
     case 'offsetBody':
       return { id, kind: 'offsetBody', name, body: d.body!, distance: d.distance, keep: d.keep, visible: true }
     case 'import':
-      return { id, kind: 'import', name, file: { ...d.file! }, ...(d.alignment?{alignment:d.alignment}:{}), visible: true }
+      return { id, kind: 'import', name, file: { ...d.file! }, ...(d.simplifyPolygonBoundaries ? { simplifyPolygonBoundaries: true } : {}), ...(d.restorePeriodicBands ? { restorePeriodicBands: true } : {}), ...(d.alignment?{alignment:d.alignment}:{}), visible: true }
     case 'moveBody':
       return { id, kind: 'moveBody', name, bodies: [...d.bodies], pivot: [...d.pivot], translate: [...d.translate], rotate: [...d.rotate], ...(d.scale !== undefined && d.scale !== 1 ? { scale: d.scale } : {}), copy: d.copy, visible: true }
   }
@@ -343,10 +351,25 @@ export function revolveDraftReady(d: RevolveDraft): boolean {
   return d.sketchId !== null && d.regions.length > 0 && d.axis !== null && d.angleDeg > 0 && d.angleDeg <= revolveMaxDeg(d.pitch)
 }
 
-/** The angle a revolve's box takes: positive, at most a full turn without
- *  a pitch and a thousand with one, to a tenth of a degree. */
+/** The smallest angle a revolve's box takes: a thousandth of a degree. */
+export const REVOLVE_MIN_DEG = 0.001
+
+/** The angle a revolve's box takes, as typed: its size, at most a full turn
+ *  without a pitch and a thousand with one. Not rounded — 33.75° is 33.75°. */
 export function revolveAngle(deg: number, pitch: number): number {
-  return Math.min(revolveMaxDeg(pitch), Math.max(0.1, Math.round(Math.abs(deg) * 10) / 10))
+  return Math.min(revolveMaxDeg(pitch), Math.max(REVOLVE_MIN_DEG, Math.abs(deg)))
+}
+
+/** What an angle typed into a revolve's box sets: its size and, for a plain
+ *  revolve, its sign as the way round the axis — −45 turns 45° the other
+ *  way. A coil's way round is its hand, so there the sign is dropped. */
+export function revolveTyped(deg: number, pitch: number): Pick<RevolveDraft, 'angleDeg' | 'reversed'> {
+  return { angleDeg: revolveAngle(deg, pitch), reversed: pitch === 0 && deg < 0 }
+}
+
+/** The angle as a revolve's box shows it: negative when turned the other way. */
+export function revolveShown(d: Pick<RevolveDraft, 'angleDeg' | 'pitch' | 'reversed'>): number {
+  return d.pitch === 0 && d.reversed ? -d.angleDeg : d.angleDeg
 }
 
 /** A coil's pitch to start with: half again as far as the picked profiles
@@ -448,8 +471,8 @@ export function withKeyParameter(f: Feature, value: number): Feature {
 
 /** The colour a body wears, by the feature that made it — and a further
  *  body a step left, a piece apart, a colour further along. */
-export function bodyColor(id: number): string {
-  return PALETTE[(bodyMaker(id) + 5 + 3 * islandOf(id)) % PALETTE.length]
+export function bodyColor(_id: number): string {
+  return '#73a9c9'
 }
 
 /** Whether a coordinate plane is drawn: as its eye was set, else shown on a

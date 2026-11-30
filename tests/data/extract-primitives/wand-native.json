@@ -1,0 +1,234 @@
+[
+  {
+    "mesh": "strip",
+    "seed": 60,
+    "degrees": 0,
+    "vertices": 3,
+    "triangles": 1,
+    "faceHash": "39fa9ec190eee7b6f4dff1100d6343e10918d044c75eac8f9e9a2596173f80c9"
+  },
+  {
+    "mesh": "strip",
+    "seed": 60,
+    "degrees": 1,
+    "vertices": 10,
+    "triangles": 8,
+    "faceHash": "f612cb106b39ad7bf39b9244c95abf6d3b577730e30915f633126f3c78b14884"
+  },
+  {
+    "mesh": "strip",
+    "seed": 60,
+    "degrees": 1.4,
+    "vertices": 10,
+    "triangles": 8,
+    "faceHash": "f612cb106b39ad7bf39b9244c95abf6d3b577730e30915f633126f3c78b14884"
+  },
+  {
+    "mesh": "strip",
+    "seed": 60,
+    "degrees": 1.6,
+    "vertices": 65,
+    "triangles": 96,
+    "faceHash": "88bf049608990cf486f2669ed7a7a0cb623aa7ed4c8320554c06688768b901ed"
+  },
+  {
+    "mesh": "strip",
+    "seed": 60,
+    "degrees": 2,
+    "vertices": 65,
+    "triangles": 96,
+    "faceHash": "88bf049608990cf486f2669ed7a7a0cb623aa7ed4c8320554c06688768b901ed"
+  },
+  {
+    "mesh": "strip",
+    "seed": 60,
+    "degrees": 3,
+    "vertices": 65,
+    "triangles": 96,
+    "faceHash": "88bf049608990cf486f2669ed7a7a0cb623aa7ed4c8320554c06688768b901ed"
+  },
+  {
+    "mesh": "strip",
+    "seed": 60,
+    "degrees": 5,
+    "vertices": 65,
+    "triangles": 96,
+    "faceHash": "88bf049608990cf486f2669ed7a7a0cb623aa7ed4c8320554c06688768b901ed"
+  },
+  {
+    "mesh": "strip",
+    "seed": 60,
+    "degrees": 10,
+    "vertices": 65,
+    "triangles": 96,
+    "faceHash": "88bf049608990cf486f2669ed7a7a0cb623aa7ed4c8320554c06688768b901ed"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 208,
+    "degrees": 1,
+    "vertices": 3,
+    "triangles": 1,
+    "faceHash": "8df66f64b57424391d363fd6b811fed3c430c77597da265025728bd637bad804"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 208,
+    "degrees": 1.4,
+    "vertices": 3,
+    "triangles": 1,
+    "faceHash": "8df66f64b57424391d363fd6b811fed3c430c77597da265025728bd637bad804"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 208,
+    "degrees": 1.6,
+    "vertices": 3,
+    "triangles": 1,
+    "faceHash": "8df66f64b57424391d363fd6b811fed3c430c77597da265025728bd637bad804"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 208,
+    "degrees": 2,
+    "vertices": 3,
+    "triangles": 1,
+    "faceHash": "8df66f64b57424391d363fd6b811fed3c430c77597da265025728bd637bad804"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 208,
+    "degrees": 3,
+    "vertices": 4,
+    "triangles": 2,
+    "faceHash": "10c7dad85a42bc58f3058b3691e09c2150fb694c3c8bbdd6160bf592290d4bd8"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 208,
+    "degrees": 5,
+    "vertices": 370,
+    "triangles": 647,
+    "faceHash": "ad271d2b61a498f84b6f8ffa82f7b80aa25bfc8e6bfb171b4058eac2b6de1017"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 208,
+    "degrees": 10,
+    "vertices": 766,
+    "triangles": 1391,
+    "faceHash": "29725b803453875997675dfeebda35e647c844aeb5ad184bbb15fd468b7253d1"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 826,
+    "degrees": 1,
+    "vertices": 6,
+    "triangles": 4,
+    "faceHash": "7053297da860ace6ecdb7752480e10fca9bda5712c617a08a89173a6aecac6b7"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 826,
+    "degrees": 1.4,
+    "vertices": 6,
+    "triangles": 4,
+    "faceHash": "7053297da860ace6ecdb7752480e10fca9bda5712c617a08a89173a6aecac6b7"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 826,
+    "degrees": 1.6,
+    "vertices": 6,
+    "triangles": 4,
+    "faceHash": "7053297da860ace6ecdb7752480e10fca9bda5712c617a08a89173a6aecac6b7"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 826,
+    "degrees": 2,
+    "vertices": 7,
+    "triangles": 5,
+    "faceHash": "1474c4b6077a7d008d69c2ff3df22bc3faff6b910bea66b4adc5b0488946bb65"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 826,
+    "degrees": 3,
+    "vertices": 7,
+    "triangles": 5,
+    "faceHash": "1474c4b6077a7d008d69c2ff3df22bc3faff6b910bea66b4adc5b0488946bb65"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 826,
+    "degrees": 5,
+    "vertices": 370,
+    "triangles": 647,
+    "faceHash": "ad271d2b61a498f84b6f8ffa82f7b80aa25bfc8e6bfb171b4058eac2b6de1017"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 826,
+    "degrees": 10,
+    "vertices": 766,
+    "triangles": 1391,
+    "faceHash": "29725b803453875997675dfeebda35e647c844aeb5ad184bbb15fd468b7253d1"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 1263,
+    "degrees": 1,
+    "vertices": 3,
+    "triangles": 1,
+    "faceHash": "51e1424eeb514560081905811593feb19b6594c1e79146eae6fff3bed87a3e5a"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 1263,
+    "degrees": 1.4,
+    "vertices": 3,
+    "triangles": 1,
+    "faceHash": "51e1424eeb514560081905811593feb19b6594c1e79146eae6fff3bed87a3e5a"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 1263,
+    "degrees": 1.6,
+    "vertices": 3,
+    "triangles": 1,
+    "faceHash": "51e1424eeb514560081905811593feb19b6594c1e79146eae6fff3bed87a3e5a"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 1263,
+    "degrees": 2,
+    "vertices": 4,
+    "triangles": 2,
+    "faceHash": "c37f250c39a1e62e369aba16050d757ad74f3befd19679fedb510e3f0cee5977"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 1263,
+    "degrees": 3,
+    "vertices": 4,
+    "triangles": 2,
+    "faceHash": "c37f250c39a1e62e369aba16050d757ad74f3befd19679fedb510e3f0cee5977"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 1263,
+    "degrees": 5,
+    "vertices": 4,
+    "triangles": 2,
+    "faceHash": "c37f250c39a1e62e369aba16050d757ad74f3befd19679fedb510e3f0cee5977"
+  },
+  {
+    "mesh": "bumpy",
+    "seed": 1263,
+    "degrees": 10,
+    "vertices": 4,
+    "triangles": 2,
+    "faceHash": "c37f250c39a1e62e369aba16050d757ad74f3befd19679fedb510e3f0cee5977"
+  }
+]

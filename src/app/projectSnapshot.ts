@@ -24,7 +24,7 @@ export function snapshotKey() {
  *  plugin's part that says it has work in it, or a part kept from the
  *  project opened last. */
 function hasContent({ manifest }: ProjectSnapshot): boolean {
-  if (manifest.scan || manifest.flat.image || Object.keys(keptParts().parts).length > 0) return true
+  if (manifest.scan || manifest.datums?.elements.length || manifest.flat.image || Object.keys(keptParts().parts).length > 0) return true
   return projectSections().some((s) => manifest[s.key] !== undefined && (s.hasContent?.(manifest[s.key]) ?? false))
 }
 

@@ -7,6 +7,7 @@
 import * as THREE from 'three'
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 import type { Vec3 } from '../core/types'
+import { rigidToColumnMajor, type Rigid } from '../core/deviation/rigid'
 import { SurfaceMarking, type PaintBrush } from './marking'
 import type { ControlScheme } from './navSchemes'
 import { OrthoViewport } from './orthoViewport'
@@ -64,7 +65,7 @@ export class PickScene {
   private hoverAt: { x: number; y: number } | null = null
   private hoverDirty = false
 
-  onPick: ((point: Vec3) => void) | null = null
+  onPick: ((point: Vec3, side: 'scan' | 'reference') => void) | null = null
   /** How many vertices the marking covers, reported when a gesture ends. */
   onPaintChange: ((count: number) => void) | null = null
 
@@ -73,10 +74,11 @@ export class PickScene {
     geometry: THREE.BufferGeometry,
     theme: ViewTheme,
     channel?: MarkingChannel,
+    referenceGeometry?: THREE.BufferGeometry,
   ) {
     this.viewport = new OrthoViewport(container, {
       theme,
-      navTargets: () => [this.mesh],
+      navTargets: () => this.reference ? [this.mesh, this.reference] : [this.mesh],
       onPointerDown: (e) =>
         this.marking != null && this.marking.pointerGesture() !== null
           ? this.marking.handlePointerDown(e)
@@ -90,8 +92,8 @@ export class PickScene {
         this.updateHover()
       },
       onClick: (x, y) => {
-        const point = this.pick(x, y)
-        if (point) this.onPick?.(point)
+        const hit = this.pick(x, y)
+        if (hit) this.onPick?.(hit.point, hit.side)
       },
     })
     this.viewport.scene.add(this.markerGroup)
@@ -113,6 +115,13 @@ export class PickScene {
     if (channel) patchPaintTint(this.material, this.uPaintColor)
     this.mesh = new THREE.Mesh(geometry, this.material)
     this.viewport.scene.add(this.mesh)
+    if (referenceGeometry) {
+      this.reference = new THREE.Mesh(referenceGeometry, new THREE.MeshStandardMaterial({
+        color: '#708ea9', side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+      }))
+      if (!referenceGeometry.boundingBox) referenceGeometry.computeBoundingBox()
+      this.viewport.scene.add(this.reference)
+    }
 
     if (!geometry.boundingBox) geometry.computeBoundingBox()
     const box = geometry.boundingBox!
@@ -124,7 +133,26 @@ export class PickScene {
 
     // No broadside axis here: the part is in an arbitrary pose and is about to
     // be turned by hand anyway, so the plain three-quarter view is enough.
-    this.viewport.frameCamera(box, null)
+    this.viewport.frameCamera(this.viewBounds() ?? box, null)
+  }
+
+  private reference: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null
+
+  private viewBounds(): THREE.Box3 | null {
+    const box = this.mesh.geometry.boundingBox?.clone().applyMatrix4(this.mesh.matrix) ?? null
+    const refBox = this.reference?.geometry.boundingBox
+    if (!box || !this.mesh.visible) return refBox ?? box
+    return refBox && this.reference?.visible ? box.union(refBox) : box
+  }
+
+  setRegistrationView(pose: Rigid | null, visible: 'both' | 'scan' | 'reference'): void {
+    this.mesh.matrixAutoUpdate = false
+    if (pose) this.mesh.matrix.fromArray(rigidToColumnMajor(pose))
+    else this.mesh.matrix.identity()
+    this.mesh.matrixWorldNeedsUpdate = true
+    this.mesh.visible = visible !== 'reference'
+    if (this.reference) this.reference.visible = visible !== 'scan'
+    this.viewport.invalidate()
   }
 
   /** Hang the marking gestures off this canvas, over the scan's shared mask. */
@@ -188,7 +216,7 @@ export class PickScene {
   /** Bring the part back into the frame from wherever it has been turned to,
    *  without turning it any further — see OrthoViewport.fitCamera. */
   fitToView(): void {
-    const box = (this.mesh.geometry as THREE.BufferGeometry).boundingBox
+    const box = this.viewBounds()
     if (box) this.viewport.fitCamera(box)
   }
 
@@ -217,10 +245,11 @@ export class PickScene {
     if (this.marking.armed()) this.marking.updateBrushRing(this.hoverAt)
   }
 
-  private pick(clientX: number, clientY: number): Vec3 | null {
+  private pick(clientX: number, clientY: number): { point: Vec3; side: 'scan' | 'reference' } | null {
     this.viewport.setPickRay(clientX, clientY)
-    const hit = this.viewport.raycaster.intersectObject(this.mesh, false)[0]
-    return hit ? [hit.point.x, hit.point.y, hit.point.z] : null
+    const meshes = [this.mesh, this.reference].filter((m): m is THREE.Mesh => Boolean(m?.visible))
+    const hit = this.viewport.raycaster.intersectObjects(meshes, false)[0]
+    return hit ? { point: [hit.point.x, hit.point.y, hit.point.z], side: hit.object === this.reference ? 'reference' : 'scan' } : null
   }
 
   setMarkers(markers: PickMarker[]): void {
@@ -259,6 +288,7 @@ export class PickScene {
     this.marking?.dispose()
     this.markerGeometry.dispose()
     this.material.dispose()
+    this.reference?.material.dispose()
     this.viewport.dispose()
   }
 }

@@ -42,6 +42,7 @@ import { ExtrudeEditor } from './ExtrudeEditor'
 import { RevolveEditor } from './RevolveEditor'
 import { FeatureEditor } from './FeatureEditor'
 import { NoteList } from './NoteList'
+import { usePlaneEyes } from '../state/rePlaneEyes'
 import { fittedOf, useFitMarks } from '../app/reFitMarks'
 
 /** The coordinate planes' rows in the body list, in CAD's order: XY, XZ, YZ. */
@@ -70,7 +71,7 @@ export function ReversePanel({ onOpenScan, onExportStep, onCompare, chainsOf }: 
   const results = useReverse((s) => s.results)
   const bodies = useReverse((s) => s.bodies)
   const bodyStyles = useReverse((s) => s.bodyStyles)
-  const planesShown = useReverse((s) => s.planesShown)
+  const planesShown = usePlaneEyes()
   const building = useReverse((s) => s.building)
   const buildError = useReverse((s) => s.buildError)
   const sketchDraft = useReverse((s) => s.sketchDraft)
@@ -132,7 +133,7 @@ export function ReversePanel({ onOpenScan, onExportStep, onCompare, chainsOf }: 
   const hasShadow = sections.some((x) => x.kind === 'shadow')
   // A Patch network's sheet is a skin of the part: it goes into the file too.
   const canExport = bodies.some((b) => b.visible && (b.closed || b.surface)) && !building
-  const canCompare = Boolean(fileName) && bodies.some((b) => b.visible && !b.surface) && !building && !busy
+  const canCompare = Boolean(fileName) && bodies.some((b) => b.visible) && !building && !busy
 
   // The rollback bar: dragged between the rows, it lands in the gap nearest
   // the cursor — counted in rows above it — and the list is rolled there as
@@ -441,7 +442,7 @@ export function ReversePanel({ onOpenScan, onExportStep, onCompare, chainsOf }: 
                   ? `${resultText(f, r)} · ${keyParameter(f, len.units)}${exprNote(f)} · ${f.kind === 'extrude' && f.face ? `pulls a face of ${bodyNames(f.face.body)}` : `${f.regions.length} profile${f.regions.length === 1 ? '' : 's'} of ${features.find((g) => g.id === f.sketchId)?.name ?? 'a sketch'}`}`
                   : (() => {
                       const b = bodyFeatureReading(f, bodyNames, { sections, elements }, len.units)
-                      const extra = r?.surface ? ` · σ ${len.fmt(r.surface.rms, 3)}` : r?.trim ? (r.trim.closed ? ` · solid, ${r.trim.kept} of ${r.trim.faces} faces` : ` · open, ${r.trim.openEdges.length} open edge${r.trim.openEdges.length === 1 ? '' : 's'}`) : ''
+                      const extra = r?.surface ? ` · σ ${len.fmt(r.surface.rms, 3)}` : r?.trim ? (r.trim.kept === 0 ? ' · 0 faces' : r.trim.closed ? ` · solid, ${r.trim.kept} of ${r.trim.faces} faces` : ` · open, ${r.trim.openEdges.length} open edge${r.trim.openEdges.length === 1 ? '' : 's'}`) : ''
                       return `${b.text}${extra} — ${b.title}`
                     })()
             // A number an agent had fitted to the scan: said so, with how well.
@@ -451,7 +452,9 @@ export function ReversePanel({ onOpenScan, onExportStep, onCompare, chainsOf }: 
                 <b className="warn" data-test="feature-failed" title={r.message}>
                   ⚠
                 </b>
-              ) : r?.trim && !r.trim.closed ? (
+              ) : r?.trim?.kept === 0 ? (
+                  <b title={about}>0 faces</b>
+                ) : r?.trim && !r.trim.closed ? (
                 <b className="warn" title={about}>
                   ⚠ open
                 </b>

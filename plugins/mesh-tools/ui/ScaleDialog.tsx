@@ -6,6 +6,7 @@ import { useLength } from '../../../src/app/useUnits'
 // is offered only once the preview is current.
 
 import { useState } from 'react'
+import { usePanelTool } from '../../../src/state/panelAccess'
 import { useStore } from '../../../src/state/store'
 
 interface Props {
@@ -16,6 +17,7 @@ interface Props {
 }
 
 export function ScaleDialog({ size, onApply, onClose }: Props) {
+  usePanelTool('Scale')
   const len = useLength()
   const [mode, setMode] = useState<'value' | 'percent'>('percent')
   const [text, setText] = useState('100')
@@ -33,7 +35,7 @@ export function ScaleDialog({ size, onApply, onClose }: Props) {
   const preview = () =>
     setPreviewed(size ? `New size ${size.map((v) => len.fmt(v * factor, 2, { bare: true })).join(' × ')} ${len.word()}` : `Scale × ${factor}`)
   return (
-    <div className="modalback" data-test="scale-dialog" onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}>
+    <div className="modalback tool-backdrop" data-test="scale-dialog" onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}>
       <form
         className="modal"
         style={{ width: 260, display: 'grid', gap: 10, padding: 14 }}

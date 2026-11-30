@@ -4,6 +4,7 @@ import { buildMeshGraph } from '../src/core/geometry/buildGraph'
 import { mulberry32 } from '../src/core/fit/ransac'
 import { absoluteOrientation } from '../src/core/deviation/absoluteOrientation'
 import { NominalSurface, emptyHit } from '../src/core/deviation/surface'
+
 import {
   computeDeviation,
   DEFAULT_MAP_FACING_DEG,
@@ -33,6 +34,15 @@ import {
 } from '../src/core/deviation/rigid'
 import { boxMesh } from './helpers'
 import type { Vec3 } from '../src/core/types'
+
+it('applies the search radius to the triangle inside a candidate BVH box', () => {
+  const surface = new NominalSurface(new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0]), new Uint32Array([0, 1, 2]))
+  const hit = emptyHit()
+  expect(surface.closest(8, 8, 0, hit, 1)).toBe(false)
+  expect(surface.closest(8, 8, 0, hit)).toBe(true)
+  expect(hit.distance).toBeCloseTo(Math.sqrt(18))
+  expect(surface.closest(2, 2, 0.5, hit, 1)).toBe(true)
+})
 
 function randomRigid(rand: () => number, shift: number) {
   const axis: Vec3 = [rand() * 2 - 1, rand() * 2 - 1, rand() * 2 - 1]

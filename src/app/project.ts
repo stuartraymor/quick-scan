@@ -30,6 +30,7 @@ import {
   type FlatPart,
   type ProjectManifest,
   type ScanPart,
+  type DatumPart,
   type ThicknessPart,
 } from '../core/project/manifest'
 import type { ArchiveMember } from '../core/project/archive'
@@ -146,6 +147,7 @@ export const projectUnsaved = (): boolean | null => (unsavedProbe ? unsavedProbe
 export function projectHasContent(sources: SourceFiles): boolean {
   return (
     !!sources.scan ||
+    useStore.getState().elements.length > 0 ||
     !!sources.image ||
     projectSections().some((p) => p.holdsWork?.()) ||
     Object.keys(keptParts().parts).length > 0
@@ -203,6 +205,27 @@ function coreProject(
 ): { manifest: ProjectManifest; members: ArchiveMember[] } {
   const members: ArchiveMember[] = []
 
+  const datums: DatumPart = {
+    elements: s.elements.map(elementToJson),
+    dimensions: s.dimensions,
+    nextId: s.nextId,
+    nextNumber: s.nextNumber,
+    nextOfKind: s.nextOfKind,
+    nextDimensionId: s.nextDimensionId,
+    nextOfDimGroup: s.nextOfDimGroup,
+    settings: s.settings,
+    selectMode: s.selectMode,
+    // The file keeps the switch's old name: it used to put away every overlay
+    // and now puts away the labels alone, which is the same choice as far as
+    // a saved project is concerned.
+    showOverlays: s.showLabels,
+    showBackfaces: s.showBackfaces,
+    ...(s.scanHidden ? { scanHidden: true } : {}),
+    ...(s.elementsHidden ? { elementsHidden: true } : {}),
+    sections: s.sections.map(sectionToJson),
+    nextSectionNumber: s.nextSectionNumber,
+  }
+
   let scan: ScanPart | null = null
   if (sources.scan && s.fileName) {
     const member = `${SCAN_STEM}.${extensionOf(sources.scan.name)}`
@@ -220,24 +243,7 @@ function coreProject(
       ...(companions.length > 0 ? { companions } : {}),
       ...(sources.scan.units && sources.scan.units !== 'mm' ? { units: sources.scan.units } : {}),
       appliedAlignment: s.appliedAlignment ? rigidToJson(s.appliedAlignment) : null,
-      elements: s.elements.map(elementToJson),
-      dimensions: s.dimensions,
-      nextId: s.nextId,
-      nextNumber: s.nextNumber,
-      nextOfKind: s.nextOfKind,
-      nextDimensionId: s.nextDimensionId,
-      nextOfDimGroup: s.nextOfDimGroup,
-      settings: s.settings,
-      selectMode: s.selectMode,
-      // The file keeps the switch's old name: it used to put away every overlay
-      // and now puts away the labels alone, which is the same choice as far as
-      // a saved project is concerned.
-      showOverlays: s.showLabels,
-      showBackfaces: s.showBackfaces,
-      ...(s.scanHidden ? { scanHidden: true } : {}),
-      ...(s.elementsHidden ? { elementsHidden: true } : {}),
-      sections: s.sections.map(sectionToJson),
-      nextSectionNumber: s.nextSectionNumber,
+      ...datums,
     }
   }
 
@@ -339,6 +345,7 @@ function coreProject(
     ...(s.projectName ? { name: s.projectName } : {}),
     workspace: useShell.getState().workspace,
     scan,
+    ...(!scan && datums.elements.length > 0 ? { datums } : {}),
     deviation,
     thickness,
     flat,
@@ -349,7 +356,7 @@ function coreProject(
 /** The Measure state of a project, onto a freshly loaded (and aligned) scan.
  *  Fitted elements come back as `done` with their saved fits; the caller
  *  re-fits them to get their surface regions tinted. */
-function scanPartState(p: ScanPart): Partial<ReturnType<typeof useStore.getState>> {
+function scanPartState(p: DatumPart): Partial<ReturnType<typeof useStore.getState>> {
   return {
     // An element saved before the cut-off was its own was measured with the
     // project's — so it comes back measured the same way.
@@ -507,15 +514,16 @@ export function applyFlatPart(p: FlatPart): void {
  *  elements, alignments or plugin sections must fail while the old session is
  *  intact. */
 export function prepareProjectState(m: ProjectManifest, members: ReadonlyMap<string, Uint8Array> = new Map()): () => void {
+  const datums = m.scan ?? m.datums
   for (const [name, arrays] of [
-    ['scan', m.scan ? [m.scan.elements, m.scan.dimensions] : []],
+    ['scan', datums ? [datums.elements, datums.dimensions] : []],
     ['deviation', [m.deviation.pairs, m.deviation.probes]],
     ['thickness', [m.thickness.probes]],
     ['flat', [m.flat.elements, m.flat.dimensions, m.flat.counts]],
   ] as const) {
     if (arrays.some((a) => !Array.isArray(a))) throw new Error(`Malformed project: ${name} entries.`)
   }
-  const scan = m.scan ? scanPartState(m.scan) : null
+  const scan = datums ? scanPartState(datums) : null
   const deviation = deviationPartState(m.deviation)
   const thickness = thicknessPartState(m.thickness)
   const flat = flatPartState(m.flat, scan?.sections ?? [])

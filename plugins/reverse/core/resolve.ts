@@ -14,7 +14,7 @@ import { type AxisRef, constrainRefs, type EdgeRef, type RegionPick, type Extrud
 import type { Profile } from './kernel'
 import { moveMatrix } from './move'
 import { shadowPrimitive } from './shadowPieces'
-import { liftPoint, loftProblem, loftProfile, pickedProfiles, routeSweepGeometry, sketchPieces, sweepGeometry } from './profiles'
+import { liftPoint, liftRegions, loftProblem, loftProfile, pickedProfiles, routeSweepGeometry, sketchPieces, sweepGeometry } from './profiles'
 import type { Region } from './regions'
 import { threadProblem } from './thread'
 import type { StoredPick } from './where'
@@ -374,7 +374,7 @@ export function resolveFeatures(
       if (f.freeformSource === undefined) {
         const m=f.alignment
         const matrix=m&&[m.r[0],m.r[1],m.r[2],m.t[0],m.r[3],m.r[4],m.r[5],m.t[1],m.r[6],m.r[7],m.r[8],m.t[2]]
-        steps.push({ kind:'import',id:f.id,name:f.name,file:f.file.key,...(matrix?{matrix}:{}) })
+        steps.push({ kind:'import',id:f.id,name:f.name,file:f.file.key,...(f.simplifyPolygonBoundaries ? { simplifyPolygonBoundaries: true } : {}), ...(f.restorePeriodicBands ? { restorePeriodicBands: true } : {}),...(matrix?{matrix}:{}) })
       } else {
         const source = cages.get(f.freeformSource)
         if (source) {
@@ -399,7 +399,7 @@ export function resolveFeatures(
     }
     if (f.kind === 'boolean') {
       if (f.body === f.tool) failed(f, 'A body cannot be combined with itself.')
-      else steps.push({ kind: 'boolean', id: f.id, name: f.name, op: f.op, body: f.body, tool: f.tool, ...(f.keep ? { keep: true } : {}) })
+      else steps.push({ kind: 'boolean', id: f.id, name: f.name, ...(f.divideClosedCylinders ? { divideClosedCylinders: f.divideClosedCylinders } : {}), op: f.op, body: f.body, tool: f.tool, ...(f.keep ? { keep: true } : {}) })
       continue
     }
     if (f.kind === 'sheet') {
@@ -439,10 +439,16 @@ export function resolveFeatures(
           primitives.push(p)
         }
       }
-      if (lost) failed(f, lost)
+      const sketchTools = f.tools.filter(t => t.kind === 'sketch')
+      const selected = sketchTools.length ? sketches.get(sketchTools[0].id) : undefined
+      const sketch = selected && { id: selected.id, frame: selected.frame, pieces: sketchPieces(selected), profiles: liftRegions(selected.frame, selected.sketch, regionsOf(selected), false) }
+      if (sketchTools.length > 1) failed(f, 'Select one sketch for Trim.')
+      else if (sketchTools.length && !sketch?.pieces.length) failed(f, 'The trim sketch is missing or has no drawn curves.')
+      else if (sketch && (!bodies.length || primitives.length)) failed(f, 'Select surface bodies to trim with the sketch.')
+      else if (lost) failed(f, lost)
       else if (bodies.length + primitives.length === 0) failed(f, 'The trim has no surfaces to close.')
-      else if (!(f.tolerance > 0) || !(f.overlap > 0 && f.overlap <= 1)) failed(f, 'The trim needs a tolerance above zero and an overlap between 0 and 1.')
-      else steps.push({ kind: 'trim', id: f.id, name: f.name, ...(f.mergeFaces === false ? { mergeFaces: false } : {}), ...(f.groupFaces === false ? { groupFaces: false } : {}), ...(f.removed ? { removed: f.removed } : {}), ...(f.corrections?.length ? { corrections: f.corrections } : {}), bodies, primitives, tolerance: f.tolerance, overlap: f.overlap })
+      else if (!(f.tolerance > 0) || !(f.overlap >= 0 && f.overlap <= 1)) failed(f, 'The trim needs a tolerance above zero and an overlap between 0 and 1.')
+      else steps.push({ kind: 'trim', id: f.id, name: f.name, ...(sketch ? { sketch } : {}), ...(f.singleOpenPath ? { singleOpenPath: true } : {}), ...(f.sewOnly ? { sewOnly: true } : {}), ...(f.mergeFaces === false ? { mergeFaces: false } : {}), ...(f.groupFaces === false ? { groupFaces: false } : {}), ...(f.removed ? { removed: f.removed } : {}), ...(f.corrections?.length ? { corrections: f.corrections } : {}), bodies, primitives, tolerance: f.tolerance, overlap: f.overlap })
       continue
     }
     if (f.kind === 'surface') {
@@ -650,7 +656,7 @@ export function resolveFeatures(
       continue
     }
     const angleDeg = Math.min(f.angleDeg, revolveMaxDeg(pitch))
-    steps.push({ kind: 'revolve', id: f.id, name: f.name, sketchId: f.sketchId, profiles, regions: f.regions, ...byPlaceOf(f), origin: axis.origin, dir: axis.dir, angleRad: (angleDeg * Math.PI) / 180, pitch, leftHanded: pitch !== 0 && Boolean(f.leftHanded), op: f.op, target: f.target, ...onFace, ...(f.axis.kind === 'sketchLine' ? { axisInSketch: true, axisLine: f.axis.entity } : {}) })
+    steps.push({ kind: 'revolve', id: f.id, name: f.name, sketchId: f.sketchId, profiles, regions: f.regions, ...byPlaceOf(f), origin: axis.origin, dir: pitch === 0 && f.reversed ? [-axis.dir[0], -axis.dir[1], -axis.dir[2]] : axis.dir, angleRad: (angleDeg * Math.PI) / 180, pitch, leftHanded: pitch !== 0 && Boolean(f.leftHanded), op: f.op, target: f.target, ...onFace, ...(f.axis.kind === 'sketchLine' ? { axisInSketch: true, axisLine: f.axis.entity } : {}) })
   }
   return steps
 }

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Extract primitives' constraints on a real fit: two planar patches (stacked in Y, clear of the dialog) a hair off
-// parallel, fitted with the wand. Auto Constrain snaps the second onto the
-// first; the dropdown holds a normal to a coordinate plane; Analysis lists the
-// points beyond its tolerance.
+// parallel, fitted with the wand. The second selects OXY in QUICKSURFACE.
+// Analysis counts points outside the tolerance of the held plane.
 import { writeFileSync } from 'node:fs'
 import { launchApp, loadScan, check, fail, finish, shotPath } from './e2e-lib.mjs'
 
@@ -27,13 +26,11 @@ try {
   await loadScan(page, fixture)
   const state = () => page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.ts')
-    const { useExtract } = await import('/src/state/extractStore.ts')
     const s = useStore.getState()
     return {
       elements: s.elements.map((e) => ({ name: e.name, kind: e.fit?.kind, n: e.fit?.normal, c: e.fit?.center, sigma: e.fit?.sigma })),
       draft: s.draft?.fit ? { n: s.draft.fit.normal, c: s.draft.fit.center, sigma: s.draft.fit.sigma } : null,
       status: s.statusText,
-      analysed: useExtract.getState().analysed,
     }
   })
   const clickAt = async (x, y, z) => {
@@ -50,18 +47,18 @@ try {
     await page.click('[data-test=extract-type-plane]')
     await page.waitForSelector('[data-test=extract-preview]')
   }
-  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
   await page.click('[data-test=ribbon-extract-primitives]')
   if (await page.$eval('[data-test=extract-tool-wand]', el => el.getAttribute('aria-pressed') !== 'true')) await page.click('[data-test=extract-tool-wand]')
   // Auto Constrain opens on, as QUICKSURFACE's does; this script makes its
   // first plane free and turns Auto Constrain on itself.
-  await page.evaluate(async () => (await import('/src/state/extractStore.ts')).useExtract.getState().setAutoConstrain(false))
 
   // Plane 1: the first patch, unconstrained.
   await clickAt(12, 12, 3 + 12 * T1)
   await page.waitForSelector('[data-test=extract-quick]')
   await fitPlane()
+  await page.click('[data-test=extract-auto-constrain]')
+  await page.waitForFunction(() => !document.querySelector('[data-test=extract-auto-constrain]').checked && !!document.querySelector('[data-test=extract-create-stay]'))
   await page.click('[data-test=extract-create-stay]')
   const first = (await state()).elements[0]
   check(first?.kind === 'plane' && Math.abs(first.n[2]) < 1 && Math.abs(first.n[1]) > 1e-3, 'Plane 1 is fitted tilted, as the scan is')
@@ -76,9 +73,11 @@ try {
   check(await page.$eval('[data-test=extract-tilt]', e => !e.disabled && e.value === '0.5') && await page.$eval('[data-test=extract-coincidence]', e => !e.disabled && e.value === '1'), 'Auto Constrain opens Tilt 0.5 degrees and Coincidence 1 mm')
   await page.waitForFunction(() => !document.querySelector('[data-test=extract-create-stay]')?.disabled && !!document.querySelector('[data-test=extract-preview]'))
   let st = await state()
-  check(st.status.includes(`parallel to ${first.name}`) && st.status.includes(`coincident with ${first.name}`), `the status says what was snapped: ${st.status}`)
-  check(Math.abs(dot(st.draft.n, first.n)) > 1 - 1e-9, 'the new plane is exactly parallel to Plane 1')
-  check(Math.abs(dot(first.n, [st.draft.c[0] - first.c[0], st.draft.c[1] - first.c[1], st.draft.c[2] - first.c[2]])) < 1e-6, 'and lies in Plane 1 (coincident)')
+  // QUICKSURFACE 8.0.128 chose the closer OXY plane on these same two patches.
+  check(st.status.includes('Parallel to (OXY)'), `the status reports the measured native choice: ${st.status}`)
+  check(Math.abs(st.draft.n[0]) < 1e-7 && Math.abs(st.draft.n[1]) < 1e-7 && Math.abs(st.draft.n[2] - 1) < 1e-7, 'the second plane has the native +Z normal')
+  check(Math.abs(st.draft.c[2] - 3.4418813798764782) < 0.00001, `held height ${st.draft.c[2]} mm, within 0.00001 mm of the saved native plane`)
+  check(Math.abs(st.draft.sigma - 0.027038628685062967) < 1e-8, `held RMS ${st.draft.sigma} mm, within 1e-8 mm of the native fit`)
   await page.click('[data-test=extract-create-stay]')
   check((await state()).elements.length === 2, 'it is created as a second plane')
 
@@ -101,8 +100,8 @@ try {
   await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control'); await page.keyboard.type('0.05')
   await page.click('[data-test=extract-analysis-apply]')
   await page.waitForSelector('[data-test=extract-analysis-result]')
-  const found = (await state()).analysed
-  check(found && found.total === 81 && found.far > 0 && found.far < 81 && found.worst > 0.05, `Analysis lists ${found?.far} of ${found?.total} points beyond 0.05 mm, the worst ${found?.worst?.toFixed(3)}`)
+  const found = await page.$eval('[data-test=extract-analysis-result]', el => el.textContent)
+  check(/^18 of 81 points beyond it, the worst 0\.063 mm/.test(found), `Analysis at 0.05 mm: ${found}`)
   await page.screenshot({ path: shotPath('extract-constrain.png') })
   await page.click('[data-test=extract-analysis]')
   check(await page.$('[data-test=extract-analysis-result]') === null, 'Analysis off clears its result')

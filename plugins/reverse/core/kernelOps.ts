@@ -337,6 +337,7 @@ export function readFace(occt: OcctLike, f: number, areas?: Map<number, number>)
   let radius: number | undefined
   let center: Vec3 | undefined
   let fullTurn: boolean | undefined
+  let cone: RawFace['cone']
   if (kind === 'cylinder' || kind === 'cone' || kind === 'torus') {
     fullTurn = isFullTurn(uv)
     // Round these, u runs about the axis, so the normals at three places
@@ -358,6 +359,19 @@ export function readFace(occt: OcctLike, f: number, areas?: Map<number, number>)
       const quarter = Math.PI / 2
       const pts = [0, 1, 2, 3].map((q) => vec(o.pointOnSurface(f, uv.uMin + q * quarter, vm)))
       center = [0, 1, 2].map((k) => (pts[0][k] + pts[1][k] + pts[2][k] + pts[3][k]) / 4) as Vec3
+      if (kind === 'cone' && axis) {
+        const sine = Math.min(1, Math.abs(dot(n0, dir)))
+        const angle = Math.asin(sine)
+        if (angle > 1e-9 && angle < Math.PI / 2) {
+          const offset = sub(pts[0], center)
+          const radiusAt = len(addScaled(offset, dir, -dot(offset, dir)))
+          const end = sub(vec(o.pointOnSurface(f, uv.uMin, uv.vMax)), center)
+          const travel = dot(end, dir)
+          const grows = len(addScaled(end, dir, -travel)) > radiusAt
+          const expanding = scale(dir, (travel > 0) === grows ? 1 : -1)
+          cone = { apex: addScaled(center, expanding, -radiusAt / Math.tan(angle)), axis: expanding, angle: angle * 180 / Math.PI }
+        }
+      }
     }
   } else if (kind === 'sphere') {
     const c = o.surfaceCurvature(f, um, vm)
@@ -379,6 +393,7 @@ export function readFace(occt: OcctLike, f: number, areas?: Map<number, number>)
   if (radius !== undefined) face.radius = radius
   if (center !== undefined) face.center = center
   if (fullTurn !== undefined) face.fullTurn = fullTurn
+  if (cone) face.cone = cone
   return face
 }
 

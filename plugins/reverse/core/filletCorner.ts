@@ -70,6 +70,35 @@ export function cornerLinesAt(sketch: Sketch, p: Anchor): [number, number] | nul
   return null
 }
 
+/** A new driving radius on a two-line fillet keeps both line carriers and
+ * their far endpoints. The circle and its two contacts scale about the
+ * intersection. Leave fixed geometry and other corner types to the solver. */
+export function resizeTangentFillet(sketch: Sketch, id: number, radius: number): boolean {
+  const arc = entityOf(sketch, id)
+  if (arc?.kind !== 'arc' || arc.fixed || arc.projected || !(arc.r > 0 && radius > 0)) return false
+  const contacts: {line: SketchLine; at: 'a' | 'b'}[] = []
+  for (const at of ['a', 'b'] as const) {
+    const joins = joinedTo(sketch, {entity: id, at})
+    if (joins.length !== 1) return false
+    const join = joins[0], line = entityOf(sketch, join.entity)
+    if (line?.kind !== 'line' || line.fixed || line.projected || (join.at !== 'a' && join.at !== 'b')) return false
+    if (!sketch.constraints.some(c => c.kind === 'tangent' && ((c.a === id && c.b === line.id) || (c.b === id && c.a === line.id)))) return false
+    contacts.push({line, at: join.at})
+  }
+  const corner = lineIntersection(contacts[0].line, contacts[1].line)
+  if (!corner) return false
+  const factor = radius / arc.r
+  const scaled = (p: Vec2) => add2(corner, scale2(sub2(p, corner), factor))
+  for (const {line, at} of contacts) {
+    const far = line[at === 'a' ? 'b' : 'a']
+    if (dot2(sub2(far, scaled(line[at])), sub2(far, corner)) <= 0) return false
+  }
+  for (const {line, at} of contacts) line[at] = scaled(line[at])
+  arc.c = scaled(arc.c)
+  arc.r = radius
+  return true
+}
+
 /**
  * Round the corner between two lines. `radius` is the one asked for; without
  * it the round takes the radius the standing-off ends suggest, or a quarter

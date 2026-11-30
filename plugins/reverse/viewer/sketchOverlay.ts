@@ -17,6 +17,7 @@ import type { Vec3 } from '../../../src/core/types'
 import { SECTION_LINE_DEFAULT } from '../../../src/viewer/lineWidths'
 import { pinLabel } from '../../../src/viewer/overlays'
 import { frameMatrix, onFramePlane, planeSheet } from '../../../src/viewer/frameBasis'
+import { SECTION_CONTOUR_COLOR, sectionDots } from '../../../src/viewer/multipleSectionsOverlay'
 import { LineWidthRegistry } from '../../../src/viewer/lineWidthRegistry'
 import { distToSegment2 } from '../../../src/core/flat/vec2'
 
@@ -26,7 +27,7 @@ export interface SketchOverlayItem {
   id: number
   color: string
   frame: SectionFrame
-  strokes: { entity: number; kind: 'line' | 'arc' | 'circle' | 'spline' | 'point'; construction: boolean; points: number[] }[]
+  strokes: { entity: number; kind: 'line' | 'arc' | 'circle' | 'spline' | 'point' | 'section' | 'cloud'; construction: boolean; points: number[] }[]
   regions: { key: string; outer: Vec2[]; holes: Vec2[][] }[]
 }
 
@@ -70,11 +71,12 @@ export class SketchOverlay {
   private cleanup: (() => void)[] = []
   private items: readonly SketchOverlayItem[] = []
   private regionMeshes: { mesh: THREE.Mesh; material: THREE.MeshBasicMaterial; sketchId: number; key: string; color: string }[] = []
-  private lines: { sketchId: number; entity: number; a: THREE.Vector3; b: THREE.Vector3 }[] = []
+  private lines: (SketchLineHit & { straight: boolean; points: number[] })[] = []
   private fatLines = new LineWidthRegistry(SECTION_LINE_DEFAULT)
   private profilePick = false
   private picked = new Set<string>()
   private linePick = false
+  private curvePick = false
   private through = true
   private hoveredRegion: SketchRegionHit | null = null
   private hoveredLine: SketchLineHit | null = null
@@ -245,9 +247,10 @@ export class SketchOverlay {
 
   /** Arm the sketch lines as click targets — what a revolve's axis is
    *  picked from. */
-  setLinePick(on: boolean): void {
+  setLinePick(on: boolean, curves = false): void {
+    if (this.linePick !== on || this.curvePick !== curves) this.setHoveredLine(null)
     this.linePick = on
-    if (!on) this.setHoveredLine(null)
+    this.curvePick = curves
   }
 
   /** Whether anything here is waiting for a click. */
@@ -275,21 +278,28 @@ export class SketchOverlay {
       // of the depth buffer so a sketch inside the scan still shows.
       const solid = this.lineMaterial(item.color, false)
       const dashed = this.lineMaterial(item.color, true)
+      const section = item.strokes.some(s => s.kind === 'section') ? this.lineMaterial(SECTION_CONTOUR_COLOR, false) : null
       for (const s of item.strokes) {
+        if (s.kind === 'cloud') {
+          const dots = sectionDots(s.points)
+          this.group.add(dots)
+          this.cleanup.push(() => { dots.geometry.dispose(); dots.material.dispose() })
+          continue
+        }
         if (s.points.length < 6) continue
         const geo = new LineGeometry()
         geo.setPositions(s.points)
-        const line = new Line2(geo, s.construction ? dashed : solid)
+        const line = new Line2(geo, s.kind === 'section' && section ? section : s.construction ? dashed : solid)
         line.computeLineDistances()
-        line.renderOrder = 5
+        line.renderOrder = s.kind === 'section' ? 4 : 5
         this.group.add(line)
         this.cleanup.push(() => geo.dispose())
-        if (s.kind === 'line') {
+        if (s.kind !== 'point' && s.kind !== 'section') {
           this.lines.push({
             sketchId: item.id,
             entity: s.entity,
-            a: new THREE.Vector3(s.points[0], s.points[1], s.points[2]),
-            b: new THREE.Vector3(s.points[3], s.points[4], s.points[5]),
+            straight: s.kind === 'line',
+            points: s.points,
           })
         }
       }
@@ -393,19 +403,24 @@ export class SketchOverlay {
     const camera = this.ctx.camera()
     this.ctx.partGroup.updateWorldMatrix(true, false)
     const m = this.ctx.partGroup.matrixWorld
-    const toScreen = (p: THREE.Vector3): [number, number] => {
-      const v = p.clone().applyMatrix4(m).project(camera)
+    const v = new THREE.Vector3()
+    const toScreen = (points: number[], i: number): [number, number] => {
+      v.fromArray(points, i).applyMatrix4(m).project(camera)
       return [rect.left + ((v.x + 1) / 2) * rect.width, rect.top + ((1 - v.y) / 2) * rect.height]
     }
     let best: SketchLineHit | null = null
     let bestD = LINE_REACH_PX
     for (const l of this.lines) {
-      const a = toScreen(l.a)
-      const b = toScreen(l.b)
-      const d = distToSegment2([clientX, clientY], a, b)
-      if (d < bestD) {
-        bestD = d
-        best = { sketchId: l.sketchId, entity: l.entity }
+      if (!this.curvePick && !l.straight) continue
+      let a = toScreen(l.points, 0)
+      for (let i = 3; i < l.points.length; i += 3) {
+        const b = toScreen(l.points, i)
+        const d = distToSegment2([clientX, clientY], a, b)
+        if (d < bestD) {
+          bestD = d
+          best = { sketchId: l.sketchId, entity: l.entity }
+        }
+        a = b
       }
     }
     return best
@@ -442,7 +457,7 @@ export class SketchOverlay {
       const l = this.lines.find((x) => x.sketchId === line.sketchId && x.entity === line.entity)
       if (l) {
         const geo = new LineGeometry()
-        geo.setPositions([l.a.x, l.a.y, l.a.z, l.b.x, l.b.y, l.b.z])
+        geo.setPositions(l.points)
         const mat = new LineMaterial({
           color: 0xffffff,
           linewidth: (SECTION_LINE_DEFAULT + 2) * this.fatLines.scale,

@@ -11,7 +11,7 @@ import { WorkerRpc } from './workerRpc'
 import type { MeshCentroid } from './geometry/centroid'
 import type { CreaseSetting, CreaseReport } from './geometry/crease'
 import type { ScanSpot } from './geometry/nearest'
-import type { SeedPlane, SymmetryPlane } from './symmetry'
+import type { SeedPlane, SymmetryAnalysis, SymmetryPlane } from './symmetry'
 import type { AutoAlignResult } from './autoAlign'
 import type { AlignResult, PointPair } from './deviation/align'
 import type { Rigid } from './deviation/rigid'
@@ -569,6 +569,16 @@ export class MeshWorkerClient {
       requestId,
       seed,
       vertices: vertices ?? undefined,
+    })
+    return res.result
+  }
+
+  async analyzeSymmetry(plane: SeedPlane, vertices?: Uint32Array): Promise<SymmetryAnalysis> {
+    const res = await this.request<Extract<WorkerResponse, { type: 'symmetry-analysis-ok' }>>({
+      type: 'symmetry-analysis',
+      requestId: this.nextId++,
+      plane,
+      vertices,
     })
     return res.result
   }

@@ -10,8 +10,9 @@ import { featureOf } from '../app/reSchemas'
 import { Builder } from '../core/build'
 import type { Feature } from '../core/features'
 import { ReKernel } from '../core/kernel'
+import { refinedSamples } from '../core/refinedQuartic'
 import { build } from './reKit'
-import { DEFAULT_SURFACE_FIT, fitSurface, MAX_DEGREE, orientationNormal } from '../core/surfaceFit'
+import { DEFAULT_SURFACE_FIT, INTERACTIVE_SURFACE_FIT, fitSurface, MAX_DEGREE, orientationNormal } from '../core/surfaceFit'
 
 /** Points on a grid w × h, z = f(x, y). */
 function patch(f: (x: number, y: number) => number, w: number, h: number, step: number): Float64Array {
@@ -20,6 +21,21 @@ function patch(f: (x: number, y: number) => number, w: number, h: number, step: 
   return Float64Array.from(pts)
 }
 const net = (u: number, v: number) => ({ ...DEFAULT_SURFACE_FIT, net: { u, v } })
+
+it('uses a measured vertex for each dense cell and handles a zero-width axis', () => {
+  const grid = patch(() => 0, 100, 100, 1)
+  const dense = new Float64Array(grid.length + 3)
+  dense.set(grid)
+  dense.set([0.2, 0, 0], grid.length)
+  const samples = refinedSamples(dense)
+  expect(samples.length).toBe(grid.length)
+  const centreRow = Array.from({ length: samples.length / 3 }, (_, i) => 3 * i)
+    .filter(i => samples[i + 1] === 0).map(i => samples[i])
+  expect(centreRow).toContain(0.2)
+  expect(centreRow).not.toContain(0)
+  const sparse = grid.subarray(0, 30_000)
+  expect(refinedSamples(sparse)).toBe(sparse)
+})
 
 describe('Method', () => {
   // A ring of points with nothing in the middle: the empty cells are where the pull acts.
@@ -33,6 +49,17 @@ describe('Method', () => {
     const was = fitSurface(ring, net(8, 8), 0.02)
     const refined = fitSurface(ring, { ...net(8, 8), method: 'refined' }, 0.02)
     expect(Array.from(refined.heights)).toEqual(Array.from(was.heights))
+  })
+
+  it.each([0, 20, 40])('keeps a curved 5 × 5 Refined patch parametric at %s percent expansion', expandPct => {
+    const points = patch((x, y) => 0.02 * x * x + 0.012 * x * y + 0.01 * y * y, 24, 18, 1)
+    const fit = fitSurface(points, {
+      ...net(5, 5), method: 'refined', orientation: 'bounds', smoothingLevel: 1, maxDegree: true, expandPct,
+    })
+    expect(fit.quartic).toBeDefined()
+    expect(fit.degree).toBe(4)
+    expect(fit.rms).toBeLessThan(0.001)
+    expect(fit.max).toBeLessThan(0.004)
   })
 
   it('simple is the plain fit, with no pull toward the plane', () => {
@@ -174,4 +201,23 @@ describe('the command schema', () => {
     expect(validate(featureOf('surface'), surface({ degree: 10 }), 'feature')).not.toEqual([])
     expect(validate(featureOf('surface'), surface({ tolerance: 0 }), 'feature')).not.toEqual([])
   })
+})
+
+
+it('uses the lower mean-distance selection plane on an asymmetric curved patch', () => {
+  const patch = (tx: number, ty: number, tz: number) => {
+    const points: number[] = []
+    for (let i = -4; i <= 4; i++) for (let j = -3; j <= 3; j++) {
+      points.push(i + 5 + tx, j + 5 + ty, 25 - 0.12 * i * i - 0.08 * i * j + tz)
+    }
+    return fitSurface(new Float64Array(points), INTERACTIVE_SURFACE_FIT)
+  }
+  const local = patch(0, 0, 0)
+  // Independent linear least squares on the 63 vertices, normalized to unit length.
+  const expected = [0.02054558, 0.03424264, 0.99920234]
+  const sign = Math.sign(local.normal[2])
+  for (let i = 0; i < 3; i++) expect(sign * local.normal[i]).toBeCloseTo(expected[i], 6)
+  expect(sign * local.normal.reduce((d, v, i) => d + v * local.origin[i], 0)).toBeCloseTo(24.48203189, 6)
+  const translated = patch(100, -80, 35)
+  expect(Math.abs(translated.normal[2])).toBeCloseTo(1, 10)
 })

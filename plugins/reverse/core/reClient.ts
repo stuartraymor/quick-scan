@@ -15,6 +15,7 @@ import type { KernelMesh, StepCheck, StepLabel, StepMend } from './kernel'
 import type { BodyCheck, BuiltBody, EdgeInfo, FaceInfo, FeatureResult, FilletTries, Overlap, PreviewResult, PreviewStep } from './build'
 import type { CompareDetail, PatchRequest } from './compareDetail'
 import type { BuildStep } from './features'
+import type { ExtendBoundaryEdge } from './extend'
 import type { ScanSide, SparseField } from './liveMap'
 import { isKernelEvent, type ReWorkerEvent } from './reEvents'
 import type { ConvertReport, PatchSet } from './freeform/convert'
@@ -286,6 +287,13 @@ export class ReClient {
     const requestId = this.nextId++
     const res = await this.request<Extract<ReWorkerResponse, { type: 'stage-ok' }>>({ type: 'stage', requestId, stepId, bodyId }, [], READ_MS)
     return res.stage
+  }
+
+  async extendBoundary(bodyId: number): Promise<ExtendBoundaryEdge[]> {
+    const result = await this.request<Extract<ReWorkerResponse, { type: 'extend-boundary-ok' }>>(
+      { type: 'extend-boundary', requestId: this.nextId++, bodyId }, [], READ_MS,
+    )
+    return result.edges
   }
 
   /** Hand the worker the scan for the live map — the positions are

@@ -34,6 +34,7 @@ import { evaluateParameters, featureReads, nameProblem, renameInParameters, unli
 import { frameKey, type SectionFrame, type WorldAxis } from '../../../src/core/section/frame'
 import { type BodyHover, type BodyInfo, type BodyPick, type BodyStyle, type BodyStyles, type ExtrudeDraft, type FeatureDraft, type FeatureDraftKind, type FeatureSnapshot, type ImagePickMode, type KernelStatus, type MapReport, type Playback, type PreviewInfo, type ReSelection, type RevolveDraft, selectionItems, selectionOf, type SketchDraft, type SketchTool, type ViewHint } from './reTypes'
 import { reEditorOpen, withKeyParameter } from './reDrafts'
+import { setPlaneEye } from './rePlaneEyes'
 import { CLOSE_OTHERS, followParameters, keyParameterPaths, nameBodies, remember, restored, eyesSet, snapshotOf, unlinkSlots } from './reFeatureHelpers'
 import { featureSlice } from './reFeatureSlice'
 import { gripSlice } from './reGripSlice'
@@ -41,7 +42,7 @@ import { solidSlice } from './reSolidSlice'
 import { sketchSlice } from './reSketchSlice'
 export { nameBodies, sketchesUsedBy } from './reFeatureHelpers'
 export { chainArcStart, dragHandleAt, type SketchHover, sketchHoverAt, splineClosesAt } from './reSketchDraft'
-export { bodyColor, coordinatePlaneShown, DEFAULT_FILLET_MM, DEFAULT_WALL_MM, editingFeatureId, extrudeDraftReady, featureDraftReady, featureOfDraft, featuresToBuild, filletModeSwitch, gripFieldValue, gripSlotPath, historyEditOf, keyParameterOf, reEditorOpen, revolveAngle, revolveDraftReady, roundFaceLength, snapDraftOf, snapFaceOf, snapPlanOf, trimToleranceFor, withKeyParameter } from './reDrafts'
+export { bodyColor, coordinatePlaneShown, DEFAULT_FILLET_MM, DEFAULT_WALL_MM, editingFeatureId, extrudeDraftReady, featureDraftReady, featureOfDraft, featuresToBuild, filletModeSwitch, gripFieldValue, gripSlotPath, historyEditOf, keyParameterOf, reEditorOpen, revolveAngle, revolveDraftReady, revolveShown, revolveTyped, roundFaceLength, snapDraftOf, snapFaceOf, snapPlanOf, trimToleranceFor, withKeyParameter } from './reDrafts'
 export { BODY_SWATCHES, bodyColorOf, type BodyHover, type BodyInfo, type BodyPick, type BodyStyle, type BodyStyles, type DraftEdge, type DraftFace, type ExtrudeDraft, type FeatureDraft, type FeatureDraftKind, type FilletEstimate, type ImagePickMode, type KernelStatus, type MapReport, type Playback, type PreviewInfo, type ReSelection, type RevolveDraft, selectionItems, type SketchDraft, type SketchTool, type SymmetryFinding, type ViewHint } from './reTypes'
 
 export interface ReState {
@@ -965,7 +966,9 @@ export const useReverse = create<ReState>()((set, get) => ({
   elementsShown: true,
   setElementsShown: (elementsShown) => set({ elementsShown }),
   planesShown: {},
-  setPlaneShown: (axis, shown) => set((s) => ({ planesShown: { ...s.planesShown, [axis]: shown } })),
+  // The eye itself is the app's Reference Planes row (rePlaneEyes); the copy
+  // here is kept for what still reads the store.
+  setPlaneShown: (axis, shown) => { setPlaneEye(axis, shown); set((s) => ({ planesShown: { ...s.planesShown, [axis]: shown } })) },
   elementRefs: [],
   setElementRefs: (elementRefs) => set({ elementRefs }),
   bodyMap: false,

@@ -125,13 +125,13 @@ export function scanImport({ clientRef, sceneRef, sources, imports, maps, clearP
       const scene = sceneRef.current
       const bounds = scene ? null : boundsOf(mesh.positions, mesh.vertexCount)
       const modelSize = scene?.modelSize() ?? bounds!.radius
-      store.finishLoad(mesh.vertexCount, mesh.triangleCount, modelSize, scene?.modelCenter() ?? bounds!.center)
+      store.finishLoad(mesh.vertexCount, mesh.triangleCount, modelSize, scene?.modelCenter() ?? bounds!.center, scene?.scanBounds?.() ?? bounds)
       useMark.getState().sizeToModel(modelSize)
       useThickness.getState().suggestMaxThickness(2 * modelSize)
       scanLoaded({ positions: mesh.positions, indices: mesh.indices, modelSize })
     } else {
       sceneRef.current?.clearScan()
-      useStore.setState({ fileName: null, modelSize: 1, modelCenter: [0, 0, 0] })
+      useStore.setState({ fileName: null, modelBounds: null, modelSize: 1, modelCenter: [0, 0, 0] })
       scanLoaded(null)
     }
     // Project restoration still has work to do; the import owns this flag.
@@ -162,7 +162,7 @@ export function scanImport({ clientRef, sceneRef, sources, imports, maps, clearP
         const unitsWord = read !== 'mm' ? `Read in ${unitsLabel(read).toLowerCase()} and converted to millimetres. ` : ''
         useStore.getState().setStatus(
           unitsWord + scanFileNote(mesh) +
-          (mesh.triangleCount > LARGE_TRIANGLE_WARNING
+          (!mesh.triangleCount ? `Point cloud · ${mesh.vertexCount.toLocaleString('en-US')} points` : mesh.triangleCount > LARGE_TRIANGLE_WARNING
             ? `Large mesh (${mesh.triangleCount.toLocaleString('en-US')} triangles) — fits may take a moment. Pick an element type to start.`
             : 'Pick an element type in the panel to start measuring.') + creaseWord)
       } finally {

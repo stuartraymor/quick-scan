@@ -12,6 +12,7 @@
 import type { FitSettings, LineFit, MeshGraph, Vec3 } from '../types'
 import { centroidOf, symmetricEigen3 } from './linalg'
 import { clippedRefit } from './clip'
+import { minimizeSimplex } from './simplex'
 import { requireSelection } from './selection'
 import { FitError } from './errors'
 
@@ -72,6 +73,38 @@ function lineL1(positions: Float32Array, ids: Uint32Array): Line | null {
   return line
 }
 
+/** Fit the summed Euclidean distances with the point on the axis nearest the
+ *  world origin as the anchor. These coordinates matter on broad symmetric
+ *  marked regions, which admit competing tilted lines. */
+function extractLine(positions: Float32Array, ids: Uint32Array): Line | null {
+  const seed = lineTLS(positions, ids)
+  if (!seed) return null
+  const along = seed.center[0] * seed.dir[0] + seed.center[1] * seed.dir[1] + seed.center[2] * seed.dir[2]
+  const initial = [...seed.center.map((value, j) => value - along * seed.dir[j]), ...seed.dir]
+  const unpack = (params: number[]): Line | null => {
+    const length = Math.sqrt(params[3] ** 2 + params[4] ** 2 + params[5] ** 2)
+    if (!(length > 0)) return null
+    const dir: Vec3 = [params[3] / length, params[4] / length, params[5] / length]
+    const shift = params[0] * dir[0] + params[1] * dir[1] + params[2] * dir[2]
+    return { center: [params[0] - shift * dir[0], params[1] - shift * dir[1], params[2] - shift * dir[2]], dir }
+  }
+  const fit = minimizeSimplex(initial, params => {
+    const line = unpack(params)
+    if (!line) return Infinity
+    const [a, b, c] = line.dir, [cx, cy, cz] = line.center
+    let total = 0
+    for (let i = 0; i < ids.length; i++) {
+      const j = ids[i] * 3
+      const x = positions[j], y = positions[j + 1], z = positions[j + 2]
+      const t = a * x + b * y + c * z
+      const dx = x - t * a - cx, dy = y - t * b - cy, dz = z - t * c - cz
+      total += Math.sqrt(dx * dx + dy * dy + dz * dz)
+    }
+    return total
+  }, 500, 500)
+  return unpack(fit) ?? seed
+}
+
 function residual(line: Line, x: number, y: number, z: number): number {
   const dx = x - line.center[0], dy = y - line.center[1], dz = z - line.center[2]
   const [a, b, c] = line.dir
@@ -80,7 +113,8 @@ function residual(line: Line, x: number, y: number, z: number): number {
 
 export function fitLineOnSelection(graph: MeshGraph, selection: Uint32Array, settings: FitSettings): LineFit & { region: Uint32Array; used?: Uint32Array } {
   requireSelection(selection, 'edge')
-  const result = clippedRefit(graph.positions, selection, settings.sigma, ids => lineL1(graph.positions, ids), residual, true)
+  const solve = settings.extractPrimitive ? extractLine : lineL1
+  const result = clippedRefit(graph.positions, selection, settings.sigma, ids => solve(graph.positions, ids), residual, true)
   if (!result) throw new FitError('The marked points do not define a unique line — select a longer, narrower edge.')
   const { center, dir } = result.model
   let lo = Infinity, hi = -Infinity

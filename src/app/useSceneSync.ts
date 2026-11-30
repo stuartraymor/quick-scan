@@ -4,7 +4,7 @@
 // colouring of whichever map the workspace is showing. The stores hold the
 // truth; these effects repeat it to the viewport.
 import { useEffect, useMemo, useRef } from 'react'
-import { creationMethod, takesSurface } from '../core/elements/construct'
+import { creationMethod, pathStation, takesSurface } from '../core/elements/construct'
 import { translationToOrigin } from '../core/alignment'
 import type { ReferenceDeviationResult } from '../core/workerClient'
 import { referenceScale } from '../core/deviation/onReference'
@@ -41,9 +41,10 @@ import { useUnits } from './useUnits'
 import { providersFor } from '../ui/RefSelect'
 import { MARK_COLOR, useDeviation } from '../state/deviationStore'
 import { sectionElementsOf, useFlat } from '../state/flatStore'
-import { useNavigationView } from '../state/navigationViewStore'
+import { REFERENCE_PLANES, referencePlaneShown, useNavigationView } from '../state/navigationViewStore'
 import { useShell } from '../state/shellStore'
 import { EXTRACT_MARK_COLOR, useMark, wandDegreesOf } from '../state/markStore'
+import { useExtract } from '../state/extractStore'
 import { useThickness } from '../state/thicknessStore'
 import { colormapById, paintField, type FieldScale } from '../core/field/colormap'
 import { fieldHistogram } from '../core/field/stats'
@@ -147,9 +148,19 @@ export function useSceneSync({
     () => (draftFit ? drawnFit(draftFit, draftAssumed, draftExtend) : null),
     [draftFit, draftAssumed, draftExtend],
   )
+  const extractSession = useShell((s) => s.extractOpen && s.workspace === 'elements')
+  const extractAnalysis = useExtract(s => s.analysis)
+  const appliedTolerance = useExtract(s => s.appliedAnalysisMm)
+  const extractSolid = useExtract(s => s.solid)
   useEffect(() => {
-    sceneRef.current?.setPreview(shownDraftFit)
-  }, [shownDraftFit])
+    sceneRef.current?.setPreview(shownDraftFit, extractSession, extractSolid, extractSession && extractAnalysis)
+  }, [shownDraftFit, extractSession, extractSolid, extractAnalysis])
+  useEffect(() => {
+    const scene = sceneRef.current
+    if (!scene || !extractSession || !extractAnalysis || !measuredDraftFit) return
+    scene.setExtractAnalysis(measuredDraftFit, appliedTolerance)
+    return () => scene.setExtractAnalysis(null)
+  }, [measuredDraftFit, extractSession, extractAnalysis, appliedTolerance])
 
   // Grips on the ghost, for the two shapes with a size to give: the ends of a
   // cylinder, the edges of a plane. They ride on the drawn shape, so they sit
@@ -180,15 +191,16 @@ export function useSceneSync({
   const markErase = useMark((s) => s.erase)
   const markBackfaces = useMark((s) => s.backfaces)
   const brushDiameter = useMark((s) => s.diameter)
-  // The Extract primitives dialog marks the area before a primitive is chosen.
-  const extractSession = useShell((s) => s.extractOpen && s.workspace === 'elements')
   const paintSession = painting && paintWorkspace
   const markSession = marking && markWorkspace
   // A plugin's workspace marks with the same tools, in a colour of its own —
   // and may keep a marking shown with the gestures stood down.
   const editScan = useShell(s => s.editScanOpen)
+  const sectionsOpen = useShell(s => s.multipleSectionsOpen)
+  const editRegion = useRef(false)
   const pluginMarkColor = plugin?.marking?.color ?? null
   const pluginGestures = plugin?.marking?.gestures ?? false
+  const selectWandFaces = extractSession || !!plugin?.marking?.selectWandFaces
   // The third session that marks is the split-screen picker's, and it marks the
   // same mask through a viewport of its own. So the main one stands aside
   // entirely while it is open: disarming here would rub the selection out
@@ -198,17 +210,21 @@ export function useSceneSync({
   useEffect(() => {
     const scene = sceneRef.current
     if (!scene || picking) return
-    if (!paintSession && !markSession && !extractSession && pluginMarkColor === null) {
+    if (editScan && !paintWorkspace) editRegion.current = true
+    else if (!paintWorkspace || paintSession || markSession || extractSession) editRegion.current = false
+    const holdSelection = !paintSession && !markSession && !extractSession && pluginMarkColor === null && (sectionsOpen || editRegion.current)
+    if (!holdSelection && !paintSession && !markSession && !extractSession && pluginMarkColor === null) {
       scene.setPaintBrush(null)
       if (useMark.getState().count !== 0) useMark.getState().setCount(0)
       return
     }
     scene.setPaintBrush({
       toggleWand: editScan,
-      color: extractSession || paintSession ? EXTRACT_MARK_COLOR : (pluginMarkColor ?? MARK_COLOR),
+      selectWandFaces,
+      color: scene.isPointCloud() && (editScan || holdSelection) ? '#ed4844' : extractSession || paintSession ? EXTRACT_MARK_COLOR : (pluginMarkColor ?? MARK_COLOR),
       diameter: brushDiameter,
       erase: markErase,
-      gesture: pluginMarkColor !== null && !pluginGestures ? null : markGesture,
+      gesture: holdSelection || (pluginMarkColor !== null && !pluginGestures) ? null : markGesture,
       backfaces: markBackfaces,
       wandDegrees: wandDegreesOf(useMark.getState()),
     })
@@ -217,9 +233,12 @@ export function useSceneSync({
     paintSession,
     markSession,
     extractSession,
+    sectionsOpen,
+    paintWorkspace,
     pluginMarkColor,
     editScan,
     pluginGestures,
+    selectWandFaces,
     draftColor,
     brushDiameter,
     markErase,
@@ -335,17 +354,29 @@ export function useSceneSync({
   const mapOff = useDeviation((s) => !s.showMap)
   const bareSurface = markWorkspace && mapOff
   const draft = useStore((s) => s.draft)
+  const pathParams = elementsWorkspace && draft?.method === 'plane-path' &&
+    draft.status === 'ready' && !draft.pickSource ? draft.params : null
+  useEffect(() => {
+    const scene = sceneRef.current
+    if (!scene) return
+    scene.setConstructPathGrip(pathParams ? pathStation(pathParams) : null)
+  }, [pathParams, sceneRef])
   const dimDraft = useStore((s) => s.dimDraft)
   const alignDraft = useStore((s) => s.alignDraft)
   const sectionDraft = useStore((s) => s.sectionDraft)
   // Elements referenced by the dimension, construction, alignment or section
   // being built read as selected in the viewport, however they were chosen.
-  const highlightIds = [
+  // So do the rows selected in Objects or History, in any tool: the panels
+  // and the view show one selection, as QUICKSURFACE outlines the object of
+  // the row clicked.
+  const selectedRows = useShell((s) => s.selection)
+  const highlightIds = [...new Set([
     ...(dimDraft?.refs ?? []),
     ...(draft?.refs ?? []),
     ...(alignDraft ? [alignDraft.primary, alignDraft.secondary, alignDraft.origin] : []),
     sectionDraft?.ref ?? null,
-  ].filter((r): r is number => typeof r === 'number')
+    ...selectedRows.map((key) => { const row = /^element:(\d+)$/.exec(key); return row ? Number(row[1]) : null }),
+  ].filter((r): r is number => typeof r === 'number'))]
   const highlightKey = highlightIds.join(',')
   // What is open in an editor is drawn as the pending preview instead of as
   // itself, so the old geometry does not sit inside the new one.
@@ -694,6 +725,19 @@ export function useSceneSync({
   // alone, in the stage's reading pose if an alignment is in effect (the part
   // was just placed) and in the plain broadside pose otherwise.
   const alignOpen = alignDraft !== null
+  // The reference planes are the operator's, not the editor's: each is drawn
+  // by its own eye in the Objects tree — with the alignment editor open or
+  // shut, in any workspace — and opening a tool neither shows nor hides one.
+  // A workspace that draws them itself (the CAD stage, where a plane can be
+  // clicked to sketch on) takes them over; with no scan there is no part to
+  // size these sheets to.
+  const planeEyes = useNavigationView((s) => s.referencePlanes)
+  const planesOwned = Boolean(plugin?.referencePlanesOwned)
+  useEffect(() => {
+    const drawn = scanName !== null && !planesOwned
+    const [xy, xz, yz] = REFERENCE_PLANES.map((plane) => drawn && referencePlaneShown(planeEyes, plane, true))
+    sceneRef.current?.setReferencePlanes({ xy, xz, yz })
+  }, [planeEyes, planesOwned, scanName])
   useEffect(() => {
     // Shown whenever the editor is open: QUICKSURFACE previews an alignment by
     // its new axes on the part, whether or not the Coordinate System is ticked.
@@ -730,7 +774,7 @@ export function useSceneSync({
         (!extractSession && alignDraft === null) ||
         (alignDraft !== null && alignDraft.pickSlot === null)) &&
         draft === null) ||
-        (draft !== null && creationMethod(draft.kind, draft.method).mode === 'construct')))
+        (draft !== null && !draft.pickSource && creationMethod(draft.kind, draft.method).mode === 'construct')))
   // A plugin that takes the element clicks in its workspace (elementPick)
   // sets the viewport's element picking itself — on while nothing of its own
   // is open, off and on again as its editors ask (useReverseWorkspace). The
@@ -754,8 +798,7 @@ export function useSceneSync({
     elementsWorkspace &&
     (draft === null
       ? dimDraft !== null && dimensionTypeInfo(dimDraft.type).family === 'dimension'
-      : draft.pickSlot == null &&
-        creationMethod(draft.kind, draft.method).slots.some((sl) => sl.role === 'plane'))
+      : creationMethod(draft.kind, draft.method).slots.some((sl) => sl.role === 'plane' || sl.also === 'plane'))
   useEffect(() => {
     sceneRef.current?.setSectionPickEnabled(wantsSectionPicks)
   }, [wantsSectionPicks])
@@ -772,7 +815,7 @@ export function useSceneSync({
     () =>
       pointSlot
         ? new Set(
-            providersFor([pointSlot.role], elements, blockedRefs(draftEditId, elements), pointSlot.kinds).map(
+            providersFor(pointSlot.also ? [pointSlot.role, pointSlot.also] : [pointSlot.role], elements, blockedRefs(draftEditId, elements), pointSlot.kinds).map(
               (e) => e.id,
             ),
           )
@@ -876,6 +919,10 @@ export function useSceneSync({
       return
     }
 
+    if ('colors' in showing && showing.colors) {
+      scene.setFieldColors(showing.colors)
+      return
+    }
     const { values, rgb: rgbRef, scale } = showing
     let rgb = rgbRef.current
     if (!rgb || rgb.length !== values.length * 3) {
@@ -1069,7 +1116,7 @@ export function useSceneSync({
   // Extract primitives opens ready to pick a surface. The explicit Navigate
   // key still returns the mouse to the camera; re-renders must not re-arm it.
   useEffect(() => {
-    if (extractSession || editScan) useMark.getState().setGesture('wand')
+    if (extractSession || editScan) useMark.getState().setGesture(editScan && sceneRef.current?.isPointCloud() ? 'brush' : 'wand')
   }, [extractSession, editScan, source, workspace])
 
   // While the split picker is up the main viewport is hidden behind it; stop

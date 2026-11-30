@@ -212,6 +212,7 @@ interface PrefsState {
    *  puck is touched — the browser only reports one after that. */
   spaceMouseSeen: boolean
   settingsOpen: boolean
+  settingsTarget?: 'agents'
   setUiTheme: (theme: UiTheme) => void
   setColormap: (id: ColormapId) => void
   setSectionLines: (px: number) => void
@@ -230,7 +231,7 @@ interface PrefsState {
   setAgentToken: (token: string) => void
   setSpaceMouseSpeed: (speed: number) => void
   setSpaceMouseReversed: (axis: SpaceMouseAxisId, reversed: boolean) => void
-  openSettings: (open: boolean) => void
+  openSettings: (open: boolean, target?: 'agents') => void
 }
 
 export const usePrefs = create<PrefsState>()((set) => {
@@ -376,7 +377,7 @@ export const usePrefs = create<PrefsState>()((set) => {
         write(SPACE_MOUSE_REVERSE_KEY, spaceMouseReverse.join(','))
         return { spaceMouseReverse }
       }),
-    openSettings: (settingsOpen) => set({ settingsOpen }),
+    openSettings: (settingsOpen, settingsTarget) => set({ settingsOpen, settingsTarget }),
   }
 })
 

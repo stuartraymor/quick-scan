@@ -59,7 +59,7 @@ export type ElementJson = Omit<Element, 'source'> & {
   source:
     | { type: 'fitted'; seeds: number[]; selection?: number[]; settings?: FitSettings }
     | { type: 'picked' }
-    | { type: 'constructed'; method: string; refs: number[]; params: number[]; selection?: number[] }
+    | { type: 'constructed'; method: string; refs: number[]; params: number[]; selection?: number[]; constructPanel?: true }
 }
 
 export function elementToJson(e: Element): ElementJson {
@@ -119,7 +119,7 @@ export function alignFromJson(a: AlignResultJson): AlignResult {
 }
 
 /** The Measure workspace and the scan it shares with the other 3D ones. */
-export interface ScanPart {
+export interface ScanPart extends DatumPart {
   fileName: string
   /** Archive member holding the original file bytes. */
   member: string
@@ -134,6 +134,10 @@ export interface ScanPart {
   /** The datum alignment baked into the scan. Elements are saved in the
    *  aligned frame, so the same transform goes onto the raw scan first. */
   appliedAlignment: RigidJson | null
+}
+
+/** Reference geometry can also be constructed on a CAD-only project. */
+export interface DatumPart {
   elements: ElementJson[]
   dimensions: Dimension[]
   nextId: number
@@ -260,6 +264,7 @@ export interface ProjectManifest {
   name?: string
   workspace: string
   scan: ScanPart | null
+  datums?: DatumPart
   deviation: DeviationPart
   thickness: ThicknessPart
   flat: FlatPart

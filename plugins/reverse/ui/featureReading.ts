@@ -78,7 +78,7 @@ export const FEATURE_ICONS: Record<Feature['kind'], KeyIconName> = {
   network: 'surface',
   freeform: 'surface',
   fill: 'surface',
-  extend: 'surface',
+  extend: 'extendSurface',
   trim: 'trim',
 }
 
@@ -168,7 +168,7 @@ export function bodyFeatureReading(f: Exclude<Feature, { kind: 'sketch' | 'extru
       return { text: `${f.distance >= 0 ? '+' : '−'}${len(Math.abs(f.distance))}${f.keep ? ' · new body' : ''}`, title: `${names(f.body)} ${f.distance >= 0 ? 'grown' : 'shrunk'} ${len(Math.abs(f.distance))} all round${f.keep ? ', the body kept as it was and the offset a body of its own' : ''}` }
     case 'trim':
       if (f.removed) return { text: 'Manual trim', title: `${f.tools.length} sheets · ${f.removed.length} removal picks` }
-      return { text: `${f.tools.length} surface${f.tools.length === 1 ? '' : 's'} · within ${len(f.tolerance)}`, title: `A box round the scan cut by ${f.tools.map((t) => (t.kind === 'body' ? names(t.id) : (ctx.elements.find((e) => e.id === t.id)?.name ?? 'a deleted element'))).join(', ')}; the faces lying on the scan within ${len(f.tolerance)} over ${Math.round(f.overlap * 100)} % of their samples kept and sewn` }
+      return { text: `${f.tools.length} surface${f.tools.length === 1 ? '' : 's'} · within ${len(f.tolerance)}`, title: `A box round the scan cut by ${f.tools.map((t) => (t.kind !== 'element' ? names(t.id) : (ctx.elements.find((e) => e.id === t.id)?.name ?? 'a deleted element'))).join(', ')}; the faces lying on the scan within ${len(f.tolerance)} over ${Math.round(f.overlap * 100)} % of their samples kept and sewn` }
     case 'import':
       if (f.freeformSource !== undefined) return { text: 'Converted Freeform', title: `Rebuilds from ${names(f.freeformSource)}` }
       return { text: f.file.name, title: `${f.file.name} imported — ${fileSize(f.file.size)}: a body for every solid in it, named as the file names its parts` }

@@ -15,6 +15,7 @@ import { planeAtOffset, planeOffset, planeTakesOffset, type PlaneRef } from '../
 import { placementPlaneRef, resolvePlaneFrame } from '../core/resolve'
 import { useLength } from '../../../src/app/useUnits'
 import { useStore } from '../../../src/state/store'
+import { PlaneTile } from '../../../src/ui/PlaneTile'
 import { PlaneSelect } from './PlaneSelect'
 import { usePlacePick } from '../state/placePickStore'
 import { createPortal } from 'react-dom'
@@ -74,16 +75,6 @@ async function chainsNow(chainsOf: () => SketchChains | null): Promise<Vec2[][] 
   return null
 }
 
-/** Original coordinate-plane glyphs; the highlighted sheet identifies the normal. */
-function PlaneTile({ axis }: { axis: 'x' | 'y' | 'z' }) {
-  const sheets = { z: '4,19 15,13 27,20 16,27', x: '15,4 15,18 27,25 27,11', y: '4,10 15,4 15,18 4,25' }
-  return <svg className="plane-tile-icon" viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
-    <path d="M15 18 29 26 M15 18 2 25 M15 18V2" fill="none" stroke="#777" strokeWidth=".8" />
-    <polygon points={sheets[axis]} fill="#d5d0c6" stroke="#777" strokeWidth=".7" />
-    <text x="26" y="31" fontSize="6" fill="#555">X</text><text x="0" y="29" fontSize="6" fill="#555">Y</text><text x="17" y="6" fontSize="6" fill="#555">Z</text>
-  </svg>
-}
-
 export function PlaceSketch({ chainsOf }: { chainsOf: () => SketchChains | null }) {
   const draft = useReverse((s) => s.sketchDraft)
   const len = useLength()
@@ -94,6 +85,11 @@ export function PlaceSketch({ chainsOf }: { chainsOf: () => SketchChains | null 
   const setCount = (n: number) => useStack.getState().setCount(n)
   const [hideScan, setHideScan] = useState(false)
   const [ignoreScan, setIgnoreScan] = useState(false)
+  const editPlaneId = draft?.placing ? draft.featureId : undefined
+  useEffect(() => {
+    setIgnoreScan(editPlaneId !== undefined)
+    if (editPlaneId !== undefined) setTyped(null)
+  }, [editPlaneId])
   const [working, setWorking] = useState<string | null>(null)
   const sectionLine = useSectionLine()
   const [referenceMessage, setReferenceMessage] = useState<string | null>(null)
@@ -251,6 +247,7 @@ export function PlaceSketch({ chainsOf }: { chainsOf: () => SketchChains | null 
     const d = useReverse.getState().sketchDraft
     if (!d?.placing) return false
     if (ignoreScan) {
+      if (d.featureId !== undefined) return true
       const sketch = cloneSketch(d.sketch); sketch.referenceChains = []
       useReverse.getState().setSketch(sketch); return true
     }
@@ -285,7 +282,12 @@ export function PlaceSketch({ chainsOf }: { chainsOf: () => SketchChains | null 
     return true
   }
   const create = async () => {
+    if (canApplyOffset) commit()
     if (!await preparePlacement()) return
+    if (editPlaneId !== undefined) {
+      re.commitSketch()
+      return
+    }
     if (hideScan) useReverse.getState().setSketchModelShown(false)
     useReverse.setState((s) => (s.sketchDraft ? { sketchDraft: { ...s.sketchDraft, placing: false } } : {}))
     useStore.getState().setStatus('')
@@ -298,7 +300,7 @@ export function PlaceSketch({ chainsOf }: { chainsOf: () => SketchChains | null 
     useStore.getState().setStatus(id !== null ? 'One reference sketch created. No primitives fitted; move the plane for the next sketch.' : 'No reference points on this plane; no sketch created.')
   }
   return (
-    <section className="re-place" data-test="place-sketch" aria-label="Create Sketch">
+    <section className="re-place" data-test="place-sketch" aria-label={editPlaneId === undefined ? 'Create Sketch' : 'Edit Sketch Plane'}>
       <div className="moderow">
         <button className={radial ? undefined : 'on'} aria-pressed={!radial} data-test="place-mode-extruded" title="Sketch a profile to extrude: a plane parallel to a coordinate plane" onClick={() => radial && place(throughPart('z'))}>For Extruded Surface</button>
         <button className={radial ? 'on' : undefined} aria-pressed={!!radial} data-test="place-mode-revolved" title="Sketch a profile to revolve: a plane through an axis, turned about it" onClick={() => !radial && place(radialOn('z'))}>For Revolved Surface</button>
@@ -363,7 +365,14 @@ export function PlaceSketch({ chainsOf }: { chainsOf: () => SketchChains | null 
             run.current++; setWorking(null); appliedStack.current = null
             const on = e.target.checked; setIgnoreScan(on)
             const d = useReverse.getState().sketchDraft
-            if (d) { const sketch = cloneSketch(d.sketch); if (on) sketch.referenceChains = []; else delete sketch.referenceChains; useReverse.getState().setSketch(sketch) }
+            if (d) {
+              const sketch = cloneSketch(d.sketch)
+              if (on) {
+                const stored = re.features.find(f => f.id === d.featureId)
+                sketch.referenceChains = stored?.kind === 'sketch' ? stored.sketch.referenceChains : []
+              } else delete sketch.referenceChains
+              useReverse.getState().setSketch(sketch)
+            }
           }} />
           <span>Ignore scan data</span>
         </label>
@@ -422,10 +431,10 @@ export function PlaceSketch({ chainsOf }: { chainsOf: () => SketchChains | null 
       {working && <p className="hint" data-test="place-working">{working}</p>}
       {referenceMessage && <p className="hint" data-test="place-reference-status" role="status">{referenceMessage}</p>}
       <div className="toolrow">
-        <button data-test="place-create-stay" disabled={!!working || !useStore.getState().fileName} onClick={() => void createAndStay()} title="Keep one reference sketch without fitting primitives, and stay to place the next">
+        {editPlaneId === undefined && <button data-test="place-create-stay" disabled={!!working || !useStore.getState().fileName} onClick={() => void createAndStay()} title="Keep one reference sketch without fitting primitives, and stay to place the next">
           Create &amp; Stay
-        </button>
-        <button className="primary" data-test="place-create" disabled={!!working} onClick={() => void create()}>Create</button>
+        </button>}
+        <button className="primary" data-test="place-create" disabled={!!working} onClick={() => void create()}>{editPlaneId === undefined ? 'Create' : 'OK'}</button>
       </div>
       <div className="toolrow">
         <button data-test="place-cancel" onClick={() => { run.current++; setWorking(null); re.discardSketch() }}>Cancel</button>

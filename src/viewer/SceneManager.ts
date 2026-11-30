@@ -15,7 +15,7 @@ import type { ProjectView } from './projectView'
 import { AxisGizmo, type GizmoAxis, type GizmoTarget } from './axisGizmo'
 import { NavigationGuides } from './navigationGuides'
 import { WandCursorOwner } from './cursorOwner'
-import { DatumStage } from './datumStage'
+import { DatumStage, type StagePlanes } from './datumStage'
 import { RegionColors } from './regionColors'
 import { fieldRampUniforms, setFieldRamp } from './fieldRamp'
 import { paintField, type Colormap, type FieldScale } from '../core/field/colormap'
@@ -37,10 +37,13 @@ import { frameKey, type SectionFrame, type WorldAxis } from '../core/section/fra
 import type { SectionCut } from '../core/section/slice'
 import type { ControlScheme } from './navSchemes'
 import type { PickMarker } from './PickScene'
+import { cloudPointMaterial } from './cloudPoints'
 import { computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh'
 import type { FitData, Vec3 } from '../core/types'
+import { distanceTo } from '../core/elements/constrain'
 import { rigidApplyToPoints, rigidRotate, rigidRotateVectors, type Rigid } from '../core/deviation/rigid'
 import { deflectionFactor, deflectionStartPhase } from '../core/deviation/deflection'
+import { SurfaceContact } from './surfaceContact'
 import { applyFinish, DEFAULT_THEME, setSurfaceColor, type ViewTheme } from './viewThemes'
 import {
   backfaceUniforms,
@@ -209,6 +212,7 @@ function rotatedDirection(m: Rigid, a: THREE.Vector3): THREE.Vector3 {
 }
 
 export class SceneManager {
+  private inspectionLighting = false
   private viewport: OrthoViewport
   private gizmo: AxisGizmo
   /** The div the canvas lives in, kept so the corner the gizmo takes can be
@@ -219,6 +223,10 @@ export class SceneManager {
   private gizmoCorner = 0
   /** The target coordinate frame, shown while an alignment is being set up. */
   private stage: DatumStage
+  /** The origin axes: an alignment's preview, up while its editor is open. */
+  private stageAxes = false
+  /** The reference planes' eyes, by the axis each zeroes (YZ, XZ, XY). */
+  private stagePlanes: StagePlanes = [false, false, false]
   private navigationGuides: NavigationGuides
   /** Stage, lights and surface colours — see viewThemes. Held here as well as
    *  in the viewport because a scan or a reference loaded later has to be
@@ -231,6 +239,7 @@ export class SceneManager {
   private regions = new RegionColors(DEFAULT_THEME.surface, false)
   private marking: SurfaceMarking
   private alignMirror: THREE.Points | null = null
+  private symmetryMirror: { points: THREE.Points; ownsGeometry: boolean } | null = null
   private alignMirrorPlane: 'OYZ' | 'OXZ' | 'OXY' | null = null
   private grips: ExtendGrips
   private overlays: Overlays
@@ -254,6 +263,7 @@ export class SceneManager {
   private alignMatrix = new THREE.Matrix4()
   private previewMatrix = new THREE.Matrix4()
   private mesh: THREE.Mesh | null = null
+  private cloudPoints: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null
   private colorAttr: THREE.BufferAttribute | null = null
   /** Which vertices wear a tint of their own, one byte per vertex beside the
    *  colours: thresholded in the scan's shader so a region's border falls on
@@ -422,6 +432,7 @@ export class SceneManager {
    *  materials because a part loaded later has to be dressed the same. */
   private scanSeeThrough = false
   private referenceSeeThrough = false
+  private readonly surfaceContact = new SurfaceContact()
   private scanGhost = false
   private scanOpacityOverride: number | null = null
   private scanMatteOverride = false
@@ -484,6 +495,7 @@ export class SceneManager {
       onClick: (x, y, e) => this.handleClick(x, y, modHeld(e)),
       // The stroke and hover queues are what decide whether this frame has
       // anything new to show at all.
+      onBeforeRender: () => this.captureSurfaceContact(),
       onTick: () => {
         this.marking.drainStroke()
         // Grips held at a size on the screen are scaled to the zoom ahead
@@ -662,14 +674,12 @@ export class SceneManager {
    */
   setViewTheme(theme: ViewTheme): void {
     this.theme = theme
-    this.viewport.setTheme(theme)
+    this.viewport.setTheme(theme, this.inspectionLighting)
     this.marking.setTheme(theme)
     this.overlays.setTheme(theme)
     this.backface.uBackfaceColor.value.setHex(theme.backface)
     this.referenceBackface.uBackfaceColor.value.setHex(theme.backface)
-    const surfaced = this.scanTint ? { ...theme, surface: this.scanTint } : theme
-    setSurfaceColor(this.uSurfaceColor.value, surfaced)
-    if (this.regions.setBaseColor(surfaced.surface)) this.surfaceRepainted()
+    this.applyScanColour(theme)
     // The layout waiting out of sight is flagged when it comes back.
     this.other?.regions.setBaseColor(theme.surface)
     if (this.mesh) this.applyScanFinish(this.mesh.material as THREE.MeshStandardMaterial)
@@ -988,7 +998,10 @@ export class SceneManager {
       false,
       surface,
     )
-    try { geometry.computeBoundsTree() } catch (e) { geometry.dispose(); throw e }
+    geometry.userData.pointCloud = indices.length === 0
+    if (!geometry.userData.pointCloud) {
+      try { geometry.computeBoundsTree() } catch (e) { geometry.dispose(); throw e }
+    }
     const axis = principalAxis(positions)
 
     // Scans have holes; double-sided rendering keeps interior surfaces
@@ -998,7 +1011,7 @@ export class SceneManager {
       side: THREE.DoubleSide,
     })
     this.applyScanFinish(material)
-    patchScanShader(material, { backface: this.backface, paintColor: this.uPaintColor, fieldOverPaint: this.uFieldOverPaint, surfaceColor: this.uSurfaceColor, surfaceOwn: this.uSurfaceOwn, deflect: this.uDeflect, wire: this.wire, depthOffset: this.scanDepthOffset, field: this.uField })
+    patchScanShader(material, { contact: this.surfaceContact.uniforms, backface: this.backface, paintColor: this.uPaintColor, fieldOverPaint: this.uFieldOverPaint, surfaceColor: this.uSurfaceColor, surfaceOwn: this.uSurfaceOwn, deflect: this.uDeflect, wire: this.wire, depthOffset: this.scanDepthOffset, field: this.uField })
     setSurfaceOpacity(material, this.scanOpacity())
     const mesh = new THREE.Mesh(geometry, material)
     // The geometry under the mesh changes hands (an edited copy, a resplit),
@@ -1010,6 +1023,18 @@ export class SceneManager {
       this.disposeMesh()
       this.setPreview(null)
       this.mesh = mesh
+      if (geometry.userData.pointCloud) {
+        const cloud = new THREE.BufferGeometry()
+        cloud.setAttribute('position', geometry.getAttribute('position'))
+        cloud.setAttribute('paint', geometry.getAttribute('paint'))
+        const dots = new THREE.Points(cloud, cloudPointMaterial(0xffffff, 4, this.uPaintColor))
+        if (this.scanTint) dots.material.color.setRGB(this.scanTint[0] / 255, this.scanTint[1] / 255, this.scanTint[2] / 255, THREE.SRGBColorSpace)
+        dots.name = 'scan-point-cloud'
+        dots.raycast = () => {}
+        dots.frustumCulled = false
+        mesh.add(dots)
+        this.cloudPoints = dots
+      }
       this.adoptScanLayout(geometry, copyOf)
       this.partGroup.add(this.mesh)
       this.applySlice()
@@ -1023,6 +1048,7 @@ export class SceneManager {
         geometry.boundingBox!.min.distanceTo(geometry.boundingBox!.max) / 2,
         1e-4,
       )
+      this.syncStage()
       this.scanAxis = axis
       // New imports open from the same Z-up three-quarter view as the
       // isometric command, rather than rotating a long scan broadside.
@@ -1124,6 +1150,7 @@ export class SceneManager {
     wireSlots: Uint8Array | undefined,
     copyOf: Uint32Array,
   ): void {
+    if (this.isPointCloud()) return
     // Laid out on the scan: the copy, if it is showing, steps aside for it.
     const shown = this.editedShown
     if (shown) this.swapSlots()
@@ -1327,6 +1354,40 @@ export class SceneManager {
     this.invalidate()
   }
 
+  private applyScanColour(theme: ViewTheme): void {
+    if (this.cloudPoints) {
+      const tint = this.scanTint ?? [255, 255, 255]
+      this.cloudPoints.material.color.setRGB(tint[0] / 255, tint[1] / 255, tint[2] / 255, THREE.SRGBColorSpace)
+    }
+    const surface = this.scanTint ?? (this.inspectionLighting && theme.id === 'modeling'
+      ? [124, 117, 101] as const : theme.surface)
+    setSurfaceColor(this.uSurfaceColor.value, { ...theme, surface })
+    if (this.regions.setBaseColor(surface)) this.surfaceRepainted()
+  }
+
+  setInspectionLighting(on: boolean): void {
+    if (this.inspectionLighting === on) return
+    this.inspectionLighting = on
+    this.applyScanColour(this.theme)
+    this.viewport.setLighting(this.theme, on)
+  }
+
+  /** Record the design surfaces the scan is depth-tested against, and have
+   *  the scan's program read them only while there are some: a program that
+   *  sets its own depth gives up the early depth test, which a scan of
+   *  millions of triangles is otherwise drawn with. */
+  private captureSurfaceContact(): void {
+    this.surfaceContact.capture(this.viewport.renderer, this.scene, this.camera, this.modelRadius, Boolean(this.mesh?.visible))
+    const material = this.mesh?.material as (THREE.Material & { defines?: Record<string, string> }) | THREE.Material[] | undefined
+    if (!material || Array.isArray(material)) return
+    const on = this.surfaceContact.active
+    material.defines ??= {}
+    if (('SCAN_SURFACE_CROSSING' in material.defines) === on) return
+    if (on) material.defines.SCAN_SURFACE_CROSSING = ''
+    else delete material.defines.SCAN_SURFACE_CROSSING
+    material.needsUpdate = true
+  }
+
   /** Shift scan depth for an editing overlay while retaining the silhouette
    *  and the unmodified scan used for picking and measurements. */
   setScanDepthOffset(distance: number): void {
@@ -1398,7 +1459,7 @@ export class SceneManager {
     if (this.nominalMesh?.visible && this.nominalMesh.geometry.boundingBox) {
       box.union(this.nominalMesh.geometry.boundingBox)
     }
-    if (this.stage.active()) {
+    if (this.stage.axesOn()) {
       const e = this.stage.extent()
       box.union(new THREE.Box3(new THREE.Vector3(-e, -e, -e), new THREE.Vector3(e, e, e)))
     }
@@ -1446,6 +1507,71 @@ export class SceneManager {
     this.alignMirror.matrix.multiplyMatrices(scale, this.partGroup.matrixWorld)
     this.alignMirror.matrixWorldNeedsUpdate = true
     this.invalidate()
+  }
+
+  /** Draw the reflected part or the sampled deviation field in part coordinates. */
+  setSymmetryMirror(plane: { point: Vec3; normal: Vec3 } | null,
+    reading?: { points: Float32Array; distances: Float32Array; tolerance: number }): void {
+    if (this.symmetryMirror) {
+      const { points, ownsGeometry } = this.symmetryMirror
+      this.partGroup.remove(points)
+      if (ownsGeometry) points.geometry.dispose()
+      ;(points.material as THREE.PointsMaterial).dispose()
+      this.symmetryMirror = null
+    }
+    if (!plane || !this.mesh) { this.invalidate(); return }
+    const geometry = reading ? new THREE.BufferGeometry() : this.mesh.geometry
+    if (reading) {
+      const rgb = new Float32Array(reading.points.length)
+      const pass = new THREE.Color('#31d495'), fail = new THREE.Color('#ff5149')
+      for (let i = 0; i < reading.distances.length; i++) {
+        const color = reading.distances[i] <= reading.tolerance ? pass : fail
+        color.toArray(rgb, i * 3)
+      }
+      geometry.setAttribute('position', new THREE.BufferAttribute(reading.points, 3))
+      geometry.setAttribute('color', new THREE.BufferAttribute(rgb, 3))
+    }
+    const points = new THREE.Points(geometry, new THREE.PointsMaterial({
+      color: reading ? 0xffffff : 0xffdc40, vertexColors: !!reading,
+      size: reading ? 2 : 1, sizeAttenuation: false, transparent: true, opacity: 0.85,
+      depthTest: false, depthWrite: false,
+    }))
+    points.name = 'symmetry-mirror-preview'
+    points.renderOrder = 3
+    if (!reading) {
+      const [x, y, z] = plane.normal
+      const t = 2 * (x * plane.point[0] + y * plane.point[1] + z * plane.point[2])
+      points.matrixAutoUpdate = false
+      points.matrix.set(
+        1-2*x*x, -2*x*y, -2*x*z, t*x,
+        -2*y*x, 1-2*y*y, -2*y*z, t*y,
+        -2*z*x, -2*z*y, 1-2*z*z, t*z,
+        0, 0, 0, 1,
+      )
+    }
+    this.partGroup.add(points)
+    this.symmetryMirror = { points, ownsGeometry: !!reading }
+    this.invalidate()
+  }
+
+  /** Plane through a screen line and the viewing direction. */
+  symmetryPlaneThroughLine(a: {x: number; y: number}, b: {x: number; y: number}, center: Vec3) {
+    const rect = this.viewport.renderer.domElement.getBoundingClientRect()
+    if (!rect.width || !rect.height || Math.hypot(b.x - a.x, b.y - a.y) < 3) return null
+    const project = ({ x, y }: {x: number; y: number}) =>
+      new THREE.Vector3(2 * (x - rect.left) / rect.width - 1, 1 - 2 * (y - rect.top) / rect.height, 0).unproject(this.camera)
+    this.camera.updateMatrixWorld(true)
+    this.partGroup.updateMatrixWorld(true)
+    const worldA = project(a)
+    const eye = this.camera.getWorldDirection(new THREE.Vector3())
+    const localA = this.partGroup.worldToLocal(worldA.clone())
+    const localB = this.partGroup.worldToLocal(project(b)).sub(localA)
+    const localEye = this.partGroup.worldToLocal(worldA.add(eye)).sub(localA)
+    const normal = localB.cross(localEye).normalize()
+    if (!normal.lengthSq()) return null
+    const point = new THREE.Vector3(...center)
+    point.addScaledVector(normal, normal.dot(localA.sub(point)))
+    return { point: point.toArray(), normal: normal.toArray() }
   }
 
   /** Turn to one of the standard views — top, front, iso and so on — about
@@ -1692,14 +1818,16 @@ export class SceneManager {
     this.slicePlanes = planes
     this.sectioned = sectioned
     // Dressed only when that changes: the plane itself moves in place.
-    const dress = (mesh: THREE.Mesh | null, by: THREE.Plane[] | null) => {
+    const dress = (mesh: THREE.Mesh | THREE.Points | null, by: THREE.Plane[] | null) => {
       if (!mesh) return
       const material = mesh.material as THREE.Material
       if (material.clippingPlanes === by) return
       material.clippingPlanes = by
       material.needsUpdate = true
     }
-    dress(this.mesh, this.clipBoxPlanes ? [...(planes ?? []), ...this.clipBoxPlanes] : planes)
+    const scanPlanes = this.clipBoxPlanes ? [...(planes ?? []), ...this.clipBoxPlanes] : planes
+    dress(this.mesh, scanPlanes)
+    dress(this.cloudPoints, scanPlanes)
     dress(this.nominalMesh, sectioned ? planes : null)
     for (const layer of this.layers) layer.clippingChanged?.(planes, sectioned)
     this.updateCaps()
@@ -1863,8 +1991,9 @@ export class SceneManager {
   }
 
   setDatumStage(on: boolean): void {
-    if (on === this.stage.active()) return
-    this.stage.set(on ? this.modelRadius : null)
+    if (on === this.stageAxes) return
+    this.stageAxes = on
+    this.syncStage()
     if (on) {
       const e = this.stage.extent()
       const box = new THREE.Box3(
@@ -1876,6 +2005,27 @@ export class SceneManager {
       this.frameCamera(box, null, STAGE_VIEW)
     }
     this.invalidate()
+  }
+
+  /** The reference planes drawn, each by its own eye in the Objects tree:
+   *  whether an alignment is being set up or not, and never because a tool
+   *  was opened. Nothing of them is offered to a pick. */
+  setReferencePlanes(shown: { xy: boolean; xz: boolean; yz: boolean }): void {
+    const next: StagePlanes = [shown.yz, shown.xz, shown.xy]
+    if (next.every((on, axis) => on === this.stagePlanes[axis])) return
+    this.stagePlanes = next
+    this.syncStage()
+    this.invalidate()
+  }
+
+  /** The reference planes drawn now, for a check on what the view shows. */
+  referencePlanesShown(): { xy: boolean; xz: boolean; yz: boolean } {
+    const [yz, xz, xy] = this.stage.planesOn()
+    return { xy, xz, yz }
+  }
+
+  private syncStage(): void {
+    this.stage.show(this.modelRadius, this.stageAxes, this.stagePlanes)
   }
 
   /** Frame the part the way the datum stage was read — front-top-right, Z up —
@@ -2025,6 +2175,42 @@ export class SceneManager {
     return this.regions.paintedVertices()
   }
 
+  /** Fully painted triangles, respecting the exact face mask of a wand selection. */
+  selectedScanIndices(sourceOrder = false): Uint32Array | null {
+    const index = this.scanGeometry()?.getIndex()
+    const indices = this.scanIndices(sourceOrder)
+    if (!index || !indices) return null
+    const faces = this.marking.selectedWandFaces(index)
+    // The picking BVH reorders whole triangles. Match its marked faces
+    // back to the original corners before tracing an ordered section.
+    const original = sourceOrder && this.scanTriangleOrder.get(index)
+    if (original && faces) {
+      const selected = new Map<string, number>()
+      const corners = index.array
+      for (let i = 0; i < corners.length; i += 3) {
+        if (!faces[i / 3]) continue
+        const key = corners[i] + ',' + corners[i + 1] + ',' + corners[i + 2]
+        selected.set(key, (selected.get(key) ?? 0) + 1)
+      }
+      const out: number[] = []
+      for (let i = 0; i < original.length; i += 3) {
+        const key = original[i] + ',' + original[i + 1] + ',' + original[i + 2]
+        const count = selected.get(key)
+        if (!count) continue
+        out.push(indices[i], indices[i + 1], indices[i + 2])
+        selected.set(key, count - 1)
+      }
+      return Uint32Array.from(out)
+    }
+    const regions = this.scanRegions()
+    const corners: number[] = []
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = indices[i], b = indices[i + 1], c = indices[i + 2]
+      if (faces ? faces[i / 3] : regions.isMarked(a) && regions.isMarked(b) && regions.isMarked(c)) corners.push(a, b, c)
+    }
+    return Uint32Array.from(corners)
+  }
+
   /** Put a marking back on the part — the surface an element was measured on,
    *  when that element is re-opened for editing. */
   setPaintedVertices(vertices: Uint32Array, colorHex: string): void {
@@ -2080,8 +2266,9 @@ export class SceneManager {
       return g <= max && on[g] === 1
     }
     const kept: number[] = []
+    const faces = this.marking.selectedWandFaces(index)
     for (let t = 0; t + 2 < idx.length; t += 3) {
-      const inside = own(idx[t]) && own(idx[t + 1]) && own(idx[t + 2])
+      const inside = faces ? faces[t / 3] !== 0 : own(idx[t]) && own(idx[t + 1]) && own(idx[t + 2])
       if (which === 'selected' ? !inside : inside) kept.push(idx[t], idx[t + 1], idx[t + 2])
     }
     if (kept.length === idx.length || kept.length === 0) return 0
@@ -2273,8 +2460,9 @@ export class SceneManager {
   }
 
   /** Translucent ghost of the element a pending fit produced. */
-  setPreview(fit: FitData | null): void {
-    this.overlays.setPreview(fit)
+  setPreview(fit: FitData | null, extracting = false, solid = true, analysis = false): void {
+    this.surfaceContact.uniforms.extractMarkShaded.value = extracting && !!fit && !analysis
+    this.overlays.setPreview(fit, extracting, solid, analysis)
   }
 
   /** Put grips on the element being made, or take them away with null. The
@@ -2301,6 +2489,10 @@ export class SceneManager {
    *  PluginGrip. Empty takes them away. */
   setFeatureGrips(grips: readonly PluginGrip[], color: string): void {
     this.grips.setFeatureGrips(grips, color)
+  }
+
+  setConstructPathGrip(station: { point: Vec3; tangent: Vec3 } | null): void {
+    this.grips.setConstructPathGrip(station)
   }
 
   /** Where a grip's arrow is drawn, in the part's coordinates — off its own
@@ -2754,7 +2946,7 @@ export class SceneManager {
     geometry.computeBoundingBox()
     geometry.computeBoundingSphere()
     geometry.disposeBoundsTree?.()
-    geometry.computeBoundsTree()
+    if (!this.isPointCloud()) geometry.computeBoundsTree()
     // The edited copy — or the scan, while the copy is shown — is in the same
     // frame, and moves with it.
     if (this.other) {
@@ -3099,6 +3291,7 @@ export class SceneManager {
     this.scanVertices = next.scanVertices
     this.copyOf = next.copyOf
     this.modelRadius = next.modelRadius
+    this.syncStage()
     this.scanAxis = next.axis
     this.synced = { color: -1, tint: -1, paint: -1 }
     // Painted while it waited: uploaded afresh.
@@ -3159,6 +3352,7 @@ export class SceneManager {
     this.regions.attach(colors, paint, tint, this.scanVertices)
     geometry.computeBoundsTree()
     this.modelRadius = Math.max(geometry.boundingBox!.min.distanceTo(geometry.boundingBox!.max) / 2, 1e-4)
+    this.syncStage()
     this.scanAxis = principalAxis(positions)
     // The cap is cut from the geometry.
     this.applySlice()
@@ -3332,6 +3526,29 @@ export class SceneManager {
     this.invalidate()
   }
 
+  /** Extract analysis reads the whole scan. The last corner supplies each
+   * triangle's colour in the native bumpy-strip captures, including faces
+   * beyond the selected patch and outside the drawn primitive's boundary. */
+  setExtractAnalysis(fit: FitData | null, tolerance = 0): void {
+    const pos = fit && this.scanPositions()
+    this.uField.uExtractTolerance.value = pos ? tolerance : -1
+    this.setFieldOverPaint(!!pos)
+    if (!pos || !fit) {
+      this.setSparseField(null, null)
+      return
+    }
+    const count = pos.length / 3
+    const subset = new Uint32Array(count)
+    const values = new Float32Array(count)
+    for (let i = 0; i < count; i++) {
+      subset[i] = i
+      values[i] = distanceTo(fit, [pos[3*i], pos[3*i+1], pos[3*i+2]])
+    }
+    this.sparseValues = { subset, values }
+    this.writeFieldAttrs()
+    this.invalidate()
+  }
+
   setSparseField(subset: Uint32Array | null, rgb: Uint8Array | null): void {
     this.transientField = false
     if (this.sparseValues) {
@@ -3431,6 +3648,10 @@ export class SceneManager {
     this.invalidate()
   }
 
+  isPointCloud(): boolean {
+    return this.cloudPoints !== null
+  }
+
   /** The scan's own vertices, as the viewport holds them — every datum
    *  alignment baked in — without the shading copies past them. A view
    *  into the live buffer: copy before handing it anywhere. */
@@ -3486,6 +3707,13 @@ export class SceneManager {
   }
 
   private disposeMesh(): void {
+    if (this.cloudPoints) {
+      this.cloudPoints.removeFromParent()
+      this.cloudPoints.geometry.dispose()
+      this.cloudPoints.material.dispose()
+      this.cloudPoints = null
+    }
+    if (this.symmetryMirror) this.setSymmetryMirror(null)
     this.sparseValues = null
     this.fieldWritten = null
     this.setAlignMirror(null)
@@ -3517,6 +3745,7 @@ export class SceneManager {
     this.layers = []
     this.marking.dispose()
     this.grips.dispose()
+    this.surfaceContact.dispose()
     this.overlays.dispose()
     this.sections.dispose()
     this.stage.dispose()

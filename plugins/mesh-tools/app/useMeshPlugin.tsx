@@ -23,7 +23,12 @@ import { Icon, type IconName } from '../../../src/ui/icons'
 import type { PickHit } from '../../../src/viewer/SceneManager'
 import { DELETE_MARK_COLOR, FLIP_MARK_COLOR, OFFSET_MARK_COLOR, SMOOTH_MARK_COLOR, TRIM_MARK_COLOR, useMeshTools, type MeshView, type TrimView } from '../state/meshStore'
 import { reductionScale } from '../core/reduce'
-import { SelectionMeshes, createSelectionMesh } from './selectionMeshes'
+import { SelectionMeshes, createSelectionMesh, usePieces } from './selectionMeshes'
+import { rigidApplyToPoints, rigidInvert } from '../../../src/core/deviation/rigid'
+import { prepareNominal, runImport } from '../../../src/app/imports'
+import { isModelFile, isStepFile } from '../../../src/core/formats'
+import { meshUnitsFor } from '../../../src/state/unitsPromptStore'
+import { historyAsync } from '../../../src/state/historyStore'
 import { boundaryLoops } from '../core/boundary'
 import { MeshPanel, type ScanDetail } from '../ui/MeshPanel'
 import { ScaleDialog } from '../ui/ScaleDialog'
@@ -79,6 +84,34 @@ const TRIM_VIEWS: { id: TrimView; icon: IconName; label: string; title: string }
 ]
 
 export function useMeshPlugin(host: PluginHost): PluginRuntime {
+  const pieces = usePieces(s => s.pieces)
+  const pose = useStore(s => s.appliedAlignment)
+  const referenceInput = useRef<HTMLInputElement | null>(null)
+  const importReferences = async (files: File[]) => {
+    const client = host.clientRef.current
+    if (!client || !useStore.getState().fileName) return
+    const currentScan = client.scanVersion
+    for (const file of files) {
+      if (!isModelFile(file.name) || isStepFile(file.name)) {
+        useStore.getState().setError('Choose an STL, PLY, OBJ or 3MF reference mesh.')
+        continue
+      }
+      const units = await meshUnitsFor(file.name)
+      if (!units) continue
+      await runImport(host.imports, `Reading ${file.name}…`, async () => {
+        const { id, mesh } = await prepareNominal(client, null, file, units)
+        await client.discardImport([id])
+        const alignment = useStore.getState().appliedAlignment
+        if (alignment) rigidApplyToPoints(rigidInvert(alignment), mesh.positions)
+        await historyAsync('Add reference mesh', async () => {
+          usePieces.setState(({ pieces }) => ({ pieces: [...pieces, {
+            name: file.name, shown: true, positions: mesh.positions, indices: mesh.indices,
+          }] }))
+        })
+        useStore.getState().setStatus(`Added reference mesh ${file.name}.`)
+      }, () => client.scanVersion === currentScan)
+    }
+  }
   const historyBusy=useHistoryBlocked()
   const pendingCopy=useMeshTools(s=>s.copyTriangles!==null)
 
@@ -277,6 +310,7 @@ export function useMeshPlugin(host: PluginHost): PluginRuntime {
 
   return {
     ribbonActions: {
+      addRegistrationMesh: { run: () => referenceInput.current?.click(), disabled: !fileName || historyBusy },
       meshReduce: { ...meshKey('reduce', 'Reduce polygons: reduce the mesh to a number of triangles'), run: () => { useMeshTools.getState().setTool('reduce'); useShell.getState().setWorkspace('mesh'); setReductionOpen(true) } },
       meshSmooth: { ...meshKey('smooth', 'Reduce noise: smooth the scatter on the scan by a number of iterations'), run: () => { useShell.getState().setWorkspace('mesh'); setNoiseOpen(true) } },
       meshFlip: meshKey('flip', 'Flip normals: turn a surface that faces the wrong way'),
@@ -308,7 +342,9 @@ export function useMeshPlugin(host: PluginHost): PluginRuntime {
           ? 'Load a scan first'
           : listing
             ? undefined
-            : tool === 'reduce'
+            // Mirror, Scale and Reduce Noise work on the scan whatever tool
+            // the panel last had in hand: theirs is the second reason.
+            : tool === 'reduce' && !(mirrorOpen || scaleOpen || noiseOpen)
               ? 'The view keys say what is shown of the reduction'
               : 'The scan is what the tool works on — close the tool to put it away',
       },
@@ -348,7 +384,23 @@ export function useMeshPlugin(host: PluginHost): PluginRuntime {
     },
     panelCommitBlocked:pendingCopy&&historyBusy,
     commitPanelEdits: async () => !useMeshTools.getState().editing && (useMeshTools.getState().copyTriangles === null || await adoptEditedCopy()),
-    explorerObjects: <><SelectionMeshes scene={sceneRef.current} /><BoundarySketches scene={sceneRef.current}/></>,
+    registrationTargets: pieces.flatMap((piece, index) => piece.shown ? [{
+      id: `mesh-tools:${index}`, kind: 'mesh', name: piece.name, version: piece,
+      read: async () => {
+        const positions = piece.positions.slice()
+        if (pose) rigidApplyToPoints(pose, positions)
+        return [{ positions, indices: piece.indices }]
+      },
+    }] : []),
+    explorerObjects: <>
+      <input ref={referenceInput} type="file" accept=".stl,.ply,.obj,.3mf" multiple hidden
+        data-test="registration-mesh-input" onChange={event => {
+          const files = Array.from(event.currentTarget.files ?? [])
+          event.currentTarget.value = ''
+          void importReferences(files)
+        }} />
+      <SelectionMeshes scene={sceneRef.current} /><BoundarySketches scene={sceneRef.current}/>
+    </>,
     panel: (
       <MeshPanel detail={detail} setDetail={setDetail}
         scene={sceneRef.current}

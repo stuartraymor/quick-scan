@@ -2,6 +2,7 @@
 // The scan's material, amended: one onBeforeCompile that splices every layer
 // the scan is drawn with into the standard shader, in the order they stack.
 
+import type { SurfaceContact } from './surfaceContact'
 import type * as THREE from 'three'
 import { BACKFACE_GLSL_FRAGMENT, BACKFACE_GLSL_PREAMBLE, type BackfaceUniforms } from './backfaceTint'
 import { FIELD_GLSL_FRAGMENT, FIELD_GLSL_PREAMBLE, FIELD_GLSL_VERTEX, FIELD_GLSL_VERTEX_BODY, type FieldRampUniforms } from './fieldRamp'
@@ -13,6 +14,7 @@ import { spliceWireframe, type WireUniforms } from './surfaceModes'
 /** The uniform objects the amendments read — the scene's own, held for its
  *  lifetime; their values change, the objects do not. */
 export interface ScanShaderUniforms {
+  contact?: SurfaceContact['uniforms']
   backface: BackfaceUniforms
   fieldOverPaint?: { value: number }
   paintColor: PaintUniform
@@ -54,7 +56,7 @@ export function patchScanShader(material: THREE.Material, u: ScanShaderUniforms)
     shader.uniforms.uSurfaceOwn = u.surfaceOwn
     shader.uniforms.uDeflect = u.deflect
     shader.uniforms.uScanDepthOffset = u.depthOffset
-    Object.assign(shader.uniforms, u.field)
+    Object.assign(shader.uniforms, u.field, u.contact)
     shader.vertexShader =
       'uniform float uScanDepthOffset;\n' +
       TINT_GLSL_VERTEX +
@@ -79,6 +81,7 @@ export function patchScanShader(material: THREE.Material, u: ScanShaderUniforms)
           }
         `)
     shader.fragmentShader =
+      'uniform sampler2D contactDepth, contactLift; uniform float contactScale; uniform bool extractMarkShaded, fitMarkShaded, contactStipple;\n' +
       'uniform float uFieldOverPaint;\n' + BACKFACE_GLSL_PREAMBLE +
       PAINT_GLSL_PREAMBLE +
       TINT_GLSL_PREAMBLE +
@@ -90,7 +93,39 @@ export function patchScanShader(material: THREE.Material, u: ScanShaderUniforms)
         ${FIELD_GLSL_FRAGMENT}
         ${BACKFACE_GLSL_FRAGMENT}
         if (uFieldOverPaint < 0.5 || vFieldW < 0.002) { ${PAINT_GLSL_FRAGMENT} }`,
-      )
+      ).replace('#include <opaque_fragment>', `
+        // White identifies a marking before fitting. In the shaded fit, exposed
+        // marked scan takes the matte blue-grey finish of the native preview.
+        bool shadedMark = extractMarkShaded || fitMarkShaded;
+        if (shadedMark && vPaint > 0.998 && vFieldW < 0.002) {
+          vec3 facet = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
+          float diffuse = max(dot(facet, normalize(vec3(-0.45, 0.4, 0.8))), 0.0);
+          outgoingLight = vec3(0.130, 0.273, 0.377) * (0.34 + 0.66 * diffuse);
+        }
+        #ifdef SCAN_SURFACE_CROSSING
+          // Scan or design surface, by which is nearer — judged against the
+          // surface itself, not the facet it is drawn as, and settled for
+          // the whole pixel (see surfaceContact.ts).
+          ivec2 contactPixel = ivec2(gl_FragCoord.xy);
+          float facetDepth = texelFetch(contactDepth, contactPixel, 0).r;
+          float scanDepth = gl_FragCoord.z;
+          if (facetDepth < 1.0) {
+            vec2 contact = texelFetch(contactLift, contactPixel, 0).rg * contactScale;
+            float clear = contact.g + 4e-7;
+            bool proud = scanDepth < facetDepth - contact.r;
+            // Every other pixel of the scan in front of the surface is left to
+            // the surface behind it.
+            if (contactStipple && proud && ((contactPixel.x + contactPixel.y) & 1) == 1) discard;
+            scanDepth = proud ? min(scanDepth, facetDepth - clear) : max(scanDepth, facetDepth + clear);
+          }
+          gl_FragDepth = clamp(scanDepth, 0.0, 1.0);
+        #endif
+        if (uExtractTolerance >= 0.0 && vFieldW > 0.99) {
+          // A polished scan finish otherwise turns the tolerance bands white.
+          // Preserve the hue while shading the surface by its facing angle.
+          outgoingLight = fieldRampColor(vLastCorner) * (0.65 + 0.35 * abs(normal.z));
+        }
+        #include <opaque_fragment>`)
     spliceWireframe(shader, u.wire)
   }
 }

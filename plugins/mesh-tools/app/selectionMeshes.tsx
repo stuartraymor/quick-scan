@@ -5,7 +5,8 @@ import * as THREE from 'three'
 import type { ProjectSection } from '../../../src/app/projectSections'
 import type { SceneManager } from '../../../src/viewer/SceneManager'
 import { compactEdit, markedTriangles } from '../core/edit'
-import { rigidApplyToPoints, rigidInvert } from '../../../src/core/deviation/rigid'
+import { rigidApplyToPoints, rigidCompose, rigidInvert } from '../../../src/core/deviation/rigid'
+import { activeAlignmentScope } from '../../../src/core/alignmentScope'
 import { useStore } from '../../../src/state/store'
 import { historyAsync, historyBlocked, registerHistory } from '../../../src/state/historyStore'
 import { onScan } from '../../../src/app/scanEvents'
@@ -15,6 +16,20 @@ export const usePieces = create<{ pieces: Piece[] }>(() => ({ pieces: [] }))
 
 export function installSelectionMeshes() {
   onScan({ loaded: () => usePieces.setState({ pieces: [] }) })
+  useStore.subscribe((s, before) => {
+    if (!activeAlignmentScope()?.keepOtherMeshes || !s.appliedAlignment || s.appliedAlignment === before.appliedAlignment) return
+    // These buffers are stored in the original scan frame. Rebase them so
+    // that updating the active scan's pose leaves every other mesh in place.
+    const inverse = rigidInvert(s.appliedAlignment)
+    const rebase = before.appliedAlignment ? rigidCompose(inverse, before.appliedAlignment) : inverse
+    usePieces.setState(({ pieces }) => ({
+      pieces: pieces.map(piece => {
+        const positions = piece.positions.slice()
+        rigidApplyToPoints(rebase, positions)
+        return { ...piece, positions }
+      }),
+    }))
+  })
   registerHistory({ sections: [{ key: 'selectionMeshes', capture: () => usePieces.getState().pieces,
     apply: pieces => usePieces.setState({ pieces: pieces as Piece[] }), compare: 'identity' }] })
 }

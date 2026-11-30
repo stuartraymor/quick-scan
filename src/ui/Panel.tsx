@@ -75,6 +75,7 @@ export function Panel({
   onExportMesh,
   onExportCloud,
   onFindSymmetry,
+  symmetryPreview,
 }: {
   onOpenScan: (file: File) => void
   onStartDraft: (kind: ElementKind) => void
@@ -91,7 +92,7 @@ export function Panel({
   /** Bring back the draft that was discarded with a marked surface on it,
    *  marking and all — see store.discarded. */
   onRestoreDraft: () => void
-  onConfirmDraft: () => void
+  onConfirmDraft: (stay?: boolean) => void
   /** Fill dimension slot n by picking a new point on the scan. */
   onPickPoint: (slot: number) => void
   onDelete: (id: number) => void
@@ -120,7 +121,8 @@ export function Panel({
   /** Save the scan as a point cloud, in the chosen format, in the same pose. */
   onExportCloud: () => void
   /** Search the scan for its mirror plane, for the open symmetry-plane draft. */
-  onFindSymmetry: () => void
+  onFindSymmetry: Parameters<typeof DraftEditor>[0]['onFindSymmetry']
+  symmetryPreview: Parameters<typeof DraftEditor>[0]['symmetryPreview']
 }) {
   const fileName = useStore((s) => s.fileName)
   const busy = useStore((s) => s.busy)
@@ -315,6 +317,7 @@ export function Panel({
         onCancelDraft={onCancelDraft}
         onConfirmDraft={onConfirmDraft}
         onFindSymmetry={onFindSymmetry}
+        symmetryPreview={symmetryPreview}
       /></div>
 
       <div className="core-command-section"><SectionEditor onCancel={onCancelSection} onConfirm={onConfirmSection} /></div>
@@ -513,7 +516,7 @@ export function Panel({
             </button>
             <ExportMeshButton
               testId="export-mesh"
-              disabled={busy}
+              disabled={busy || !triangleCount}
               onExport={onExportMesh}
               title="Save the scan as an STL or a 3MF where it now stands — any alignment or move you applied comes with it"
             />
@@ -544,12 +547,13 @@ function ModelSlotBlock({
   busy: boolean
   onOpenScan: (file: File) => void
 }) {
+  const vertices = useStore(s => s.vertexCount)
   return (
     <>
       <ModelSlot
         role="Scan"
         name={fileName}
-        detail={`${triangleCount.toLocaleString('en-US')} triangles`}
+        detail={triangleCount ? `${triangleCount.toLocaleString('en-US')} triangles` : `${vertices.toLocaleString('en-US')} points`}
         dotColor="#8b9099"
         busy={busy}
         onOpen={onOpenScan}

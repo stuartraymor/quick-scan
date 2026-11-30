@@ -101,7 +101,7 @@ export const STAGE_LIGHT = 0xdedcd6
 export const STAGE_DARK = 0x2e3135
 const STAGE = STAGE_LIGHT
 
-export const VIEW_THEMES: readonly ViewTheme[] = [
+const originalThemes: readonly ViewTheme[] = [
   {
     id: 'studio',
     label: 'Studio grey',
@@ -180,7 +180,17 @@ export const VIEW_THEMES: readonly ViewTheme[] = [
   },
 ]
 
-export const DEFAULT_THEME = VIEW_THEMES.find((t) => t.id === 'scanner') ?? VIEW_THEMES[0]
+// The scan stays neutral beside the teal preview. Explicit studio and scanner
+// schemes retain their original finishes, including for existing preferences.
+const modelingTheme: ViewTheme = {
+  ...originalThemes[0], id: 'modeling', label: 'Surface modeling',
+  hint: 'Matte scan with a soft highlight for comparing fitted surfaces',
+  surface: [72, 78, 80],
+  finish: { roughness: 0.45, metalness: 0 },
+  lights: { sky: 0xffffff, ground: 0xc6c6c6, hemisphere: 0.82, ambient: 0.25, key: 2.45 },
+}
+export const VIEW_THEMES: readonly ViewTheme[] = [modelingTheme, ...originalThemes]
+export const DEFAULT_THEME = modelingTheme
 
 /** Falls back to the default, so a stale id in localStorage cannot leave the
  *  stage unlit. */

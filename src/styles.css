@@ -1,4 +1,23 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
+.extract-legend {
+  position: absolute;
+  right: 18px;
+  top: 50%;
+  transform: translateY(-50%);
+  height: min(46%, 350px);
+  width: 20px;
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(to bottom, #d60000, #d6d600 35%, #00d600 35% 65%, #00d6d6 65%, #0000d6);
+}
+.extract-legend span {
+  position: absolute;
+  right: calc(100% + 6px);
+  transform: translateY(-50%);
+  color: #f0f3f6;
+  text-shadow: 0 1px 3px #15191c;
+  white-space: nowrap;
+}
 /* "Werkbank" theme — software as a measuring instrument. Warm-gray chassis,
    recessed input wells, CNC-Kitchen-blue accent, DRO-style readouts. Shared
    with filaSim so the two tools read as one bench.
@@ -121,6 +140,46 @@
   --glass: 37, 40, 44;
   --inset: inset 0 1px 2px rgba(0, 0, 0, 0.4);
 }
+
+[data-ai-theme] {
+  color-scheme: dark;
+  --chassis: #080a0c;
+  --panel: #131619;
+  --well: #101215;
+  --well-deep: #0a0c0f;
+  --line: #323940;
+  --line-strong: #48535d;
+  --ink: #ecf0f3;
+  --dim: #abb5be;
+  --faint: #8493a0;
+  --accent: #66b6ef;
+  --accent-d: #8bc9f5;
+  --accent-soft: #193449;
+  --green: #72c690;
+  --red: #f49580;
+  --amber: #edbd69;
+  --strip: #0a0c0e;
+  --glass: 19, 22, 25;
+  --inset: inset 0 1px 2px #0006;
+  color: var(--ink);
+}
+.modal[data-ai-theme], .notes[data-ai-theme],
+.connector-bar[data-ai-theme], .desktop-ribbon-assistant[data-ai-theme] { background: var(--panel); }
+
+svg.icon .i-cad-front,
+svg.icon .i-cad-side,
+svg.icon .i-cad-face,
+svg.icon .i-cad-guide {
+  stroke: var(--accent-d);
+  stroke-width: 1.25;
+}
+svg.icon .i-cad-front { fill: color-mix(in srgb, var(--accent) 48%, var(--panel)); }
+svg.icon .i-cad-side { fill: color-mix(in srgb, var(--accent) 27%, var(--panel)); }
+svg.icon .i-cad-face { fill: color-mix(in srgb, #50afa1 50%, var(--panel)); stroke: #62bcae; }
+svg.icon .i-cad-guide { fill: none; stroke: var(--dim); stroke-width: 1.25; }
+svg.icon .i-cad-point { fill: var(--accent-d); stroke: var(--panel); stroke-width: 1; }
+svg.icon .i-cad-edge { fill: none; stroke: var(--accent-d); stroke-width: 1.35; }
+svg.icon .i-cad-highlight { fill: none; stroke: var(--ink); stroke-width: 1.25; opacity: .67; }
 
 * {
   box-sizing: border-box;
@@ -2680,6 +2739,24 @@ button.x:disabled {
   align-items: center;
   justify-content: center;
   z-index: 50;
+}
+
+/* A tool's dialog over the live view (New Freeform, Auto Freeform, Wrap
+   Surface …): its unseen backdrop keeps the ribbon and the tool panel to the
+   tool, but never the Objects and History panels, which stay in reach inside
+   every tool (1.3.17). A real modal opened on top — a confirmation, Settings —
+   covers them again. A tool dialog asks for this with `tool-backdrop`. */
+body:has(.modalback.tool-backdrop):not(:has(.modalback:not(.tool-backdrop))) .object-explorer {
+  position: relative;
+  z-index: 51;
+}
+/* And the dialog opens clear of the panels, however wide they were dragged;
+   in a narrow window it keeps to the screen, as before. Nothing is dimmed
+   under it: what is shown and hidden from the panels has to be seen (1.3.18:
+   Pipe, Extend Surface and Edit Scan's parameter boxes joined). */
+.modalback.tool-backdrop {
+  background: transparent;
+  padding-left: min(max(244px, calc(var(--explorer-right, 236px) + 8px)), max(12px, calc(100vw - 350px))) !important;
 }
 
 .modal {

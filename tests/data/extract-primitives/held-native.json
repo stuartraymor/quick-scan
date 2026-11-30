@@ -1,0 +1,524 @@
+{
+  "version": "QUICKSURFACE Pro 8.0.128",
+  "choices": {
+    "plane": [
+      "Not constrained",
+      "Parallel to (OXY)",
+      "Parallel to (OYZ)",
+      "Parallel to (OXZ)",
+      "Perpendicular to (OXY)",
+      "Perpendicular to (OYZ)",
+      "Perpendicular to (OXZ)",
+      "Perpendicular to Cone(1)",
+      "Perpendicular to Cone(2)",
+      "Perpendicular to Cone(3)",
+      "Perpendicular to Cone(4)",
+      "Parallel to Plane(1)",
+      "Perpendicular to Plane(1)",
+      "Perpendicular to Ref. Line(1)",
+      "Perpendicular to Cylinder(1)"
+    ],
+    "cylinder": [
+      "Not constrained",
+      "Parallel to X Axis",
+      "Parallel to Y Axis",
+      "Parallel to Z Axis",
+      "Parallel to Cone(1)",
+      "Parallel to Cone(2)",
+      "Parallel to Cone(3)",
+      "Parallel to Cone(4)",
+      "Perpendicular to Plane(1)",
+      "Parallel to Ref. Line(1)",
+      "Parallel to Cylinder(1)"
+    ],
+    "cone": [
+      "Not constrained",
+      "Parallel to X Axis",
+      "Parallel to Y Axis",
+      "Parallel to Z Axis",
+      "Parallel to Cone(1)",
+      "Parallel to Cone(2)",
+      "Parallel to Cone(3)",
+      "Parallel to Cone(4)",
+      "Perpendicular to Plane(1)",
+      "Parallel to Ref. Line(1)",
+      "Parallel to Cylinder(1)"
+    ],
+    "line": [
+      "Not constrained",
+      "Parallel to X Axis",
+      "Parallel to Y Axis",
+      "Parallel to Z Axis",
+      "Parallel to Cone(1)",
+      "Parallel to Cone(2)",
+      "Parallel to Cone(3)",
+      "Parallel to Cone(4)",
+      "Perpendicular to Plane(1)",
+      "Parallel to Ref. Line(1)",
+      "Parallel to Cylinder(1)"
+    ],
+    "sphere": [
+      "Not constrained",
+      "Origin",
+      "Sphere(1)"
+    ]
+  },
+  "thresholds": {
+    "cylinder-near": [
+      {
+        "mode": "free",
+        "tilt": 0.5,
+        "gap": 1,
+        "choice": "Not constrained",
+        "coincident": false
+      },
+      {
+        "mode": "normal",
+        "tilt": 0.5,
+        "gap": 1,
+        "choice": "Parallel to Z Axis",
+        "coincident": true
+      },
+      {
+        "mode": "narrow",
+        "tilt": 0.2,
+        "gap": 1,
+        "choice": "Parallel to Cylinder(1)",
+        "coincident": true
+      },
+      {
+        "mode": "tight",
+        "tilt": 0.5,
+        "gap": 0.1,
+        "choice": "Parallel to Cylinder(1)",
+        "coincident": true
+      }
+    ],
+    "cone-near": [
+      {
+        "mode": "free",
+        "tilt": 0.5,
+        "gap": 1,
+        "choice": "Not constrained",
+        "coincident": false
+      },
+      {
+        "mode": "normal",
+        "tilt": 0.5,
+        "gap": 1,
+        "choice": "Parallel to Z Axis",
+        "coincident": true
+      },
+      {
+        "mode": "narrow",
+        "tilt": 0.2,
+        "gap": 1,
+        "choice": "Parallel to Cone(1)",
+        "coincident": true
+      },
+      {
+        "mode": "tight",
+        "tilt": 0.5,
+        "gap": 0.1,
+        "choice": "Parallel to Cone(1)",
+        "coincident": true
+      }
+    ],
+    "cylinder-far": [
+      {
+        "mode": "free",
+        "tilt": 0.5,
+        "gap": 1,
+        "choice": "Not constrained",
+        "coincident": false
+      },
+      {
+        "mode": "normal",
+        "tilt": 0.5,
+        "gap": 1,
+        "choice": "Parallel to Cylinder(1)",
+        "coincident": true
+      },
+      {
+        "mode": "narrow",
+        "tilt": 0.2,
+        "gap": 1,
+        "choice": "Parallel to Cylinder(1)",
+        "coincident": true
+      },
+      {
+        "mode": "tight",
+        "tilt": 0.5,
+        "gap": 0.1,
+        "choice": "Parallel to Cylinder(1)",
+        "coincident": true
+      }
+    ],
+    "cone-far": [
+      {
+        "mode": "free",
+        "tilt": 0.5,
+        "gap": 1,
+        "choice": "Not constrained",
+        "coincident": false
+      },
+      {
+        "mode": "normal",
+        "tilt": 0.5,
+        "gap": 1,
+        "choice": "Parallel to Cone(1)",
+        "coincident": true
+      },
+      {
+        "mode": "narrow",
+        "tilt": 0.2,
+        "gap": 1,
+        "choice": "Parallel to Cone(1)",
+        "coincident": true
+      },
+      {
+        "mode": "tight",
+        "tilt": 0.5,
+        "gap": 0.1,
+        "choice": "Parallel to Cone(1)",
+        "coincident": true
+      }
+    ]
+  },
+  "fits": {
+    "cylinder": [
+      {
+        "kind": "cylinder",
+        "fitRms": 2.446501591140772e-07,
+        "start": [
+          0.290044759423902,
+          0.20000001847564375,
+          -20.999713310066337
+        ],
+        "axis": [
+          0.00523596367306969,
+          5.4121025074411204e-14,
+          0.999986292248256
+        ],
+        "radius": 9.999999989004891,
+        "length": 42.000002346084315
+      },
+      {
+        "kind": "cylinder",
+        "fitRms": 0.31696107175359733,
+        "start": [
+          0,
+          0,
+          -21.109666968637043
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "radius": 10.004956043687436,
+        "length": 42.21933393727409
+      },
+      {
+        "kind": "cylinder",
+        "fitRms": 0.022419044323467714,
+        "start": [
+          0.3999996136790054,
+          0.19999989904959584,
+          -21.109666968637043
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "radius": 9.999956772813542,
+        "length": 42.21933393727409
+      },
+      {
+        "kind": "cylinder",
+        "fitRms": 0.31696107175359733,
+        "start": [
+          0,
+          0,
+          -21.109666968637043
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "radius": 10.004956043687436,
+        "length": 42.21933393727409
+      }
+    ],
+    "cone": [
+      {
+        "kind": "cone",
+        "fitRms": 1.776394231933557e-07,
+        "apex": [
+          0.2429210554503043,
+          0.20000002095436156,
+          -29.999588729478116
+        ],
+        "axis": [
+          0.005235964815163942,
+          -8.945422500605009e-10,
+          0.9999862922422759
+        ],
+        "halfAngle": 0.2449786634530729,
+        "from": 19.99999948798076,
+        "length": 31.000001680069868
+      },
+      {
+        "kind": "cone",
+        "fitRms": 0.32329666635739507,
+        "apex": [
+          0,
+          0,
+          -30.13037243576818
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "halfAngle": 0.24439270317006123,
+        "from": 20.10432949753576,
+        "length": 31.121311284044566
+      },
+      {
+        "kind": "cone",
+        "fitRms": 0.023820230021390554,
+        "apex": [
+          0.40981687065221234,
+          0.2000001795546243,
+          -30.002312549447726
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "halfAngle": 0.2449598550646248,
+        "from": 19.976269611215304,
+        "length": 31.12131128404456
+      },
+      {
+        "kind": "cone",
+        "fitRms": 0.32329666635739507,
+        "apex": [
+          0,
+          0,
+          -30.13037243576818
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ],
+        "halfAngle": 0.24439270317006123,
+        "from": 20.10432949753576,
+        "length": 31.121311284044566
+      }
+    ],
+    "sphere": [
+      {
+        "kind": "sphere",
+        "fitRms": 0.019877644324904464,
+        "center": [
+          -0.0003748220729207219,
+          299.99618923735386,
+          0.008031966164441684
+        ],
+        "radius": 39.99200581351597
+      },
+      {
+        "kind": "sphere",
+        "fitRms": 0.019877644294862946,
+        "center": [
+          -0.0003748220729207219,
+          299.99618923735386,
+          0.008031966164441684
+        ],
+        "radius": 39.99200822865409
+      },
+      {
+        "kind": "sphere",
+        "fitRms": 8.271553591462117,
+        "center": [
+          0,
+          0,
+          0
+        ],
+        "radius": 279.6523999070733
+      },
+      {
+        "kind": "sphere",
+        "fitRms": 0.019877644294862946,
+        "center": [
+          -0.0003748220729207219,
+          299.99618923735386,
+          0.008031966164441684
+        ],
+        "radius": 39.99200822865409
+      }
+    ],
+    "line": [
+      {
+        "kind": "line",
+        "start": [
+          -47.673426705329355,
+          -14.302028271740967,
+          -4.764097927492049
+        ],
+        "end": [
+          47.673416671392026,
+          14.302025267010384,
+          4.764226657486354
+        ]
+      },
+      {
+        "kind": "line",
+        "start": [
+          -47.673426705329355,
+          -14.302028271740967,
+          -4.764097927492049
+        ],
+        "end": [
+          47.673416671392026,
+          14.302025267010384,
+          4.764226657486354
+        ]
+      },
+      {
+        "kind": "line",
+        "start": [
+          -47.673426705329355,
+          -14.302028271740967,
+          -4.764097927492049
+        ],
+        "end": [
+          47.673416671392026,
+          14.302025267010384,
+          4.764226657486354
+        ]
+      },
+      {
+        "kind": "line",
+        "start": [
+          -47.673426705329355,
+          -14.302028271740967,
+          -4.764097927492049
+        ],
+        "end": [
+          47.673416671392026,
+          14.302025267010384,
+          4.764226657486354
+        ]
+      }
+    ],
+    "line-near": [
+      {
+        "kind": "line",
+        "start": [
+          49.99931851218962,
+          0.6617985139790601,
+          0.1953037829807199
+        ],
+        "end": [
+          -49.9993183266359,
+          0.1382021617553556,
+          0.1998637492631773
+        ]
+      },
+      {
+        "kind": "line",
+        "start": [
+          49.99931851218962,
+          0.6617985139790601,
+          0.1953037829807199
+        ],
+        "end": [
+          -49.9993183266359,
+          0.1382021617553556,
+          0.1998637492631773
+        ]
+      },
+      {
+        "kind": "line",
+        "start": [
+          49.99931851218962,
+          0.6617985139790601,
+          0.1953037829807199
+        ],
+        "end": [
+          -49.9993183266359,
+          0.1382021617553556,
+          0.1998637492631773
+        ]
+      },
+      {
+        "kind": "line",
+        "start": [
+          49.99931851218962,
+          0.6617985139790601,
+          0.1953037829807199
+        ],
+        "end": [
+          -49.9993183266359,
+          0.1382021617553556,
+          0.1998637492631773
+        ]
+      }
+    ],
+    "bumpy": [
+      {
+        "kind": "plane",
+        "normal": [
+          0.04233093972619285,
+          0.015703294648547986,
+          0.9989802290731675
+        ],
+        "origin": [
+          34.46613226041362,
+          35.982302611658795,
+          -0.4803923147554735
+        ],
+        "nativeBasisDirection": [
+          0.9991034228547092,
+          1.0842021724855044e-19,
+          -0.04233615995817473
+        ],
+        "nativeDisplaySize": [
+          54.33525848388672,
+          55.8106803894043
+        ],
+        "fitRms": 1.176960137371746
+      },
+      {
+        "kind": "plane",
+        "normal": [
+          0,
+          0,
+          1
+        ],
+        "origin": [
+          34.5,
+          36,
+          0.07527594958265027
+        ],
+        "nativeBasisDirection": [
+          0,
+          -1,
+          0
+        ],
+        "nativeDisplaySize": [
+          55.79999923706055,
+          54.29999923706055
+        ],
+        "fitRms": 1.3528923701051951
+      }
+    ]
+  }
+}

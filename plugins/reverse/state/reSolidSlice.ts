@@ -308,7 +308,7 @@ export const solidSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'extrude
         selection: null,
         gripField: null,
         buildVersion: s.buildVersion + 1,
-        revolveDraft: { featureId: f.id, name: f.name, ...(f.exprs ? { exprs: f.exprs } : {}), sketchId: f.sketchId, regions: [...f.regions], axis: f.axis, angleDeg: f.angleDeg, pitch: f.pitch ?? 0, leftHanded: f.leftHanded ?? false, op: f.op },
+        revolveDraft: { featureId: f.id, name: f.name, ...(f.exprs ? { exprs: f.exprs } : {}), sketchId: f.sketchId, regions: [...f.regions], axis: f.axis, angleDeg: f.angleDeg, pitch: f.pitch ?? 0, leftHanded: f.leftHanded ?? false, reversed: f.reversed ?? false, op: f.op },
       }
     }),
   setRevolve: (patch) =>

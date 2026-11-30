@@ -8,7 +8,7 @@ import { usePrefs } from '../../../src/state/prefsStore'
 import { finishingIncrement, snapFinishingSize } from './finishingInput'
 import { extentEndsOnPart, type ExtrudeExtent, revolveMaxDeg } from '../core/features'
 import { dragExtrudeExtent, dragLength, extentThroughPoint, dragRevolveAngle, dragTaper, isMoveGripSide, MAX_TAPER_DEG, moveGripSlot, taperSpan } from '../core/preview'
-import { extrudeHeightAt, moveSlotPath, revolveAngle } from './reDrafts'
+import { extrudeHeightAt, moveSlotPath, revolveTyped } from './reDrafts'
 import { gripSlotPaths, unlinkSlots } from './reFeatureHelpers'
 import { faceExtrudeOp } from './reSketchDraft'
 import type { ReState } from './reStore'
@@ -146,7 +146,7 @@ export const gripSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'preview'
                 : null
         return extent ? { extrudeDraft: unlinkSlots(faceExtrudeOp({ ...s.extrudeDraft, extent }), gripSlotPaths(side, s.extrudeDraft)) } : {}
       }
-      if (s.revolveDraft && side === 'turn') return { revolveDraft: unlinkSlots({ ...s.revolveDraft, angleDeg: revolveAngle(value, s.revolveDraft.pitch) }, gripSlotPaths('turn', null)) }
+      if (s.revolveDraft && side === 'turn') return { revolveDraft: unlinkSlots({ ...s.revolveDraft, ...revolveTyped(value, s.revolveDraft.pitch) }, gripSlotPaths('turn', null)) }
       const d = s.featureDraft
       if (d && side === 'radius' && d.kind === 'fillet') return { featureDraft: unlinkSlots({ ...d, radius: Math.abs(value), radiusTyped: true }, ['radius']) }
       if (d && side === 'radius' && d.kind === 'chamfer') return { featureDraft: unlinkSlots({ ...d, distance: Math.abs(value) }, ['distance']) }

@@ -275,6 +275,9 @@ export function useGlobalShortcuts({
           // first Escape stops the picking, the second discards the draft.
           // Not where the slots ask for their picks themselves (a plane
           // through three points): there the picking is the editor.
+          else if (store.draft.pickCoordinates !== undefined) useStore.setState({ draft: { ...store.draft, pickCoordinates: undefined } })
+          else if (store.draft.pickSource) useStore.setState({ draft: { ...store.draft, pickSource: false } })
+          else if (store.draft.constructPanel) cancelDraft()
           else if (store.draft.pickSlot != null && !picksItsPoints(store.draft)) store.cancelDraftPick()
           // A new draft with picks in it is emptied first and the kind kept
           // in hand, as a sketch tool's half-placed points go before the

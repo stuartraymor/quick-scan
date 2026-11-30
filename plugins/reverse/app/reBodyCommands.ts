@@ -97,7 +97,7 @@ export const describe: Command<{ body?: Ref; edges?: boolean; before?: Ref; wher
         ...(out.find((x) => x.id === b.id) ?? { id: b.id, name: b.name }),
         ...(feature ? { before: { id: feature.id, name: feature.name } } : {}),
         matched: { faces: faces.length, ...(edges ? { edges: edgeRows.length } : {}) },
-        of: { faces: t.faces.length, ...(edges ? { edges: t.edges.length } : {}) },
+        of: { faces: t.faces.length, ...(edges ? { edges: t.edges.length, ...(t.rawEdgeCount !== undefined ? { rawEdges: t.rawEdgeCount } : {}) } : {}) },
         ...(edgeTerms.length > 0 ? { facesLeftOut: `${edgeTerms.join(' and ')} ${edgeTerms.length === 1 ? 'picks' : 'pick'} edges: no faces listed` } : {}),
         faceList: faces.slice(0, limit ?? faces.length).map(({ f, i }) => strip(faceOut(f, i, mesh))),
         ...(edges ? { edgeList: edgeRows.slice(0, limit ?? edgeRows.length).map(({ e, i }) => strip(edgeOut(e, i, faceIndex))) } : {}),

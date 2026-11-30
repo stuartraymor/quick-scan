@@ -139,7 +139,7 @@ try {
   const samples = await page.evaluate(() => {
     const preview = window.__re.reScene().bodyPreview
     return { n: preview.geometry.attributes.scanSample.count, vertices: preview.geometry.attributes.position.count,
-      id: preview.geometry.uuid, wires: window.__re.reScene().cagePreview.geometry.index.count }
+      id: preview.geometry.uuid, wires: 2 * window.__re.reScene().cagePreview.geometry.instanceCount }
   })
   assert.equal(samples.n, samples.vertices)
   assert.ok(samples.wires > 8 * quads)

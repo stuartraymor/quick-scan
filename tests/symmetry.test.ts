@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { NominalSurface } from '../src/core/deviation/surface'
 import { buildMeshGraph } from '../src/core/geometry/buildGraph'
 import { trianglesWithin } from '../src/core/geometry/region'
-import { BASE_PLANE_SEEDS, baseSeedPlane, findSymmetryPlane } from '../src/core/symmetry'
+import { analyzeSymmetryPlane, BASE_PLANE_SEEDS, baseSeedPlane, findSymmetryPlane } from '../src/core/symmetry'
 import type { MeshGraph, Vec3 } from '../src/core/types'
 import { boxMesh } from './helpers'
 
@@ -24,6 +24,16 @@ function lShape(dz = 0, bumpZ = 0): MeshGraph {
 const OPTS = { samples: 1500 }
 
 describe('symmetry plane', () => {
+  it('analyzes a fixed plane without optimizing away its offset', () => {
+    const graph = lShape(7)
+    const surface = new NominalSurface(graph.positions, graph.indices)
+    const centered = analyzeSymmetryPlane(surface, graph.positions, { normal: [0, 0, 1], point: [0, 0, 7] })
+    const shifted = analyzeSymmetryPlane(surface, graph.positions, { normal: [0, 0, 1], point: [0, 0, 9] })
+    expect(centered.rms).toBeLessThan(0.04)
+    expect(shifted.rms).toBeGreaterThan(1)
+    expect(shifted.points[2] - centered.points[2]).toBeCloseTo(4)
+    expect(shifted.distances.length * 3).toBe(shifted.points.length)
+  })
   it('finds the one mirror plane of an L-shaped part from its principal planes', () => {
     const g = lShape()
     const surface = new NominalSurface(g.positions, g.indices)

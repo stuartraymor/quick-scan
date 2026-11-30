@@ -19,6 +19,7 @@ import { trapEdgesText } from './trapEdges'
 import { Builder, stepKeys, type BodyBrief, type BodyCheck, type BuildSteps, type BuiltBody, type EdgeInfo, type FaceInfo, type FeatureResult, type FilletTries, type Overlap, type PreviewResult, type PreviewStep } from './build'
 import { compareBodies, type CompareDetail, type PatchRequest } from './compareDetail'
 import type { BuildStep } from './features'
+import type { ExtendBoundaryEdge } from './extend'
 import { DEFAULT_FACING_DEG, liveMap, liveMapReach, sheetTriangles, surfaceOfMeshes, type ScanSide, type SparseField } from './liveMap'
 import { kernelTeller, type ReWorkerEvent } from './reEvents'
 import { createParallel, type HelperPool } from './reParallel'
@@ -50,6 +51,7 @@ export type ReWorkerRequest =
   /** A body as it stood before one of the last build's features: its mesh
    *  and topology, for editing that feature on the body it was made on. */
   | { type: 'stage'; requestId: number; stepId: number; bodyId: number }
+  | { type: 'extend-boundary'; requestId: number; bodyId: number }
   /** One STEP file of the given bodies from the last build. */
   | { type: 'export-step'; requestId: number; bodyIds: number[]; labels?: StepLabel[]; verify?: boolean }
   | { type: 'section-cut'; requestId: number; bodyIds: number[]; origin: Vec3; normal: Vec3; deflection: number }
@@ -101,6 +103,7 @@ export type ReWorkerResponse =
    *  failed — see Builder.diagnose. Any other failure is an error. */
   | { type: 'preview-failed'; requestId: number; message: string; where: Float32Array[]; restarted?: boolean }
   | { type: 'stage-ok'; requestId: number; stage: { mesh: KernelMesh; topology: { faces: FaceInfo[]; edges: EdgeInfo[] } } | null }
+  | { type: 'extend-boundary-ok'; requestId: number; edges: ExtendBoundaryEdge[] }
   | { type: 'step-ok'; requestId: number; text: string; check?: StepCheck; mended?: StepMend[] }
   | { type: 'section-cut-ok'; requestId: number; bodies: { id: number; polylines: Float32Array[] }[] }
   | { type: 'clearance-ok'; requestId: number; gap: number; overlap: number }
@@ -346,6 +349,9 @@ export function createReService(loadKernel: () => Promise<ReKernel>, loadManifol
         }
         if (preview.mesh.faceHash) transfer.push(preview.mesh.faceHash.buffer)
         return answer({ type: 'preview-ok', requestId: msg.requestId, preview }, transfer)
+      }
+      if (msg.type === 'extend-boundary') {
+        return answer({ type: 'extend-boundary-ok', requestId: msg.requestId, edges: b.extendBoundary(msg.bodyId) })
       }
       if (msg.type === 'stage') {
         const stage = b.stage(msg.stepId, msg.bodyId)

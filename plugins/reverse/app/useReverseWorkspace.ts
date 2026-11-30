@@ -18,6 +18,7 @@ import { displayedTrimPieces, useTrimDisplay, resetTrimDisplay } from '../state/
 import { useStack } from '../state/stackStore'
 import { useMeasureTool } from '../../../src/state/measureToolStore'
 import { stackDistances } from '../core/stackedReference'
+import { SECTION_FIT_COLOR } from '../../../src/viewer/multipleSectionsOverlay'
 import { useSectionLine } from '../state/sectionLineStore'
 import { edgesThroughSelection, longChains, sectionModeKey } from '../core/selectionCut'
 import { reSceneOf } from '../viewer/reScene'
@@ -66,6 +67,7 @@ import { fmtLen, toDisplay, unitWord } from '../../../src/core/units'
 import { useRePrefs } from '../state/rePrefs'
 import { finishingIncrement, snapFinishingSize } from '../state/finishingInput'
 import { useFinishingAnalysis } from '../state/finishingAnalysis'
+import { EXTEND_EDGE_COLOR, useExtendDialog } from '../ui/ExtendSurfaceDialog'
 import { bodyColor, coordinatePlaneShown, featureOfDraft, gripFieldValue, historyEditOf, reEditorOpen, selectionItems, sketchesUsedBy, snapDraftOf, useReverse, type BodyPick } from '../state/reStore'
 import type { NetworkData } from '../state/reTypes'
 import { useShell } from '../../../src/state/shellStore'
@@ -81,6 +83,7 @@ import { onScan } from '../../../src/app/scanEvents'
 import { createReverseSession, installReverseSession, meshDiagonal, stepFilesFor } from './reSession'
 import { offerSolids } from '../../../src/app/solids'
 import { usePlacePick } from '../state/placePickStore'
+import { usePlaneEyes } from '../state/rePlaneEyes'
 import { gripLabelText, useGripLabels } from '../state/gripLabelStore'
 
 /** The slice chains on the sketch plane, as points and as the flat edge
@@ -194,7 +197,11 @@ export function useReverseWorkspace({
     // Saved/projected reference data is authoritative, including explicit
     // empty data after Clear or Ignore scan. It never triggers a fresh cut.
     if (referenceChains !== undefined) {
-      land(referenceEdges(referenceChains))
+      const edges = referenceEdges(referenceChains)
+      if (draft.sketch.referencePointsOnly) {
+        edges.offsets = Uint32Array.from({ length: edges.points.length / 2 + 1 }, (_, i) => i)
+      }
+      land(edges)
       return
     }
     if (plane.kind === 'section' && level === undefined) {
@@ -635,7 +642,7 @@ export function useReverseWorkspace({
   // set them â€” up on a blank stage, put away over a scan, until their eyes
   // say otherwise â€” at the stage's size, which follows the bodies with no
   // scan. Not under a sketch: its sheet draws where they cross it.
-  const planesShown = useReverse((s) => s.planesShown)
+  const planesShown = usePlaneEyes()
   const modelSize = useStore((s) => s.modelSize)
   const staged = onReverse && (fileName !== null || blankStage)
   useEffect(() => {
@@ -733,10 +740,15 @@ export function useReverseWorkspace({
   // the one being edited, which the sheet over the viewport draws. A sketch
   // a feature has used is hidden by the commit; it is drawn all the same
   // while a feature made from it is open, so its profiles can be seen and
-  // picked. Only in this workspace: the Measure workspace has its own
-  // things on the part. A playback draws the sketch it has come to, hidden
+  // picked. Construct also displays visible sketches as source geometry.
+  // A playback draws the sketch it has come to, hidden
   // or not: the profile shows before the body made of it.
   const features = useReverse((s) => s.features)
+  const constructTab = useShell(s => s.ribbonTab === 'construct')
+  const coreDraft = useStore(s => s.draft?.method ?? null)
+  const pathDraft = coreDraft === 'plane-path' || coreDraft === 'plane-sketch-line'
+  const sectionsOpen = useShell(s => s.multipleSectionsOpen)
+  const showConstructSketches = workspace === 'elements' && (constructTab || pathDraft || sectionsOpen)
   const playedSketch = useReverse((s) => {
     const f = s.playback && s.playback.at > 0 ? s.features[s.playback.at - 1] : undefined
     return f?.kind === 'sketch' ? f.id : null
@@ -749,10 +761,7 @@ export function useReverseWorkspace({
   useEffect(() => {
     const scene = sceneRef.current
     if (!scene) return
-    if (!onReverse && !measuring) {
-      reSceneOf(scene).setSketches([])
-      return
-    }
+    const showAllSketches = onReverse || measuring || showConstructSketches
     const strokesOf = (sketch: Sketch, frame: SectionFrame) =>
       sketch.entities.map((e) => ({
         entity: e.id,
@@ -762,17 +771,22 @@ export function useReverseWorkspace({
       }))
     const inDraft = new Set(draftSketchKey === '' ? [] : draftSketchKey.split(',').map(Number))
     const items: SketchOverlayItem[] = features
-      .filter((f): f is SketchFeature => f.kind === 'sketch' && (f.visible || inDraft.has(f.id) || f.id === playedSketch) && f.id !== editedSketchId)
+      .filter((f): f is SketchFeature => f.kind === 'sketch' && !f.suppressed && (showAllSketches || Boolean(f.multipleSection)) && (f.visible || inDraft.has(f.id) || f.id === playedSketch) && f.id !== editedSketchId)
       .map((f) => ({
         id: f.id,
-        color: SKETCH_COLOR,
+        color: f.multipleSection ? SECTION_FIT_COLOR : SKETCH_COLOR,
         frame: f.frame,
-        strokes: strokesOf(f.sketch, f.frame),
+        strokes: [
+          ...(f.multipleSection && !f.sketch.entities.length ? (f.sketch.referenceChains ?? []).map(chain => ({
+            entity: 0, kind: f.sketch.referencePointsOnly ? 'cloud' as const : 'section' as const, construction: false, points: chain.flatMap(p => liftPoint(f.frame, p)),
+          })) : []),
+          ...strokesOf(f.sketch, f.frame),
+        ],
         regions: regionsOf(f).map((r) => ({ key: r.key, outer: r.outer.polygon, holes: r.holes.map((h) => h.polygon) })),
       }))
     reSceneOf(scene).setSketches(items)
     // Runs on the listed dependencies only, not on everything it reads.
-  }, [features, editedSketchId, draftSketchKey, playedSketch, onReverse, measuring, sceneRef])
+  }, [features, editedSketchId, draftSketchKey, playedSketch, onReverse, measuring, showConstructSketches, sceneRef])
 
   // ---- the feature being set up: its profiles on offer, its ghost, its grips -------
   const extrudeDraft = useReverse((s) => s.extrudeDraft)
@@ -785,7 +799,17 @@ export function useReverseWorkspace({
   /** The feature being edited in place, whichever box holds it. */
   const editedId = draft?.featureId ?? featureDraft?.featureId
   const editorOpen = useReverse((s) => reEditorOpen(s))
+  const extendOpen = useExtendDialog(s => s.open)
+  const extendSheet = useExtendDialog(s => s.sheet)
+  const extendBoundary = useExtendDialog(s => s.boundary)
+  const extendSides = useExtendDialog(s => s.sides)
+  const extendWholeBoundary = useExtendDialog(s => s.wholeBoundary)
+  const extendPicking = useExtendDialog(s => s.picking)
   const selection = useReverse((s) => s.selection)
+  const pickingConstructionSource = useStore(s => s.draft?.pickSource === true)
+  const constructPath = pickingConstructionSource && coreDraft === 'plane-path' && workspace === 'elements'
+  const constructSketchLine = pickingConstructionSource && coreDraft === 'plane-sketch-line' && workspace === 'elements'
+  const constructIdle = constructTab && workspace === 'elements' && coreDraft === null
 
   // The regions of the sketches are click targets while an editor is open,
   // the picked ones lit; a revolve also takes a sketch line, or an element
@@ -796,7 +820,7 @@ export function useReverseWorkspace({
   useEffect(() => {
     const scene = sceneRef.current
     if (!scene) return
-    const idle = onReverse && !editorOpen
+    const idle = (onReverse || constructIdle) && !editorOpen && !extendOpen
     const picked = new Set<string>()
     const profileOpen = featureOpen && draft !== null
     if (profileOpen && draft.sketchId !== null) for (const k of draft.regions) picked.add(`${draft.sketchId}:${k}`)
@@ -806,7 +830,7 @@ export function useReverseWorkspace({
     // hole or an extract takes an element too.
     const wantsElement = (featureOpen && revolveDraft !== null) || (featureDraft?.kind === 'hole' || featureDraft?.kind === 'extract') || placePickArmed
     reSceneOf(scene).setSketchProfilePick(profileOpen || idle, picked, profileOpen)
-    reSceneOf(scene).setSketchLinePick((featureOpen && revolveDraft !== null) || idle)
+    reSceneOf(scene).setSketchLinePick((featureOpen && revolveDraft !== null) || idle || constructPath || constructSketchLine, constructPath)
     reSceneOf(scene).setCoordinatePlanePick(idle, idle && selection?.kind === 'coordinatePlane' ? selection.axis : null)
     if (onReverse) {
       scene.setElementPickEnabled(wantsElement || idle)
@@ -815,7 +839,7 @@ export function useReverseWorkspace({
     return () => {
       if (onReverse) scene.setElementHoverLights(false)
     }
-  }, [featureOpen, draft, revolveDraft, featureDraft, onReverse, editorOpen, selection, sceneRef, placePickArmed])
+  }, [featureOpen, draft, revolveDraft, featureDraft, onReverse, editorOpen, extendOpen, selection, sceneRef, placePickArmed, constructIdle, constructPath, constructSketchLine])
 
   // The bodies' faces and edges as click targets: what an editor asks for
   // (a fillet its edges, a shell its faces, on the bodies it names), or,
@@ -825,17 +849,24 @@ export function useReverseWorkspace({
   useEffect(() => {
     const scene = sceneRef.current
     if (!scene) return
-    if (!onReverse || sketchOpen) {
+    if ((!onReverse && !constructIdle && !constructPath) || sketchOpen) {
       reSceneOf(scene).setBodyPickMode(null, null)
       return
     }
-    if (draftPick) reSceneOf(scene).setBodyPickMode(draftPick.mode, draftPick.bodies)
+    const view = reSceneOf(scene)
+    if (extendOpen) {
+      if (extendPicking && extendSheet !== undefined && extendBoundary?.length) {
+        view.setBodyPickMode('edges', [extendSheet], new Set(extendBoundary.map(edge => edge.hash)))
+      } else view.setBodyPickMode(null, null)
+    }
+    else if (constructPath) view.setBodyPickMode('edges', null)
+    else if (draftPick) reSceneOf(scene).setBodyPickMode(draftPick.mode, draftPick.bodies)
     // An extrude reaching to a face takes the face on the part.
     else if (toFaceOpen) reSceneOf(scene).setBodyPickMode('faces', null)
     else reSceneOf(scene).setBodyPickMode(editorOpen ? null : 'all', null)
     return () => reSceneOf(scene).setBodyPickMode(null, null)
     // Runs on the listed dependencies only, not on everything it reads.
-  }, [onReverse, sketchOpen, editorOpen, draftPickKey, toFaceOpen, bodiesVersion, sceneRef])
+  }, [onReverse, sketchOpen, editorOpen, draftPickKey, toFaceOpen, bodiesVersion, sceneRef, constructIdle, constructPath, extendOpen, extendSheet, extendBoundary, extendPicking])
   useEffect(() => {
     const scene = sceneRef.current
     if (!scene) return
@@ -849,7 +880,7 @@ export function useReverseWorkspace({
     const faces: { bodyId: number; hash: number }[] = []
     const edges: { bodyId: number; hash: number }[] = []
     const corners: { bodyId: number; point: [number, number, number] }[] = []
-    if (onReverse && !editorOpen) {
+    if (onReverse && !editorOpen && !extendOpen) {
       for (const item of selectionItems(selection)) {
         if (item.type === 'face') faces.push({ bodyId: item.bodyId, hash: item.face.hash })
         else if (item.type === 'edge') edges.push({ bodyId: item.bodyId, hash: item.edge.hash })
@@ -857,6 +888,11 @@ export function useReverseWorkspace({
       }
     }
     const chain: { bodyId: number; hash: number }[] = []
+    if (onReverse && extendOpen && extendSheet !== undefined) {
+      for (const edge of extendBoundary ?? []) {
+        if (extendSides.includes(edge.side) || (extendWholeBoundary && extendSides.length > 0)) chain.push({ bodyId: extendSheet, hash: edge.hash })
+      }
+    }
     const varying: VaryingEdgeEnds[] = []
     let chamferReference: { point: Vec3; hash: number; flipped: boolean } | null = null
     // The face an extrude reaches to, and the face it pulls, found on the
@@ -913,13 +949,13 @@ export function useReverseWorkspace({
         }
       }
     }
-    reSceneOf(scene).setBodyPicks(faces, edges, chain, corners)
+    reSceneOf(scene).setBodyPicks(faces, edges, chain, corners, extendOpen ? EXTEND_EDGE_COLOR : undefined)
     reSceneOf(scene).setVaryingEnds(varying, unitsShown)
     reSceneOf(scene).setChamferReference(chamferReference, () => {
       const re = useReverse.getState(), draft = re.featureDraft
       if (draft?.kind === 'chamfer' && draft.mode !== 'equal') re.setFeatureDraft({ flip: !draft.flip })
     })
-  }, [onReverse, editorOpen, selection, featureDraft, toFaceExtent, pulledFace, bodiesVersion, sceneRef, unitsShown])
+  }, [onReverse, editorOpen, selection, featureDraft, toFaceExtent, pulledFace, bodiesVersion, sceneRef, unitsShown, extendOpen, extendSheet, extendBoundary, extendSides, extendWholeBoundary])
 
   /** The feature the open editor would make, as a feature, or null while
    *  it is not complete enough to build â€” nothing picked, no axis yet. A
@@ -955,14 +991,16 @@ export function useReverseWorkspace({
     }
     if (revolveDraft) {
       if (!revolveDraft.axis || !(revolveDraft.angleDeg > 0)) return null
-      return { id: PREVIEW_ID, kind: 'revolve', name: 'Preview', sketchId: revolveDraft.sketchId!, regions: revolveDraft.regions, axis: revolveDraft.axis, angleDeg: revolveDraft.angleDeg, pitch: revolveDraft.pitch, leftHanded: revolveDraft.leftHanded, op: 'new', visible: true }
+      return { id: PREVIEW_ID, kind: 'revolve', name: 'Preview', sketchId: revolveDraft.sketchId!, regions: revolveDraft.regions, axis: revolveDraft.axis, angleDeg: revolveDraft.angleDeg, pitch: revolveDraft.pitch, leftHanded: revolveDraft.leftHanded, ...(revolveDraft.reversed && !revolveDraft.pitch ? { reversed: true } : {}), op: 'new', visible: true }
     }
     return null
   }
   const ghostColor = () => {
+    if (featureDraft?.kind === 'surface' || featureDraft?.kind === 'fillet' || featureDraft?.kind === 'chamfer') return '#28a995'
+    if (revolveDraft || (extrudeDraft && extrudeDraft.op !== 'cut')) return '#28a995'
     if (featureDraft) {
       if (featureDraft.kind === 'extract' || featureDraft.kind === 'loft' || featureDraft.kind === 'sweep' || featureDraft.kind === 'thicken') return featureDraft.op === 'cut' ? CUT_COLOR : bodyColor(featureDraft.featureId ?? nextFeatureId)
-      if (featureDraft.kind === 'sheet' || featureDraft.kind === 'surface' || featureDraft.kind === 'network' || featureDraft.kind === 'trim' || featureDraft.kind === 'import') return bodyColor(featureDraft.featureId ?? nextFeatureId)
+      if (featureDraft.kind === 'sheet' || featureDraft.kind === 'network' || featureDraft.kind === 'trim' || featureDraft.kind === 'import') return bodyColor(featureDraft.featureId ?? nextFeatureId)
       // A Move's ghost is the bodies themselves, in the first one's colour.
       if (featureDraft.kind === 'moveBody') {
         const first = featureDraft.bodies[0]
@@ -1157,7 +1195,7 @@ export function useReverseWorkspace({
           const replaces = fd?.kind === 'trim' ? re.bodies.filter(b => b.surface && fd.tools.some(t => t.kind === 'body' && t.id === b.id)).map(b => b.id) : !fd || !('body' in fd) || fd.body === null || fd.kind === 'moveFace' || fd.kind === 'duplicateFace' || (fd.kind === 'mirror' && !fd.join) || (fd.kind === 'offsetBody' && fd.keep) ? [] : fd.kind === 'boolean' && fd.tool !== null && !fd.keep ? [fd.body, fd.tool] : [fd.body]
           const cutting = (draft?.op ?? (fd && 'op' in fd ? fd.op : null)) === 'cut'
           // A Move draws its own ghost; the answer is the map's.
-          if (fd?.kind !== 'moveBody') reScene()?.setBodyPreview(answer.trim?.pieces ? null : answer.mesh, ghostColor(), { replaces, through: replaces.length === 0 && cutting, edgeFeature: fd?.kind === 'fillet' || fd?.kind === 'chamfer', finishFaces: answer.finishFaces, fitSurface: fd?.kind === 'surface', edges: answer.edges || fd?.kind === 'surface' })
+          if (fd?.kind !== 'moveBody') reScene()?.setBodyPreview(answer.trim?.pieces ? null : answer.mesh, ghostColor(), { replaces, through: replaces.length === 0 && cutting, previewOpacity: !cutting && (step.kind === 'revolve' || step.kind === 'extrude') ? 0.22 : undefined, edgeFeature: fd?.kind === 'fillet' || fd?.kind === 'chamfer', finishFaces: answer.finishFaces, fitSurface: fd?.kind === 'surface', edges: answer.edges || fd?.kind === 'surface' })
           // The prism this ghost is, and the hand's newer one on top of it.
           ghostBase.current = prism
           const wanted = ghostWanted.current
@@ -1717,7 +1755,7 @@ export function useReverseWorkspace({
   // revolve's ring runs through the body it turns.
   useEffect(() => {
     const scene = sceneRef.current
-    if (!scene) return
+    if (!scene || extendOpen) return
     let grips: FeatureGrip[] = []
     if (featureOpen && featureDraft) {
       if ((featureDraft.kind === 'fillet' || featureDraft.kind === 'chamfer') && featureDraft.edges[0]) {
@@ -1752,7 +1790,9 @@ export function useReverseWorkspace({
         }
         else if (revolveDraft?.axis) {
           const axis = resolveAxis(revolveDraft.axis, sketch, resolveContext())
-          const ring = axis ? revolveGrip(sketch.frame, regions, axis) : null
+          // Turned the other way, the ring is dragged the other way too.
+          const way = axis && revolveDraft.reversed && !revolveDraft.pitch ? { origin: axis.origin, dir: [-axis.dir[0], -axis.dir[1], -axis.dir[2]] as [number, number, number] } : axis
+          const ring = way ? revolveGrip(sketch.frame, regions, way) : null
           if (ring) grips = [ring]
         }
       }
@@ -1761,7 +1801,7 @@ export function useReverseWorkspace({
     // An extrude's grips carry QUICKSURFACE's words by them in the view.
     useGripLabels.getState().setLabels(extrudeDraft && featureOpen ? grips.flatMap((g) => { const text = gripLabelText(g.side); return text ? [{ text, at: g.position, side: g.side }] : [] }) : [])
     // Runs on the listed dependencies only, not on everything it reads.
-  }, [featureOpen, extrudeDraft, revolveDraft, featureDraft, features, sceneRef])
+  }, [featureOpen, extrudeDraft, revolveDraft, featureDraft, features, sceneRef, extendOpen])
 
   // The number field on the grip last dragged: the number it drags, on the
   // grip, readable while the hand is on it and typed into once it lets go.

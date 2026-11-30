@@ -1,3 +1,57 @@
+## Quick Scan 1.3.64 | Preserve established Refined fits
+
+Limit the sparse Refined Surface correction to selections with fewer than eight samples per control point. Denser selections retain their existing smoothing.
+
+## Quick Scan 1.3.63 | Construction picks and surface fitting
+
+Restore point replacement in construction fields, fit Auto Fillet to the measured arc, and preserve shallow curvature in sparse Refined Surface selections.
+
+## Quick Scan 1.3.62 | Extend Surface viewport controls
+
+Drag the yellow arrow on the selected edge to set the offset and preview on release. Selected edges remains the default scope. Whole boundary applies one offset around the sheet. Extend Surface takes over the shared tool inspector while its controls are open.
+
+## Quick Scan 1.3.61 | Extend Surface edge picking
+
+Pick one or more edges in the viewport, enter an offset, then Apply to preview and OK to create the surface. Create & Stay continues on the new surface. The command has a dedicated surface-extension icon and uses the shared Quick Scan tool styling. A coarser grid can recover some curved extensions when the default interpolated surface fails its area check.
+
+## Quick Scan 1.3.59 | Extend Surface
+
+Extend Surface starts on the selected sheet. One Undo removes the extension and restores the input sheet’s visibility. Sheets with holes are rejected so the extension cannot seal a hole in the original surface.
+
+## Quick Scan 1.3.58 | Automatic Trim at tight scan tolerances
+
+When a secondary intersection crosses a primary cut, split its faces in sequence and resolve the measured overlap on a finer mesh. Keep the original boundary when all pieces of that face survive.
+
+## Quick Scan 1.3.57 | Automatic Trim on Refined surfaces
+
+New automatic trims preserve the original fitted boundary where an off-scan intersection added an extra vertex. Separate open intersection paths supported by the scan now leave an empty automatic result. Manual piece selection remains available. Existing saved Trim features retain their recorded behavior.
+
+## Quick Scan 1.3.56 | Refined surface boundaries
+
+The 5 × 5 Refined fit updates both surface coordinates using local curvature. On curved regions it continues refining when the first patch tilts away from the selection plane. A measured cylindrical wall can extend along its axis while its radial deviation stays bounded. This also applies when the expansion differs from the default 40%.
+
+## Quick Scan 1.3.18 | Objects and History reachable behind the last tool dialogs
+
+Pipe, Extend Surface and Edit Scan's Mirror, Scale, Reduce Noise and Polygon Reduction no longer dim the window and block the Objects and History panels. With any of them open, rows can be selected, shown, hidden and recoloured as in every other tool, and Edit and Delete are held with the dialog named.
+
+## Quick Scan 1.3.17 | Objects and History stay live inside every tool
+
+The Objects and History panels no longer lock while a tool is open. Inside Extract Primitives, Align by Coordinate System, 2D Sketch, Fit Surface, New Freeform, Auto Freeform, Extrude, Revolve, Trim, Fillet and the other tools, rows can be selected, shown, hidden, isolated, recoloured and renamed, and their right-click menus open. Edit, Delete and the other commands that would change what the open tool is built on are greyed, and say which tool to finish first. A row selected in either panel is outlined in the view.
+
+A new Reference Planes row under Coordinate System shows or hides the XY, XZ and YZ planes, together or one at a time. No tool turns them on: Align by Coordinate System previews the new axes alone unless the planes are ticked. The planes take no clicks, shown or hidden, and their setting is saved with the project.
+
+## Quick Scan 1.3.16 | Revolve angle kept as typed
+
+The Revolve panel keeps the angle exactly as typed; it used to round to a tenth of a degree. A negative angle, or the new Reverse direction key, turns a plain revolve the other way from the sketch. The AI command takes the same choice as `reversed`.
+
+## Quick Scan 1.3.15 | Auto Freeform preview over the scan
+
+In Auto Freeform's shaded preview the scan standing in front of the fitted skin is drawn through a fine checkerboard, as QUICKSURFACE draws it, so the skin stays readable under it. Where the skin stands proud it is solid.
+
+## Quick Scan 1.3.14 | Scan against the surfaces modelled on it
+
+The scan and every surface built on it are drawn solid, each showing where it stands proud of the other, as QUICKSURFACE draws them. The crossing is judged against the surface itself and no longer against the flat facets it is drawn in, so the pattern stays the same from every angle and at every zoom. The scan no longer turns see-through when a body is made; Transparent remains in the Scan key's menu. This applies to Extract Primitives, Fit Surface, New Freeform, Auto Freeform, Extrude, Revolve and every committed body.
+
 ## Quick Scan 1.2.98 | Preserve closed scan topology during Auto Freeform
 
 Auto Freeform validates the decimated working mesh of a closed scan. It can keep a finer mesh when simplification pinches a neck or changes its Euler characteristic. Preview and the AI command report the outcome.

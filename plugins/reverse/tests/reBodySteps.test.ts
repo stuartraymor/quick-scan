@@ -3,7 +3,7 @@
 // mirror kept apart from its source, a varying round on a tangent chain,
 // and a sphere face's centre on a ball and in a pocket.
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Builder } from '../core/build'
 import type { Feature, ResolveContext, SketchFeature } from '../core/features'
 import { ReKernel } from '../core/kernel'
@@ -139,4 +139,138 @@ describe('a feature that failed', () => {
     expect(out.bodies[0].volume).toBeCloseTo(20 * 10 * 5, 3)
     builder.dispose()
   })
+})
+
+describe('full cylindrical bands on standalone solid Booleans', () => {
+  it.each(['cut', 'join'] as const)('keeps volume and both meridians after %s', async (op) => {
+    const kernel = await kernelPromise
+    const base = rectangleSketch(1, 20, 10)
+    const profile = { ...base, id: 3, sketch: emptySketch() }
+    addEntity(profile.sketch, { kind: 'circle', c: [10, 5], r: 2 })
+    const stock = extrudeAll(2, base, 0, 5)
+    const tool = extrudeAll(4, profile, op === 'cut' ? -1 : 5, op === 'cut' ? 6 : 7)
+    const boolean: Feature = { id: 5, kind: 'boolean', name: op, op, body: 2, tool: 4, visible: true }
+    // Earlier projects can have downstream picks on the entire cylindrical face.
+    for (const divided of [false, true, 'export'] as const) {
+      const builder = new Builder(kernel)
+      try {
+        const result = await build(builder, [base, stock, profile, tool, divided ? { ...boolean, divideClosedCylinders: divided } : boolean])
+        expect(result.bodies).toHaveLength(1)
+        const body = result.bodies[0]
+        expect(body.volume).toBeCloseTo(1000 + (op === 'cut' ? -20 : 8) * Math.PI, 6)
+        const walls = body.topology.faces.filter(face => face.fingerprint.kind === 'cylinder')
+        expect(walls).toHaveLength(divided === true ? 2 : 1)
+        if (divided === 'export') {
+          // The editable wall is continuous. Its seam is an OCCT parameter
+          // boundary; the two circular rims stay selectable in the model.
+          expect(body.topology.rawEdgeCount).toBe(body.topology.edges.length + 1)
+          const circleRims = body.topology.edges.filter(e => e.fingerprint.kind === 'circle')
+          expect(circleRims).toHaveLength(2)
+          expect(circleRims.every(e => e.faces.length === 2)).toBe(true)
+          const signature = body.topology.faces.map(f => f.fingerprint)
+          for (let attempt = 0; attempt < 2; attempt++) {
+            const [part] = kernel.readStepParts(builder.exportStep([body.id]))
+            try {
+              expect(kernel.faces(part.shape).filter(f => f.kind === 'cylinder')).toHaveLength(2)
+              expect(kernel.volume(part.shape)).toBeCloseTo(body.volume, 6)
+            } finally {
+              kernel.release(part.shape)
+            }
+          }
+          const readBack = builder.check(body.id, 0, undefined, true)?.roundTrip
+          expect(readBack?.problems).toEqual([])
+          expect(readBack?.body?.faces).toEqual([body.faces + 1, body.faces + 1])
+          expect(body.topology.faces.map(f => f.fingerprint)).toEqual(signature)
+          const rebuilt = await build(builder, [base, stock, profile, tool, { ...boolean, divideClosedCylinders: divided }])
+          expect(rebuilt.bodies[0].topology.faces.map(f => f.fingerprint)).toEqual(signature)
+        }
+      } finally {
+        builder.dispose()
+      }
+    }
+  })
+})
+
+
+it('keeps the two physical ends of a semicircular side notch on the editable part and in STEP', async () => {
+  const kernel = await kernelPromise
+  const base = rectangleSketch(1, 20, 10)
+  const profile = { ...base, id: 3, sketch: emptySketch() }
+  addEntity(profile.sketch, { kind: 'circle', c: [0, 5], r: 2 })
+  const stock = extrudeAll(2, base, 0, 5)
+  const tool = extrudeAll(4, profile, -1, 6)
+  const cut: Feature = { id: 5, kind: 'boolean', name: 'Side notch', op: 'cut', body: 2, tool: 4, divideClosedCylinders: 'export', visible: true }
+  const builder = new Builder(kernel)
+  try {
+    const result = await build(builder, [base, stock, profile, tool, cut])
+    const body = result.bodies[0]
+    const wall = body.topology.faces.filter(f => f.fingerprint.kind === 'cylinder')
+    expect(wall).toHaveLength(1)
+    expect(wall[0].fullTurn).toBe(false)
+    const ends = body.topology.edges.filter(e => e.fingerprint.kind === 'line' && e.faces.includes(wall[0].hash))
+    expect(ends).toHaveLength(2)
+    expect(ends.every(e => new Set(e.faces).size === 2)).toBe(true)
+    expect(body.topology.rawEdgeCount).toBeUndefined()
+    const [part] = kernel.readStepParts(builder.exportStep([body.id]))
+    try {
+      expect(kernel.faceCount(part.shape)).toBe(body.topology.faces.length)
+      expect(kernel.edges(part.shape, 0.1)).toHaveLength(body.topology.edges.length)
+    } finally { kernel.release(part.shape) }
+  } finally { builder.dispose() }
+})
+
+it('keeps a circular rim selectable between the real shoulder intersections after Combine', async () => {
+  const kernel = await kernelPromise
+  const shoulder = rectangleSketch(1, 20, 8)
+  const base = extrudeAll(2, shoulder, -2, 0)
+  const plate = rectangleSketch(3, 20, 16)
+  addEntity(plate.sketch, { kind: 'circle', c: [10, 6], r: 4 })
+  const plateRegion = findRegions(plate.sketch).find(region => region.holes.length === 1)!
+  const boredPlate = { ...extrudeAll(4, plate, 0, 2), regions: [plateRegion.key] }
+  const join: Feature = { id: 5, kind: 'boolean', name: 'Join bored plate', op: 'join', body: 2, tool: 4, visible: true }
+  const builder = new Builder(kernel)
+  try {
+    const features = [shoulder, base, plate, boredPlate]
+    const legacy = (await build(builder, [...features, join])).bodies[0]
+    const corrected = { ...join, divideClosedCylinders: 'export' } as const
+    const body = (await build(builder, [...features, corrected])).bodies[0]
+    expect(body.faces).toBe(legacy.faces)
+    expect(body.volume).toBeCloseTo(legacy.volume, 7)
+    expect(body.topology.rawEdgeCount).toBe(legacy.topology.edges.length - 1)
+    const wall = body.topology.faces.find(face => face.fingerprint.kind === 'cylinder')!
+    const rims = body.topology.edges.filter(edge => edge.faces.includes(wall.hash) && edge.fingerprint.kind === 'circle')
+    expect(rims).toHaveLength(3)
+    expect(rims.every(edge => edge.faces.length === 2)).toBe(true)
+    const arcs = rims.filter(edge => edge.fingerprint.length < 2 * Math.PI * 4 - 0.001)
+    expect(arcs).toHaveLength(2)
+    expect(arcs[0].fingerprint.length + arcs[1].fingerprint.length).toBeCloseTo(2 * Math.PI * 4, 7)
+    for (const edge of arcs) for (const point of edge.ends) {
+      expect(point[1]).toBeCloseTo(8, 7)
+      expect(point[2]).toBeCloseTo(0, 7)
+    }
+    const verify = builder.check(body.id, 0, undefined, true)?.roundTrip
+    expect(verify?.problems).toEqual([])
+    expect(verify?.body?.faces).toEqual([body.faces + 1, body.faces + 1])
+    const rebuilt = (await build(builder, [...features, corrected])).bodies[0]
+    expect(rebuilt.topology.edges.map(edge => edge.fingerprint)).toEqual(body.topology.edges.map(edge => edge.fingerprint))
+    const fallback = new Builder(kernel)
+    const align = kernel.alignBooleanRim.bind(kernel), serialize = kernel.toBrep.bind(kernel)
+    let original: Parameters<typeof serialize>[0] | undefined, rejected = false
+    const alignment = vi.spyOn(kernel, 'alignBooleanRim').mockImplementation((result, target, tool) => {
+      const aligned = align(result, target, tool)
+      if (aligned) original = result.shape
+      return aligned
+    })
+    const capture = vi.spyOn(kernel, 'toBrep').mockImplementation(shape => {
+      if (shape === original && !rejected) { rejected = true; throw new Error('BREP unavailable') }
+      return serialize(shape)
+    })
+    try {
+      const replay = await build(fallback, [...features, corrected])
+      expect(rejected).toBe(true)
+      expect(replay.results.at(-1)?.status).toBe('ok')
+      expect(replay.bodies[0].topology.rawEdgeCount).toBe(legacy.topology.edges.length)
+      expect(replay.bodies[0].volume).toBeCloseTo(legacy.volume, 7)
+    } finally { capture.mockRestore(); alignment.mockRestore(); fallback.dispose() }
+  } finally { builder.dispose() }
 })

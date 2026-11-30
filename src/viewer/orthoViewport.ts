@@ -7,6 +7,8 @@
  * compose one of these and hang their own content off its scene.
  */
 import * as THREE from 'three'
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
 import { spreadLabels } from './labelSpread'
@@ -131,6 +133,7 @@ export interface OrthoViewportOptions {
   onMultiTouch?: () => void
   /** Runs every animation tick, rendered or not — this is where the owner
    *  drains its per-frame queues and decides whether to invalidate. */
+  onBeforeRender?: () => void
   onTick?: () => void
   /** Runs after the scene render, before the labels — a corner gizmo drawn
    *  into the same canvas goes here. */
@@ -154,6 +157,9 @@ export class OrthoViewport {
   /** The three lights, kept so the colour scheme can be swapped without
    *  rebuilding the scene: sky-and-bounce, flat fill, and the key that rides
    *  on the camera. */
+  private angledKey = false
+  private inspectionPass?: { target: THREE.WebGLRenderTarget; material: THREE.ShaderMaterial; quad: FullScreenQuad }
+  private drawingSize = new THREE.Vector2()
   readonly keyLight: THREE.DirectionalLight
   private hemiLight: THREE.HemisphereLight
   private ambientLight: THREE.AmbientLight
@@ -353,15 +359,49 @@ export class OrthoViewport {
     this.needsRender = false
     const w = this.container.clientWidth || 1
     const h = this.container.clientHeight || 1
-    this.keyLight.position.copy(this.camera.position)
+    if (this.angledKey) {
+      const distance = this.camera.position.distanceTo(this.controls.target)
+      this.keyLight.position.set(-0.17, 0.41, 0).applyQuaternion(this.camera.quaternion)
+        .multiplyScalar(distance).add(this.camera.position)
+    } else this.keyLight.position.copy(this.camera.position)
     this.keyLight.target.position.copy(this.controls.target)
     this.renderer.setViewport(0, 0, w, h)
-    this.renderer.render(this.scene, this.camera)
+    this.opts.onBeforeRender?.()
+    this.drawScene()
     this.opts.onAfterRender?.(w, h)
     this.labelRenderer.render(this.scene, this.camera)
     const stage = this.container.closest<HTMLElement>('.stage')
     if (stage?.querySelector('.viewslot.sketch')) spreadLabels(stage, 2, true)
     else spreadLabels(this.labelRenderer.domElement)
+  }
+
+  // The scan reads CAD depth at pixel centres. Rasterize the shaded comparison
+  // on that same sample grid, then antialias the finished image. Multisample
+  // depth tests otherwise expose different facets on different WebGL drivers.
+  private drawScene(): void {
+    if (!this.inspectionPass) {
+      this.renderer.render(this.scene, this.camera)
+      return
+    }
+    const { target, material, quad } = this.inspectionPass
+    const size = this.renderer.getDrawingBufferSize(this.drawingSize)
+    target.setSize(size.x, size.y)
+    material.uniforms.resolution.value.set(1 / size.x, 1 / size.y)
+    const previous = this.renderer.getRenderTarget()
+    this.renderer.setRenderTarget(target)
+    try {
+      this.renderer.render(this.scene, this.camera)
+    } finally {
+      this.renderer.setRenderTarget(previous)
+    }
+    quad.render(this.renderer)
+  }
+
+  private disposeInspectionPass(): void {
+    this.inspectionPass?.target.dispose()
+    this.inspectionPass?.material.dispose()
+    this.inspectionPass?.quad.dispose()
+    this.inspectionPass = undefined
   }
 
   /** One frame of the SpaceMouse. A viewport that is paused or hidden — the 3D
@@ -427,15 +467,32 @@ export class OrthoViewport {
     this.scene.background = tex
   }
 
-  setTheme(theme: ViewTheme): void {
+  setTheme(theme: ViewTheme, inspection = false): void {
     this.stageColor = theme.stage
     this.paintBackground()
+    this.setLighting(theme, inspection)
+  }
+
+  setLighting(theme: ViewTheme, inspection: boolean): void {
+    this.angledKey = inspection && theme.id === 'modeling'
+    if (inspection && !this.inspectionPass) {
+      const target = new THREE.WebGLRenderTarget(1, 1, { colorSpace: THREE.SRGBColorSpace, stencilBuffer: true })
+      const material = new THREE.ShaderMaterial({
+        uniforms: THREE.UniformsUtils.clone(FXAAShader.uniforms),
+        vertexShader: FXAAShader.vertexShader,
+        fragmentShader: FXAAShader.fragmentShader.replace('gl_FragColor = ApplyFXAA( tDiffuse, resolution.xy, vUv );',
+          'gl_FragColor = ApplyFXAA( tDiffuse, resolution.xy, vUv );\n#include <colorspace_fragment>'),
+        depthTest: false, depthWrite: false,
+      })
+      material.uniforms.tDiffuse.value = target.texture
+      this.inspectionPass = { target, material, quad: new FullScreenQuad(material) }
+    } else if (!inspection) this.disposeInspectionPass()
     const { sky, ground, hemisphere, ambient, key } = theme.lights
     this.hemiLight.color.setHex(sky)
     this.hemiLight.groundColor.setHex(ground)
-    this.hemiLight.intensity = hemisphere
-    this.ambientLight.intensity = ambient
-    this.keyLight.intensity = key
+    this.hemiLight.intensity = hemisphere * (this.angledKey ? 0.28 : 1)
+    this.ambientLight.intensity = ambient * (this.angledKey ? 0.28 : 1)
+    this.keyLight.intensity = key * (this.angledKey ? 1.5 : 1)
     this.invalidate()
   }
 
@@ -858,7 +915,8 @@ export class OrthoViewport {
     this.keyLight.intensity = key * PICTURE_KEY_SHARE
     this.ambientLight.intensity = fill + PICTURE_FILL_MORE
     this.renderer.setViewport(0, 0, width, height)
-    this.renderer.render(this.scene, this.camera)
+    this.opts.onBeforeRender?.()
+    this.drawScene()
     this.opts.onAfterRender?.(width, height)
     const blob = new Promise<Blob>((resolve, reject) =>
       canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('The view could not be encoded as a PNG.'))), 'image/png'),
@@ -900,6 +958,7 @@ export class OrthoViewport {
       this.controls.dispose()
       canvas.remove()
     } else this.controls.dispose()
+    this.disposeInspectionPass()
     this.renderer.dispose()
     // Only what this viewport put there. Emptying the container instead would
     // also take out whatever React had rendered into it — the fit-to-view

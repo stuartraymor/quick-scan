@@ -10,7 +10,8 @@ import { FreeformEditor, useFreeformEditor } from '../ui/FreeformEditor'
 import { setCircularDimensioning } from '../core/draw'
 import { sectionLinePlane, useSectionLine } from '../state/sectionLineStore'
 import { reSceneOf } from '../viewer/reScene'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { commitMultipleSections, multipleSectionGuides } from './reMultipleSections'
 import type { PluginHost, PluginRuntime } from '../../../src/plugins/api'
 import { useStore } from '../../../src/state/store'
 import { dimensionKind } from '../core/parameters'
@@ -42,6 +43,7 @@ import type { FieldScale } from '../../../src/core/field/colormap'
 import type { GripSide, PickHit } from '../../../src/viewer/SceneManager'
 import { isFeatureSide } from '../core/preview'
 import { VIEW_MESH_MAP_SPACING } from '../core/compare'
+import { useCadCompare } from './useCadCompare'
 import { useReverseWorkspace } from './useReverseWorkspace'
 import { useSketchSceneSync } from './useSketchSceneSync'
 import { chainArcStart, reEditorOpen, snapFaceOf, useReverse } from '../state/reStore'
@@ -50,11 +52,13 @@ import { useRePrefs } from '../state/rePrefs'
 import { useFinishingAnalysis } from '../state/finishingAnalysis'
 import type { TangentEdges } from '../core/edgeLines'
 import { installCompareInDeviation, reverseSession } from './reSession'
+import { COMPARE_CHORD_MM } from '../core/compare'
 import { NO_PICK } from '../core/bodyFolders'
 import { liveMapScale } from '../core/liveMap'
 import { snapFitKind, snapReading } from '../core/snapFace'
 import { ReversePanel } from '../ui/ReversePanel'
 import { ReverseRibbon, useReverseRibbonActions } from '../ui/ReverseRibbon'
+import { applyEdgePlanePick, applySketchPlanePick } from './reConstruct'
 import { ReverseObjects, reverseCoreItems, useReverseExplorerHistoryEntries, useReverseExplorerVisibility } from '../ui/ReverseExplorer'
 import { PlaybackCaption } from '../ui/Playback'
 import { BuildChip } from '../ui/BuildChip'
@@ -114,8 +118,18 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
   // the 2D sheet borrowed for a sketch.
   const sketchSceneRef = useRef<FlatScene | null>(null)
   const fitting = useReverse(s => s.featureDraft?.kind === 'surface')
+  const compare = useCadCompare(host)
   const savedScanHidden = useReverse(s => s.scanHidden)
   const bodiesHidden = useReverse(s => s.bodiesHidden)
+  const registrationBodies = useReverse(s => s.bodies)
+  const registrationVersion = useReverse(s => s.bodiesVersion)
+  const multipleOpen = useShell(s => s.multipleSectionsOpen)
+  const guideFeatures = useReverse(s => multipleOpen ? s.features : null)
+  const guideElements = useStore(s => multipleOpen ? s.elements : null)
+  const sectionsBlocked = useReverse(s => reEditorOpen(s) || Boolean(s.playback) || s.rolledBack.length > 0)
+  const sectionGuides = useMemo(() => multipleOpen ? multipleSectionGuides() : [],
+    [multipleOpen, guideFeatures, guideElements, bodiesHidden, registrationBodies, registrationVersion])
+  const registrationBlocked = useReverse(s => s.building || reEditorOpen(s) || s.kernelStatus !== 'ready')
   const [edgeOptions, setEdgeOptions] = useState<PickedEdgeOptions | null>(null)
   const dismissEdgeOptions = useCallback(() => setEdgeOptions(null), [])
   const [fitScanHidden, setFitScanHidden] = useState(false)
@@ -125,9 +139,9 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
   const editingEdge = useReverse(s => s.featureDraft?.kind === 'fillet' || s.featureDraft?.kind === 'chamfer')
   const finishingAnalysis = useFinishingAnalysis(s => s.enabled)
   const showEdgeMap = editingEdge && finishingAnalysis
-  const scanHidden = fitting ? fitScanHidden : !showEdgeMap && savedScanHidden
-  const reverse = useReverseWorkspace({ sceneRef, clientRef, sheetRef: sketchSceneRef, scanHidden, bodiesHidden, showEdgeMap })
-  const ribbonActions = useReverseRibbonActions(() => void reverse.exportStep())
+  const scanHidden = !compare.active && (fitting ? fitScanHidden : !showEdgeMap && savedScanHidden)
+  const reverse = useReverseWorkspace({ sceneRef, clientRef, sheetRef: sketchSceneRef, scanHidden, bodiesHidden: bodiesHidden || compare.active, showEdgeMap })
+  const ribbonActions = useReverseRibbonActions(() => void reverse.exportStep(), compare.open)
   // Analysis → Measure's Sketch way: clicks on a sketch read it, read only.
   const sketchMeasure = useSketchMeasure(sceneRef, sketchSceneRef)
   const measuring=useMeasureTool(s=>s.open)
@@ -334,6 +348,23 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
     return true
   }
 
+  /** A row picked in Objects or History while a box here waits for a
+   *  measured element — Create Sketch's "Pick ...", a hole's or a revolve's
+   *  axis, an extract's element: the row fills the box, as a click on the
+   *  element in the view does. Anything else is left a plain selection. */
+  const explorerPick = (key: string): boolean => {
+    const match = /^core:element:(\d+)$/.exec(key)
+    if (!match) return false
+    const id = Number(match[1])
+    if (claimElementPick(id)) return true
+    const re = useReverse.getState()
+    if (re.revolveDraft || re.featureDraft?.kind === 'hole' || re.featureDraft?.kind === 'extract') {
+      elementPick(id, 0, 0)
+      return true
+    }
+    return false
+  }
+
   /** A Fit Surface's region, marked with the tools: the marking is the
    *  region, stroke by stroke. */
   const paintChange = (): boolean => {
@@ -371,6 +402,10 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
     useReverse.getState().gripDrag(m.side, m.delta, 'move', snap)
   }
   const gripDrag = (side: GripSide, delta: number, phase: 'start' | 'move' | 'end', pointer?: { x: number; y: number }): boolean => {
+    if (side === 'surface-extension') {
+      useExtendDialog.getState().dragOffset?.(delta, phase)
+      return true
+    }
     if (!isFeatureSide(side)) return false
     if (phase === 'move' && side === 'radius') {
       useReverse.getState().gripDrag(side, delta, phase)
@@ -409,6 +444,7 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
       else re.setSelection({ kind: 'region', sketchId: hit.sketchId, key: hit.key, at: { x, y } })
     }
     reSceneOf(scene).onSketchLinePick = (hit, x, y) => {
+      if (applySketchPlanePick(hit.sketchId, hit.entity)) return
       const re = useReverse.getState()
       if (re.revolveDraft) re.setRevolve({ sketchId: hit.sketchId, axis: { kind: 'sketchLine', entity: hit.entity } })
       else if (!reEditorOpen(re)) re.setSelection({ kind: 'sketchLine', sketchId: hit.sketchId, entity: hit.entity, at: { x, y } })
@@ -438,6 +474,12 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
       } else if (!reEditorOpen(re)) re.pickBodyItem({ type: 'face', bodyId: hit.bodyId, face: hit.face, edges: hit.edges }, { x, y }, additive)
     }
     reSceneOf(scene).onBodyEdgePick = (hit, x, y, additive) => {
+      const extend = useExtendDialog.getState()
+      if (extend.open) {
+        extend.toggleEdge(hit.bodyId, hit.edge.hash)
+        return
+      }
+      if (applyEdgePlanePick(hit.edge)) return
       const re = useReverse.getState()
       if (useNotes.getState().placing) pinNoteOnBody(scene, { type: 'edge', ...hit }, x, y)
       else if (re.featureDraft) {
@@ -464,6 +506,11 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
       useStore.getState().setStatus(useReverse.getState().extrudeToPoint(point))
     }
     reSceneOf(scene).onBodyWindowPick = (hit, x, y) => {
+      const extend = useExtendDialog.getState()
+      if (extend.open) {
+        extend.addEdges(hit.edges)
+        return
+      }
       // A window over the bodies: into the open fillet, chamfer, shell or
       // draft — the edges or faces of the body it is on, or of the body most
       // of them lie on — or, with no editor open, into the selection.
@@ -500,6 +547,7 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
       if (!reEditorOpen(re)) re.setSelection({ kind: 'coordinatePlane', axis, at: { x, y } })
     }
     reSceneOf(scene).onClickAway = () => {
+      if (useExtendDialog.getState().open) return
       // A click on the scan or on nothing puts the selection away; a turn, a
       // pan or a zoom of the camera keeps it, as CAD does.
       if (useReverse.getState().selection) useReverse.getState().setSelection(null)
@@ -544,6 +592,9 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
   // beside the viewport.
   const mapReport = useReverse((s) => s.mapReport)
   const extendOpen = useExtendDialog(s => s.open)
+  useEffect(() => {
+    if (!onReverse && extendOpen) useExtendDialog.getState().setOpen(false)
+  }, [onReverse, extendOpen])
   const pipeOpen = usePipeDialog((s) => s.open)
   const freeformEditorOpen = useFreeformEditor(s => s.open)
   const autoFreeformOpen = useAutoFreeformDialog((s) => s.open)
@@ -575,9 +626,11 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
   const bodyMap = useReverse((s) => s.bodyMap)
   const curvatureMap = useReverse((s) => s.curvatureMap)
   const hasBodies = useReverse((s) => s.bodies.length > 0)
+  const hasSketches = useReverse((s) => s.features.some((f) => f.kind === 'sketch'))
   const defaultTransparent = useReverse(defaultScanTransparency)
   const sketchSliced = useReverse((s) => s.sketchSliced)
   const hasElements = useStore((s) => s.elements.length > 0 || s.sections.length > 0)
+  const hasOthers = hasSketches || hasElements
   const tangentEdges = useReverse((s) => s.tangentEdges)
   const overlapsShown = useReverse((s) => s.overlapsShown)
 
@@ -598,9 +651,12 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
     shown: {
       on: !scanHidden,
       set: (on: boolean) => fitting ? setFitScanHidden(!on) : re().setScanHidden(!on),
+      // The scan can be put away as soon as anything else stands in the
+      // view behind it: a body, a sketch, or what was extracted on it
+      // (planes, cylinders) — the primitives are what it is hidden to see.
       disabled: !fileName
         ? 'No scan loaded'
-        : hasBodies
+        : hasBodies || hasOthers
           ? undefined
           : 'Build a body first — until then there is only the scan to look at',
     },
@@ -732,9 +788,21 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
 
   return {
     canSave: featureCount > 0,
-    toolContext: { title: sketchPlacing ? 'Create Sketch' : extractingSketch ? 'Fit primitives' : sketchOpen ? `Edit ${useReverse.getState().sketchDraft?.name ?? 'Sketch'}` : contextKind ? contextKind[0].toUpperCase() + contextKind.slice(1) : 'CAD tools', key: `${contextKind}:${sketchPlacing}:${extractingSketch}`, active: Boolean(contextKind) },
+    sectionSketches: { guides: sectionGuides, commit: commitMultipleSections },
+    registrationTargets: bodiesHidden || registrationBlocked ? [] : registrationBodies.flatMap(body => body.visible ? [{
+      id: `cad:${body.id}`, name: body.name ?? `Body ${body.id}`, kind: 'cad', version: registrationVersion,
+      read: async () => {
+        const client = reverseSession()?.client()
+        if (!client) throw new Error('The CAD worker is unavailable.')
+        return client.referenceMeshes([body.id], COMPARE_CHORD_MM, true)
+      },
+    }] : []),
+    toolContext: extendOpen ? { title: 'Extend Surface', key: 'extend-surface', active: true } : compare.active ? { title: 'Compare', key: 'compare-cad', active: true } : { title: sketchPlacing ? (useReverse.getState().sketchDraft?.featureId === undefined ? 'Create Sketch' : 'Edit Sketch Plane') : extractingSketch ? 'Fit primitives' : sketchOpen ? `Edit ${useReverse.getState().sketchDraft?.name ?? 'Sketch'}` : contextKind ? contextKind[0].toUpperCase() + contextKind.slice(1) : 'CAD tools', key: `${contextKind}:${sketchPlacing}:${extractingSketch}`, active: Boolean(contextKind) },
     ribbon: <ReverseRibbon />,
-    ribbonActions,
+    ribbonActions: { ...ribbonActions, multipleSections: {
+      title: 'Create multiple slices on the scan data using starting plane, axis or guide curve', disabled: sectionsBlocked || compare.active,
+      run: () => { if (!sectionsBlocked && !compare.active) useShell.setState({ workspace: 'elements', multipleSectionsOpen: true }) },
+    } },
     importCad: (file: File) => {
       const s = useReverse.getState()
       if (s.kernelStatus !== 'ready' || s.sketchDraft || s.extrudeDraft || s.revolveDraft || s.featureDraft) return false
@@ -750,9 +818,13 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
     explorerCoreItems: reverseCoreItems,
     explorerVisibility,
     explorerCoreVisibility: { on: elementsShown, set: on => useReverse.getState().setElementsShown(on) },
-    field: curvature ? { values: curvature.values, rgb: curvatureRgb, scale: curvatureScale(curvature.range) } : null,
-    fieldVersion: curvature,
-    marking: { color: EXTRACT_MARK_COLOR, gestures: markGestures },
+    // The stage draws the reference planes itself, where they can be clicked
+    // to sketch on, from the same eyes as the Objects tree's rows.
+    referencePlanesOwned: true,
+    explorerPick,
+    field: compare.active ? compare.field : curvature ? { values: curvature.values, rgb: curvatureRgb, scale: curvatureScale(curvature.range) } : null,
+    fieldVersion: compare.active ? compare.field : curvature,
+    marking: { color: EXTRACT_MARK_COLOR, gestures: markGestures, selectWandFaces: markGestures },
     showsElements: elementsShown,
     hideScan: scanHidden || (sketchStage && !sketchModelShown),
     scanKey,
@@ -772,11 +844,11 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
     // No front door: with no scan the workspace opens on a blank stage, as
     // plain CAD, and a scan is loaded from the panel or dropped on the stage.
     startPane: null,
-    panel: (
+    panel: extendOpen ? <ExtendSurfaceDialog /> : compare.active ? compare.panel : (
       <ReversePanel
         onOpenScan={(f) => void host.openScan(f)}
         onExportStep={() => void reverse.exportStep()}
-        onCompare={() => void compareInDeviation().catch(() => {})}
+        onCompare={() => void compareInDeviation(useReverse.getState().bodies.filter(b => b.visible).map(b => b.id)).catch(() => {})}
         chainsOf={reverse.chainsOf}
       />
     ),
@@ -904,13 +976,13 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
     ),
     overlay: (
       <>
+        {compare.legend}
         {freeformEditorOpen && <FreeformEditor />}
         {freeformSketchOpen && <FreeformSketchDialog />}
         {wrapSelection && <WrapSurfaceDialog />}
         {autoFreeformOpen && <AutoFreeformDialog onClose={() => useAutoFreeformDialog.getState().setOpen(false)} />}
-        {extendOpen && <ExtendSurfaceDialog />}
         {pipeOpen && <PipeDialog onClose={() => usePipeDialog.getState().setOpen(false)} />}
-        {!editingEdge && mapReport && (
+        {!compare.active && !editingEdge && mapReport && (
           <MapLegend
             id="re-map"
             unit={len.word()}
@@ -933,7 +1005,7 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
             onLimit={(_end, v) => useRePrefs.getState().setLiveMapRange(len.fromDisplay(v))}
           />
         )}
-        {!editingEdge && !mapReport && curvature && (
+        {!compare.active && !editingEdge && !mapReport && curvature && (
           <MapLegend
             id="re-curvature"
             unit={`1/${len.word()}`}

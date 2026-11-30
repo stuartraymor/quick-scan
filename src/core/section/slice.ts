@@ -21,6 +21,7 @@
 // Pure typed-array code, no DOM: the worker feeds it the welded scan, the
 // tests feed it synthetic meshes.
 
+import { sectionTraceOrder } from './sectionTraceOrder'
 import type { EdgeChains } from '../flat/edges'
 import type { Vec2 } from '../flat/types'
 import { rigidApplyToPoints, rigidRotateVectors, type Rigid } from '../deviation/rigid'
@@ -47,6 +48,8 @@ export interface SliceOptions {
   /** Chains shorter than this, in millimetres of path length, are dropped —
    *  the specks a noisy scan cuts into, which no fit could use. */
   minLength?: number
+  /** Sheet axes used for single-precision intersection and directed rim ordering. */
+  approximationFrame?: SectionFrame
 }
 
 const emptyCut = (): SectionCut => ({ points: new Float32Array(0), offsets: new Uint32Array(1), normals: new Float32Array(0) })
@@ -106,13 +109,31 @@ export function sliceMesh(
     if (idx !== undefined) return idx
     // The two distances have opposite signs here, so the denominator is never
     // zero and t lies strictly inside (0, 1).
-    const t = di / (di - dj)
     idx = pts.length / 3
-    pts.push(
-      positions[i * 3] + t * (positions[j * 3] - positions[i * 3]),
-      positions[i * 3 + 1] + t * (positions[j * 3 + 1] - positions[i * 3 + 1]),
-      positions[i * 3 + 2] + t * (positions[j * 3 + 2] - positions[i * 3 + 2]),
-    )
+    if (opts.approximationFrame) {
+      // Intersect from the positive endpoint in single-precision sheet
+      // coordinates. Tiny rounding differences can change the spline fit.
+      if (di < 0) [i, j] = [j, i]
+      const { basisU, basisV } = opts.approximationFrame
+      const f = Math.fround, t = f(dist[i] / f(dist[i] - dist[j]))
+      const along = (index: number, axis: Vec3) => f(
+        (positions[3 * index] - origin[0]) * axis[0] +
+        (positions[3 * index + 1] - origin[1]) * axis[1] +
+        (positions[3 * index + 2] - origin[2]) * axis[2])
+      const coordinate = (axis: Vec3) => {
+        const a = along(i, axis), b = along(j, axis)
+        return f(a + f(t * f(b - a)))
+      }
+      const u = coordinate(basisU), v = coordinate(basisV)
+      for (let k = 0; k < 3; k++) pts.push(f(origin[k] + u * basisU[k] + v * basisV[k]))
+    } else {
+      const t = di / (di - dj)
+      pts.push(
+        positions[i * 3] + t * (positions[j * 3] - positions[i * 3]),
+        positions[i * 3 + 1] + t * (positions[j * 3 + 1] - positions[i * 3 + 1]),
+        positions[i * 3 + 2] + t * (positions[j * 3 + 2] - positions[i * 3 + 2]),
+      )
+    }
     edgePoint.set(key, idx)
     return idx
   }
@@ -158,6 +179,7 @@ export function sliceMesh(
   // turned to the side its triangle's normal faces, summed at both ends —
   // so a point's is its segments' mean by length.
   const side = new Float64Array(pointCount * 3)
+  const directed = opts.approximationFrame ? [] as number[] : undefined
   for (let s = 0; s < segCount; s++) {
     const p = segs[s * 2]
     const q = segs[s * 2 + 1]
@@ -176,7 +198,9 @@ export function sliceMesh(
     const tx = e1y * e2z - e1z * e2y
     const ty = e1z * e2x - e1x * e2z
     const tz = e1x * e2y - e1y * e2x
-    if (mx * tx + my * ty + mz * tz < 0) {
+    const forward = mx * tx + my * ty + mz * tz < 0
+    directed?.push(forward ? p : q, forward ? q : p)
+    if (forward) {
       mx = -mx
       my = -my
       mz = -mz
@@ -231,7 +255,8 @@ export function sliceMesh(
   }
 
   const minLength = opts.minLength ?? 0
-  const kept = chains.filter((chain) => {
+  const ordered = directed ? sectionTraceOrder(chains, directed) : chains
+  const kept = ordered.filter((chain) => {
     if (minLength <= 0) return true
     let l = 0
     for (let i = 1; i < chain.length; i++) {

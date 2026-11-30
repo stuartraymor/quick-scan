@@ -51,6 +51,8 @@ const RIM_TUBE_PX = 1.5
 // As in QUICKSURFACE: the primitive being built is solid; once created it
 // turns a lighter, translucent shade that still reads clearly.
 const GHOST_OPACITY = 0.95
+// Sampled from the flat face in the three native Extract preview captures.
+const EXTRACT_FACE_COLOR = 0x28a995
 /** Created primitives retain their palette colour with a light transparent
  *  fill so the underlying scan remains readable. This affects appearance
  *  only; geometry and measurements are unchanged. */
@@ -235,6 +237,7 @@ export class Overlays {
   private previewEnds = new THREE.Group()
   private previewEndCleanup: (() => void)[] = []
   private previewFit: FitData | null = null
+  private extractSurface = false
   private previewActiveSide: ExtendSide | null = null
   /** The colour the element being made will get — its grips wear it, and so
    *  do the marks on the ends they sit on. */
@@ -329,14 +332,15 @@ export class Overlays {
           opacity: el.muted ? 0.3 : this.restOpacity(),
           depthWrite: false,
           polygonOffset: true,
-          polygonOffsetFactor: -1,
+          polygonOffsetFactor: 0,
           polygonOffsetUnits: -1,
           roughness: 0.4,
           metalness: 0,
           side: THREE.DoubleSide,
         })
-        const shape = this.buildShape(el.fit, shell, true)
+        const shape = this.buildShape(el.fit, shell, true, 'solid' in el.fit && el.fit.solid === true)
         this.holdShape(this.overlayHeld, shape, el.fit)
+        shape.userData.scanContact = el.fit.kind !== 'line' && el.fit.kind !== 'point'
         shape.userData.elementId = el.id
         this.overlayGroup.add(shape)
         this.overlayPickables.push(shape)
@@ -472,7 +476,7 @@ export class Overlays {
   setTheme(theme: ViewTheme): void {
     this.accents = theme.accents
     for (const mat of this.calloutMaterials) mat.color.setHex(theme.accents.callout)
-    if (this.previewShape)
+    if (this.previewShape && !this.extractSurface)
       (this.previewShape.material as THREE.MeshStandardMaterial).color.setHex(deepen(theme.accents.ghost, 0.8))
     this.ctx.invalidate()
   }
@@ -647,7 +651,7 @@ export class Overlays {
 
   /** A point's ball and a line's rod have no thickness of their own to draw: it
    *  is held in pixels, a line's length being its own. */
-  private holdShape(list: (() => void)[], mesh: THREE.Object3D, fit: FitData): void {
+  private holdShape(list: (() => void)[], mesh: THREE.Object3D, fit: FitData, extractLine = false): void {
     if (fit.kind === 'point') this.hold(list, () => mesh.scale.setScalar(this.px(POINT_PX)))
     else if (fit.kind === 'circle') {
       list.push(() => {
@@ -658,8 +662,8 @@ export class Overlays {
       })
     } else if (fit.kind === 'line') {
       this.hold(list, () => {
-        const r = this.px(LINE_PX)
-        mesh.scale.set(r, Math.max(fit.length * 1.05, 1e-5), r)
+        const r = this.px(extractLine ? 2 : LINE_PX)
+        mesh.scale.set(r, Math.max(fit.length * (extractLine ? 1 : 1.05), 1e-5), r)
       })
     }
   }
@@ -679,7 +683,7 @@ export class Overlays {
    *  patch of a plane, a small ball for a point, a thin rod for a line — in
    *  the pose the geometry reports. A point's and a line's thickness goes with
    *  the zoom: see holdShape, for one that stays on the screen. */
-  private buildShape(fit: FitData, material: THREE.Material, overhang = false): THREE.Mesh {
+  private buildShape(fit: FitData, material: THREE.Material, overhang = false, solidPreview = false): THREE.Mesh {
     if (fit.kind === 'sphere') {
       const mesh = new THREE.Mesh(this.unitSphere, material)
       mesh.position.set(...fit.center)
@@ -704,7 +708,9 @@ export class Overlays {
       return mesh
     }
     if (fit.kind === 'cylinder') {
-      const mesh = new THREE.Mesh(this.unitCylinder, material)
+      const shell = solidPreview ? new THREE.CylinderGeometry(1, 1, 1, 256) : this.unitCylinder
+      const mesh = new THREE.Mesh(shell, material)
+      if (solidPreview) mesh.userData.ownedGeometry = shell
       mesh.position.set(...fit.center)
       mesh.quaternion.setFromUnitVectors(
         new THREE.Vector3(0, 1, 0),
@@ -722,9 +728,9 @@ export class Overlays {
         Math.max(fit.radius2, 1e-5),
         Math.max(fit.radius1, 1e-5),
         Math.max(fit.length, 1e-5),
-        64,
+        solidPreview ? 256 : 64,
         1,
-        true,
+        !solidPreview,
       )
       const mesh = new THREE.Mesh(geo, material)
       mesh.position.set(...fit.center)
@@ -889,7 +895,7 @@ export class Overlays {
   }
 
   /** Translucent ghost of the element a pending fit produced. */
-  setPreview(fit: FitData | null): void {
+  setPreview(fit: FitData | null, extracting = false, solid = true, analysis = false): void {
     this.ctx.invalidate()
     if (this.previewShape) {
       this.previewGroup.remove(this.previewShape)
@@ -898,20 +904,39 @@ export class Overlays {
       this.previewShape = null
     }
     this.previewHeld = []
+    this.extractSurface = extracting && !!fit
     this.previewFit = fit
     this.rebuildPreviewEnds()
     if (!fit) return
-    const mat = new THREE.MeshStandardMaterial({
-      color: deepen(this.accents.ghost, 0.8),
-      transparent: true,
-      opacity: this.previewBrushing ? GHOST_BRUSHING_OPACITY : GHOST_OPACITY,
-      depthWrite: false,
-      roughness: 0.4,
-      metalness: 0,
-      side: THREE.DoubleSide,
-    })
-    this.previewShape = this.buildShape(fit, mat, true)
-    this.holdShape(this.previewHeld, this.previewShape, fit)
+    let mat: THREE.Material
+    if (extracting && fit.kind === 'line') {
+      const stroke = new THREE.MeshBasicMaterial({ color: 0x18685c, depthTest: false, depthWrite: false })
+      stroke.onBeforeCompile = shader => {
+        shader.vertexShader = 'varying float alongLine;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+          '#include <begin_vertex>\nalongLine = position.y + 0.5;')
+        shader.fragmentShader = 'varying float alongLine;\n' + shader.fragmentShader.replace('#include <color_fragment>',
+          '#include <color_fragment>\nfloat pixel = max(length(vec2(dFdx(alongLine), dFdy(alongLine))), 1e-8);\nif (mod(alongLine / pixel, 8.0) >= 4.0) discard;')
+      }
+      mat = stroke
+    } else if (this.extractSurface) {
+      const surface = { color: EXTRACT_FACE_COLOR, side: THREE.DoubleSide,
+        transparent: analysis, opacity: analysis ? 0.18 : 1, depthWrite: !analysis,
+        polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -1 } as const
+      mat = fit.kind === 'plane' ? new THREE.MeshBasicMaterial(surface) : new THREE.MeshPhongMaterial({ ...surface, specular: 0x408f84, shininess: 12 })
+    } else {
+      mat = new THREE.MeshStandardMaterial({
+        color: deepen(this.accents.ghost, 0.8),
+        transparent: true,
+        opacity: this.previewBrushing ? GHOST_BRUSHING_OPACITY : GHOST_OPACITY,
+        depthWrite: false,
+        roughness: 0.4,
+        metalness: 0,
+        side: THREE.DoubleSide,
+      })
+    }
+    this.previewShape = this.buildShape(fit, mat, true, extracting ? solid : 'solid' in fit && fit.solid === true)
+    this.holdShape(this.previewHeld, this.previewShape, fit, extracting && fit.kind === 'line')
+    this.previewShape.userData.scanContact = !analysis && fit.kind !== 'line' && fit.kind !== 'point'
     this.previewGroup.add(this.previewShape)
   }
 
@@ -920,7 +945,7 @@ export class Overlays {
   setPreviewBrushing(on: boolean): void {
     if (this.previewBrushing === on) return
     this.previewBrushing = on
-    if (this.previewShape) {
+    if (this.previewShape && !this.extractSurface) {
       ;(this.previewShape.material as THREE.Material).opacity = on ? GHOST_BRUSHING_OPACITY : GHOST_OPACITY
       this.ctx.invalidate()
     }

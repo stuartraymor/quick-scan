@@ -5,6 +5,13 @@
 import { registerBusy, registerCommands, registerMapReport, registerSectionLayers, registerSettle, registerSheetPlanes, registerStateSection, registerViewToggles, type ScanRulerPlugin } from '../../src/plugins/api'
 import { onScan } from '../../src/app/scanEvents'
 import { pick, registerHistory } from '../../src/state/historyStore'
+import { registerPanelTools } from '../../src/state/panelAccess'
+import { useFreeformEditor } from './state/freeformEditorStore'
+import { useAutoFreeformDialog } from './ui/AutoFreeformDialog'
+import { useFreeformSketchDialog } from './ui/FreeformSketchDialog'
+import { useWrapSurfaceDialog } from './ui/WrapSurfaceDialog'
+import { useExtendDialog } from './ui/ExtendSurfaceDialog'
+import { usePipeDialog } from './ui/PipeDialog'
 import { registerDocumentOrderProvider } from '../../src/state/documentOrderStore'
 import { reverseDocumentOrderProvider } from './state/reDocumentOrder'
 import { registerProjectSection } from '../../src/app/projectSections'
@@ -202,6 +209,29 @@ const plugin: ScanRulerPlugin = {
     registerBusy('reverse', () => playbackBusy() ?? reverseSession()?.busy() ?? (useReverse.getState().kernelStatus === 'loading' ? 'the CAD kernel is loading' : null), [useReverse], async (done) => {
       await reverseSession()?.stop('discard', done)
     })
+    // What the Objects and History panels wait on here: the box open in the
+    // panel, by its title, for what would change the model under it — and
+    // nothing else. Showing, hiding and selecting go on inside every tool.
+    registerPanelTools('reverse', {
+      tool: () => {
+        const r = useReverse.getState()
+        if (r.sketchDraft) return r.sketchDraft.placing ? 'Create Sketch' : '2D Sketch'
+        if (r.extrudeDraft) return 'Extrude'
+        if (r.revolveDraft) return 'Revolve'
+        if (r.featureDraft) return r.featureDraft.kind[0].toUpperCase() + r.featureDraft.kind.slice(1)
+        // The dialogs that keep their own state, by their titles.
+        const freeform = useFreeformEditor.getState()
+        if (freeform.open) return freeform.targetId === null ? 'New Freeform' : 'Edit Surface'
+        if (useAutoFreeformDialog.getState().open) return 'Auto Freeform'
+        if (useFreeformSketchDialog.getState().open) return 'Freeform from 3D Sketch'
+        if (useWrapSurfaceDialog.getState().selection !== null) return 'Wrap Surface'
+        if (useExtendDialog.getState().open) return 'Extend Surface'
+        if (usePipeDialog.getState().open) return 'Pipe'
+        return null
+      },
+      hold: () => playbackBusy(),
+      stores: [useReverse, useFreeformEditor, useAutoFreeformDialog, useFreeformSketchDialog, useWrapSurfaceDialog, useExtendDialog, usePipeDialog],
+    })
     registerHistory({
       sections: [
         {
@@ -233,11 +263,11 @@ const plugin: ScanRulerPlugin = {
         {
           store: useReverse,
           label: 'Reverse engineer',
-          names: ['commitSketch', 'commitExtrude', 'commitRevolve', 'commitFeature', 'addConvertedFreeform', 'mergeFreeforms', 'removeFeature', 'toggleFeatureVisible', 'setSuppressed', 'setKeyParameter', 'rollTo', 'setScanSeeThrough', 'setBodiesSeeThrough', 'setOverlapsShown', 'setElementsShown', 'extrudeFace', 'addParameter', 'setParameter', 'removeParameter', 'addBodyFolder', 'renameBodyFolder', 'removeBodyFolder', 'moveToBodyFolder', 'renameFeature', 'setBodyStyle', 'toggleBodyVisible', 'setBodiesVisible', 'setAllBodiesVisible'],
+          names: ['commitSketch', 'commitExtrude', 'commitRevolve', 'commitFeature', 'addExtend', 'addConvertedFreeform', 'mergeFreeforms', 'removeFeature', 'toggleFeatureVisible', 'setSuppressed', 'setKeyParameter', 'rollTo', 'setScanSeeThrough', 'setBodiesSeeThrough', 'setOverlapsShown', 'setElementsShown', 'extrudeFace', 'addParameter', 'setParameter', 'removeParameter', 'addBodyFolder', 'renameBodyFolder', 'removeBodyFolder', 'moveToBodyFolder', 'renameFeature', 'setBodyStyle', 'toggleBodyVisible', 'setBodiesVisible', 'setAllBodiesVisible'],
           labels: {
             renameFeature: 'rename feature', setBodyStyle: 'rename or recolour body', toggleBodyVisible: 'show or hide body', setBodiesVisible: 'show or hide bodies', setAllBodiesVisible: 'show or hide all bodies',
             commitSketch: 'finish sketch', commitExtrude: 'save extrusion', commitRevolve: 'save revolution',
-            commitFeature: 'save feature', addConvertedFreeform: 'convert Freeform to CAD body', mergeFreeforms: 'merge Freeform surfaces', rollTo: 'move rollback bar', setKeyParameter: 'edit feature parameter',
+            commitFeature: 'save feature', addExtend: 'extend surface', addConvertedFreeform: 'convert Freeform to CAD body', mergeFreeforms: 'merge Freeform surfaces', rollTo: 'move rollback bar', setKeyParameter: 'edit feature parameter',
             addParameter: 'add parameter', setParameter: 'edit parameter', removeParameter: 'remove parameter',
             setSuppressed: 'suppress or build features',
             addBodyFolder: 'new component', renameBodyFolder: 'rename component', removeBodyFolder: 'remove component', moveToBodyFolder: 'move into a component',

@@ -39,7 +39,7 @@ const empty = (): Cage => ({ positions: new Float64Array(), faces: [], creases: 
 const warmedClients = new WeakSet<object>()
 const fromFeature = (f: FreeformFeature): Cage => ({ positions: Float64Array.from(f.positions), faces: f.faces.map(x => [...x]), creases: f.creases.map(e => [...e]) })
 const labels: Record<EditorAction, string> = { split: 'Split', bridge: 'Bridge Edges', close_hole: 'Close 4-sided hole', crease: 'Crease', remove_crease: 'Remove Crease', delete: 'Delete' }
-const FREEFORM_SCAN_TINT = [230, 215, 185] as const
+const FREEFORM_SCAN_TINT = [143, 130, 110] as const
 const offsetCommands = {
   offset: { command: 'Offset …', title: 'Offset Quad Surface', field: 'Offset by', initial: 1 },
   boundary: { command: 'Offset boundary to surface …', title: 'Offset boundary to surface', field: 'Extra distance', initial: .5 },
@@ -531,6 +531,10 @@ export function FreeformEditor() {
         return
       }
       if ((e.target as HTMLElement)?.closest('input,select,textarea')) return
+      // Keys pressed with the focus in the Objects or History panel are the
+      // panel's (Delete, F2, a menu's arrows): never a cage command. Escape
+      // and undo stay the editor's wherever the focus is.
+      if ((e.target as HTMLElement)?.closest('.object-explorer, .explorer-core-menu') && e.key !== 'Escape' && !((e.ctrlKey || e.metaKey) && ['z', 'y'].includes(e.key.toLowerCase()))) return
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='r') {
         e.preventDefault();e.stopImmediatePropagation()
         if(cage && !working) void commit(increaseResolution(cage))
@@ -568,7 +572,7 @@ export function FreeformEditor() {
     <button role="menuitem" disabled={!selection.length} onClick={() => visibility(false)}><span className="ff-visibility-label"><FreeformIcon name="hide" size={16} />Hide Selected</span></button>
     <button role="menuitem" onClick={() => { if (hidden.length) setHidden([]); setMenu(null) }}><span className="ff-visibility-label"><FreeformIcon name="show" size={16} />Show Hidden</span></button>
   </>
-  return <div ref={backdrop} className="modalback" data-test="freeform-editor" style={{ background: 'transparent', alignItems: 'flex-start', justifyContent: 'flex-start', paddingTop: 'min(176px, 25dvh)', paddingLeft: 'min(224px, max(8px, calc(100vw - 306px)))' }} onPointerDown={e => { if (e.target === e.currentTarget) setMenu(null) }}>
+  return <div ref={backdrop} className="modalback tool-backdrop" data-test="freeform-editor" style={{ background: 'transparent', alignItems: 'flex-start', justifyContent: 'flex-start', paddingTop: 'min(176px, 25dvh)', paddingLeft: 'min(224px, max(8px, calc(100vw - 306px)))' }} onPointerDown={e => { if (e.target === e.currentTarget) setMenu(null) }}>
     {display === 'deviation' && <FreeformToleranceLegend tolerance={tolerance} colouring={colouring} testId="freeform-tolerance-legend">
       <small>Gray reverse side</small>
     </FreeformToleranceLegend>}

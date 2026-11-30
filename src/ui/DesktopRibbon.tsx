@@ -13,6 +13,7 @@ import {useInteractiveAlign} from '../state/interactiveAlignStore'
 import { plugins } from '../plugins/registry'
 import type { ElementKind } from '../core/types'
 import type { PluginRuntime } from '../plugins/api'
+import { startConstruction } from '../app/startConstruction'
 import { CREATION_METHODS } from '../core/elements/construct'
 import { Icon, type IconName } from './icons'
 import { AiWizard } from './AiWizard'
@@ -33,6 +34,8 @@ type Props = {
   onAutoAlign: () => void
   onFineAlign: () => void
   onPointAlign: () => void
+  canRegister: boolean
+  registrationOpen: boolean
   onExport: () => void
   /** Scan Data › Export Visible: the scan as shown, hidden triangles left out, as a mesh. Not the elements STEP (`onExport`). */
   onExportVisible?: () => void
@@ -53,6 +56,7 @@ type Props = {
   onShowHidden: () => void
   onView?: (view: StandardView) => void
   onFitView?: () => void
+  currentPlane?: () => number[]
   savable: boolean
   pluginTools?: ReactNode
   cadActions?: PluginRuntime['ribbonActions']
@@ -64,14 +68,13 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Familiar command positions, backed by the existing session and plugin verbs. */
-export function DesktopRibbon({ onFit, onAlign, onFineAlign, onPointAlign, onExport, onExportVisible, onOpen, onExample, exampleBusy = false, onSave, onSaveAs, onDeselect, onSnapshot, onSurfaceArea, onVolume, onHideSelected, onIsolate, onShowHidden, onInvertHidden, onAutoColorize, onDefaultColor, onView, onFitView, savable, cadActions, measureReady = false }: Props) {
+export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPointAlign, canRegister, registrationOpen, onExport, onExportVisible, onOpen, onExample, exampleBusy = false, onSave, onSaveAs, onDeselect, onSnapshot, onSurfaceArea, onVolume, onHideSelected, onIsolate, onShowHidden, onInvertHidden, onAutoColorize, onDefaultColor, onView, onFitView, currentPlane, savable, cadActions, measureReady = false }: Props) {
   const file = useStore(s => s.fileName)
   const busy = useStore(s => s.busy)
   const interactive = useInteractiveAlign(s => s.open)
   const drafting = useStore(s => Boolean(s.draft || s.sectionDraft || s.alignDraft || s.dimDraft)) || interactive
   const tab = useShell(s => s.ribbonTab)
   const picking = useDeviation(s => s.picking)
-  const hasReference = useDeviation(s => Boolean(s.nominalName))
   const wireframe = useStore(s => s.wireframe)
   const translucent = useStore(s => s.translucent)
   const [pending, setPending] = useState<string | null>(null)
@@ -87,8 +90,9 @@ export function DesktopRibbon({ onFit, onAlign, onFineAlign, onPointAlign, onExp
   const agentHint = useAgentConnectionHint()
   const modelRolled = useDocumentOrder(s => s.rollbackAt !== null)
   const rolledTools = modelRolled && !['view', 'help', 'settings', 'ai'].includes(tab)
-  const locked = busy || picking || drafting || modelRolled
-  const needsScan = locked || !file
+  const locked = busy || picking || drafting || modelRolled || registrationOpen
+  const cloud = useStore(s => s.vertexCount > 0 && s.triangleCount === 0)
+  const needsScan = locked || !file || cloud
   const go = (id: string) => useShell.getState().setWorkspace(id)
   const mesh = plugins().find(p => p.id === 'mesh-tools')?.workspace
   useEffect(() => {
@@ -99,11 +103,11 @@ export function DesktopRibbon({ onFit, onAlign, onFineAlign, onPointAlign, onExp
       const key = event.key.toLowerCase()
       if ((event.ctrlKey || event.metaKey) && key === 's') {
         event.preventDefault()
-        if (!busy && savable) (event.shiftKey ? onSaveAs : onSave)()
+        if (!busy && !registrationOpen && savable) (event.shiftKey ? onSaveAs : onSave)()
         return
       }
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey) {
-        if (key === 'o') { event.preventDefault(); if (!busy && !picking) onOpen() }
+        if (key === 'o') { event.preventDefault(); if (!busy && !picking && !registrationOpen) onOpen() }
         return
       }
       if (editingText || event.ctrlKey || event.metaKey || event.shiftKey || needsScan || useShell.getState().workspace !== 'elements') return
@@ -112,11 +116,11 @@ export function DesktopRibbon({ onFit, onAlign, onFineAlign, onPointAlign, onExp
     }
     window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
-  }, [busy, picking, savable, needsScan, onFit, onSave, onSaveAs, onOpen])
+  }, [busy, picking, registrationOpen, savable, needsScan, onFit, onSave, onSaveAs, onOpen])
   // `small` is QUICKSURFACE's compact key: just the icon, three to a column. The
   // label stays in the DOM for assistive technology and for the title tooltip.
-  const tool = (label: string, icon: IconName, action: () => void, disabled = false, hint = label, small = false, tipKey = label) => (
-    <button className={small ? 'desktop-ribbon-tool ribbon-stack-tool' : 'desktop-ribbon-tool'} key={label} disabled={disabled} aria-label={small ? label : undefined} onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); useShell.getState().setInspectorOpen(true); useStore.getState().setStatus(''); action() }}
+  const tool = (label: string, icon: IconName, action: () => void, disabled = false, hint = label, small = false, tipKey = label, openInspector = true) => (
+    <button className={small ? 'desktop-ribbon-tool ribbon-stack-tool' : 'desktop-ribbon-tool'} key={label} disabled={disabled} aria-label={small ? label : undefined} onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); if (openInspector) useShell.getState().setInspectorOpen(true); useStore.getState().setStatus(''); action() }}
       title={nativeTip(tipKey, hint, disabled)} data-test={`ribbon-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}>
       <Icon name={icon} size={small ? 18 : 30} /><span>{label}</span>
     </button>
@@ -191,7 +195,7 @@ export function DesktopRibbon({ onFit, onAlign, onFineAlign, onPointAlign, onExp
   const cad = (id: string, label: string, icon: IconName, scanRequired = false, small = false, tipKey = label) => {
     const action = cadActions?.[id]
     const loading = action?.title?.includes('CAD kernel')
-    const disabled = locked || !!pending || !action || (scanRequired && !file) || (action.disabled && !loading)
+    const disabled = locked || !!pending || !action || (scanRequired && (!file || cloud)) || (action.disabled && !loading)
     return tool(label, icon, () => {
       go('reverse')
       if (loading) { setPending(id); useStore.getState().setStatus(`Preparing CAD tools for ${label}…`) }
@@ -208,48 +212,89 @@ export function DesktopRibbon({ onFit, onAlign, onFineAlign, onPointAlign, onExp
     used.add(id)
     return () => { go('elements'); onFit(m.kind); useStore.getState().setDraftMethod(m.id) }
   }
-  const fitKind = (kind: ElementKind) => () => { go('elements'); onFit(kind) }
-  const constructItem = (label: string, run: (() => void) | null, title = label) => (
-    <button key={label} disabled={needsScan || !run} title={run ? title : 'Not available in Quick Scan yet'} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); run?.() }}>{label}</button>
+  const localConstruct = (kind: ElementKind, id: string, title: string, params?: () => number[], scan = false) => ({
+    title, disabled: locked || (scan && !file), run: () => startConstruction(kind, id, { params: params?.() }),
+  })
+  const construction = {
+    plane: localConstruct('plane', 'plane-typed', 'Construct a plane'),
+    middle: localConstruct('plane', 'plane-midplane', 'Construct a plane between two planes'),
+    view: { ...localConstruct('plane', 'plane-from-view', 'Create a plane parallel to the current view', currentPlane), disabled: locked || !currentPlane },
+    path: cadActions?.planeAlongPath,
+    linePlane: cadActions?.planeThroughSketchLine,
+    sketch: cadActions?.planeFromSketch,
+    planeCad: cadActions?.planeFromCad,
+    symmetry: localConstruct('plane', 'plane-symmetry', 'Find the scan’s symmetry plane', undefined, true),
+    cylinder: localConstruct('cylinder', 'cylinder-typed', 'Construct a cylinder'),
+    cylinderCad: cadActions?.cylinderFromCad,
+    cone: localConstruct('cone', 'cone-typed', 'Construct a cone'),
+    coneCad: cadActions?.coneFromCad,
+    sphere: localConstruct('sphere', 'sphere-typed', 'Construct a sphere'),
+    line: localConstruct('line', 'line-primitives', 'Construct a reference line'),
+    point: localConstruct('point', 'point-typed', 'Construct a reference point'),
+  }
+  const constructionIcons = {
+    plane: 'constructPlane',
+    middle: 'constructMiddle',
+    view: 'constructView',
+    path: 'constructPath',
+    linePlane: 'constructThroughLine',
+    sketch: 'constructSketch',
+    planeCad: 'constructCadPlane',
+    symmetry: 'constructSymmetry',
+    cylinder: 'constructCylinder',
+    cylinderCad: 'constructCadCylinder',
+    cone: 'constructCone',
+    coneCad: 'constructCadCone',
+    sphere: 'constructSphere',
+    line: 'constructLine',
+    point: 'constructPoint',
+  } as const satisfies Record<keyof typeof construction, IconName>
+  type ConstructAction = (typeof construction)[keyof typeof construction]
+  const constructItem = (label: string, action: ConstructAction, icon?: IconName) => (
+    <button key={label} disabled={locked || !action || action.disabled} title={action?.title}
+      data-test={`construct-menu-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-$/, '')}`}
+      onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); action?.run() }}>{icon && <Icon name={icon} size={16} />}<span>{label}</span></button>
   )
-  const constructEntries = [
-    constructItem('Plane ...', method('plane-coords'), 'Type in a plane'),
-    constructItem('Middle plane ...', method('plane-midplane'), 'A plane midway between two'),
-    constructItem('Plane from current view', null),
-    constructItem('Plane along path ...', null),
-    constructItem('Plane through sketch line ...', null),
-    constructItem('Plane from 2D sketch', null),
-    constructItem('Plane from selected CAD face', null),
-    constructItem('Symmetry Plane ...', method('plane-symmetry'), 'The plane a part mirrors across'),
-    <hr key="h1" />,
-    constructItem('Cylinder ...', fitKind('cylinder'), 'Opens the cylinder editor (fit to the scan); typed-in construction is not built yet'),
-    constructItem('Cylinder from selected CAD face', null),
-    <hr key="h2" />,
-    constructItem('Cone ...', fitKind('cone'), 'Opens the cone editor (fit to the scan); typed-in construction is not built yet'),
-    constructItem('Cone from selected CAD face', null),
-    <hr key="h3" />,
-    constructItem('Sphere ...', fitKind('sphere'), 'Opens the sphere editor (fit to the scan); typed-in construction is not built yet'),
-    <hr key="h4" />,
-    constructItem('Reference Line ...', method('line-two-points'), 'A reference line through two points'),
-    constructItem('Reference Point ...', method('point-coords'), 'A reference point at typed coordinates'),
-  ]
-  // The construction methods QUICKSURFACE's list has no entry for stay reachable, below a divider.
   const moreMethods = CREATION_METHODS.filter((m) => m.mode === 'construct' && ['plane-three-points', 'plane-offset', 'point-centroid', 'point-midpoint', 'point-line-plane', 'line-axis', 'line-plane-plane'].includes(m.id) && !used.has(m.id))
-  const construct = <details className="ribbon-dropdown"><summary className="desktop-ribbon-tool" title="Construct reference geometry"><Icon name="construction" size={25}/><span>Construct ▾</span></summary><div className="ribbon-menu">
-    {constructEntries}
+  const construct = <details className="ribbon-dropdown" data-test="construct-menu"><summary className="desktop-ribbon-tool" title="Construct reference geometry"><Icon name="constructPrimitives" size={25}/><span>Construct ▾</span></summary><div className="ribbon-menu construct-menu">
+    {constructItem('Plane …', construction.plane, constructionIcons.plane)}
+    {constructItem('Middle plane …', construction.middle, constructionIcons.middle)}
+    {constructItem('Plane from current view', construction.view, constructionIcons.view)}
+    {constructItem('Plane along path …', construction.path, constructionIcons.path)}
+    {constructItem('Plane through sketch line …', construction.linePlane, constructionIcons.linePlane)}
+    {constructItem('Plane from 2D sketch', construction.sketch, constructionIcons.sketch)}
+    {constructItem('Plane from selected CAD face', construction.planeCad, constructionIcons.planeCad)}
+    {constructItem('Symmetry Plane …', construction.symmetry, constructionIcons.symmetry)}
     <hr />
-    {moreMethods.map((m) => constructItem(m.label, method(m.id), m.hint))}
+    {constructItem('Cylinder …', construction.cylinder, constructionIcons.cylinder)}
+    {constructItem('Cylinder from selected CAD face', construction.cylinderCad, constructionIcons.cylinderCad)}
+    <hr />
+    {constructItem('Cone …', construction.cone, constructionIcons.cone)}
+    {constructItem('Cone from selected CAD face', construction.coneCad, constructionIcons.coneCad)}
+    <hr />
+    {constructItem('Sphere …', construction.sphere, constructionIcons.sphere)}
+    <hr />
+    {constructItem('Reference Line …', construction.line, constructionIcons.line)}
+    {constructItem('Reference Point …', construction.point, constructionIcons.point)}
+    <hr />
+    {moreMethods.map(m => {
+      const run = method(m.id)
+      return constructItem(m.label, run ? { run, disabled: needsScan, title: m.hint } : undefined)
+    })}
   </div></details>
   const editScan = () => { if (mesh) useShell.getState().openEditScan() }
   const alignCoordinates = () => { go('elements'); onAlign() }
   const alignMenu = <details className="ribbon-dropdown" data-test="align-menu"><summary className="desktop-ribbon-tool" title="Choose an alignment method"><Icon name="coordinateSystem" size={25}/><span>Align ▾</span></summary><div className="ribbon-menu">
     {tool('Align by Coordinate System …', 'coordinateSystem', alignCoordinates, needsScan, 'Pick primary, secondary and tertiary features, preview, then Apply')}
     {tool('Align Interactive…', 'navigate', () => { go('elements'); useShell.getState().setExtractOpen(false); useMark.getState().setGesture(null); useInteractiveAlign.getState().start(useStore.getState().modelCenter) }, needsScan, 'Drag a colored axis arrow or rotation arc to position the scan; OK applies and Cancel restores the original pose')}
-    {tool('By N points …', 'pickPoints', () => { go('deviation'); onPointAlign() }, needsScan || !hasReference, 'Requires a loaded scan and reference model; pick corresponding points')}
-    {tool('Fine-align reference mesh …', 'compare', () => { go('deviation'); onFineAlign() }, needsScan || !hasReference, 'Requires a loaded scan and reference model; run the existing best fit')}
+    {tool('Auto Align …', 'coordinateSystem', () => { go('elements'); onAutoAlign() }, needsScan, 'Find the scan’s axes and preview its alignment to the coordinate system')}
+    {tool('By N points …', 'pickPoints', onPointAlign, needsScan || !canRegister, 'Match corresponding points on the scan and reference')}
+    {tool('Fine-align reference mesh …', 'compare', onFineAlign, needsScan || !canRegister, 'Refine the scan against a CAD body or all other visible meshes')}
+    {cadActions?.addRegistrationMesh && tool('Add reference mesh …', 'load', cadActions.addRegistrationMesh.run,
+      needsScan || cadActions.addRegistrationMesh.disabled, 'Load one or more stationary scan meshes into this project')}
   </div></details>
   const surfacingMenu = <details className="ribbon-dropdown"><summary className="desktop-ribbon-tool" title="Surface creation and editing"><Icon name="loft" size={25}/><span>Surfacing ▾</span></summary><div className="ribbon-menu">
-    {/* QUICKSURFACE 8.0.128's Main → Surfacing ▾, in its order (recorded live, 2026-11-03); Fit Surface, From 2D sketch and Thicken are on the Surfacing tab. */}{cad('network','3D Sketch …','sketch3',true)}{cad('thread','Helix …','rotateCw')}{cad('surfaceLoft','Loft …','loft')}{cad('sweep','Sweep …','spline')}{cad('pipe','Pipe …','elCylinder')}{tool('Fill Surface …', 'fillHoles', () => {}, true, 'Fill Surface is not built in Quick Scan yet')}{cad('extendSurface', 'Extend Surface …', 'extrude')}{cad('flatten', 'Flatten …', 'sheet')}
+    {/* QUICKSURFACE 8.0.128's Main → Surfacing ▾, in its order (recorded live, 2026-11-03); Fit Surface, From 2D sketch and Thicken are on the Surfacing tab. */}{cad('network','3D Sketch …','sketch3',true)}{cad('thread','Helix …','rotateCw')}{cad('surfaceLoft','Loft …','loft')}{cad('sweep','Sweep …','spline')}{cad('pipe','Pipe …','elCylinder')}{tool('Fill Surface …', 'fillHoles', () => {}, true, 'Fill Surface is not built in Quick Scan yet')}{cad('extendSurface', 'Extend Surface …', 'extendSurface')}{cad('flatten', 'Flatten …', 'sheet')}
   </div></details>
   const patternMenu = <details className="ribbon-dropdown"><summary className="desktop-ribbon-tool" title="Patterns and mirror"><Icon name="pattern" size={25}/><span>Pattern ▾</span></summary><div className="ribbon-menu">{cad('pattern','Linear / circular pattern','pattern')}{cad('mirror','Mirror','mirror')}</div></details>
   const [localExamples, setLocalExamples] = useState<typeof BUNDLED_EXAMPLES>([])
@@ -293,10 +338,10 @@ export function DesktopRibbon({ onFit, onAlign, onFineAlign, onPointAlign, onExp
       </div>}
     </div>
   </details>
-  const fileGroup = <Group label="File">{tool('Open', 'load', onOpen, busy || picking, 'Open a scan or project')}{tool('Save', 'save', onSave, busy || !savable, 'Save the entire Quick Scan project')}</Group>
-  const analysis = <Group label="Analysis">{tool('Compare', 'compare', () => go('deviation'), locked, 'Compare scan data with CAD or fitted geometry')}</Group>
+  const fileGroup = <Group label="File">{tool('Open', 'load', onOpen, busy || picking || registrationOpen, 'Open a scan or project')}{tool('Save', 'save', onSave, busy || registrationOpen || !savable, 'Save the entire Quick Scan project')}</Group>
+  const analysis = <Group label="Analysis">{cad('compareCad', 'Compare', 'compare', true)}</Group>
   const exportGroup = <Group label="Export Model">{cadActions ? cad('export', 'Export', 'exportStep', false, false, 'Export Model') : tool('Export', 'exportStep', onExport, needsScan, 'Export', false, 'Export Model')}</Group>
-  const scanGroup = <Group label="Scan Data">{tool('Prepare Scan', 'prepareScan', () => { if (mesh) useShell.getState().openEditScan(true) }, needsScan, 'Prepare Scan: a four-step guide — mesh quality, symmetry, alignment primitives, alignment')}{tool('Edit Scan', 'wsMesh', editScan, needsScan || !mesh, 'Open mesh selection, repair and editing')}{tool('Deselect All', 'select', onDeselect, needsScan || marked === 0, 'Clear the painted scan selection')}</Group>
+  const scanGroup = <Group label="Scan Data">{tool('Prepare Scan', 'prepareScan', () => { if (mesh) useShell.getState().openEditScan(true) }, needsScan, 'Prepare Scan: a four-step guide — mesh quality, symmetry, alignment primitives, alignment')}{tool('Edit Scan', 'wsMesh', editScan, locked || !file || !mesh, 'Open scan selection and editing')}{tool('Deselect All', 'select', onDeselect, locked || !file || marked === 0, 'Clear the painted scan selection')}</Group>
   // QUICKSURFACE's small key with a visible label: a 16 px icon and the name,
   // three to a column (Scan Data's Tools, Align and Colors groups).
   const smallText = (label: string, icon: IconName, action: () => void, disabled = false, hint = label, tipKey = label) => (
@@ -304,12 +349,17 @@ export function DesktopRibbon({ onFit, onAlign, onFineAlign, onPointAlign, onExp
       <Icon name={icon} size={16} /><span>{label}</span>
     </button>
   )
+  const constructButton = (label: string, icon: IconName, action: ConstructAction, compact = false) => {
+    const run = () => action?.run()
+    const disabled = locked || !action || action.disabled
+    return compact ? smallText(label, icon, run, disabled, action?.title) : tool(label, icon, run, disabled, action?.title)
+  }
   // A CAD-plugin action as a small labelled key, as QUICKSURFACE draws most of
   // its CAD commands; the same first-use kernel loading as cad().
   const cadText = (id: string, label: string, icon: IconName, scanRequired = false, tipKey = label) => {
     const action = cadActions?.[id]
     const loading = action?.title?.includes('CAD kernel')
-    const disabled = locked || !!pending || !action || (scanRequired && !file) || (!!action.disabled && !loading)
+    const disabled = locked || !!pending || !action || (scanRequired && (!file || cloud)) || (!!action.disabled && !loading)
     return smallText(label, icon, () => {
       go('reverse')
       if (loading) { setPending(id); useStore.getState().setStatus(`Preparing CAD tools for ${label}…`) }
@@ -317,11 +367,14 @@ export function DesktopRibbon({ onFit, onAlign, onFineAlign, onPointAlign, onExp
     }, disabled, action?.title || `${label} — open its contextual editor`, tipKey)
   }
   const soonText = (label: string, icon: IconName) => smallText(label, icon, () => {}, true, `${label} is not built in Quick Scan yet`)
+  const sectionsAction = cadActions?.multipleSections
+  const multiSectionsButton = tool('Multiple sections', 'multipleSections', () => sectionsAction?.run(),
+    locked || !file || !sectionsAction || sectionsAction.disabled, 'Create multiple slices on the scan data using starting plane, axis or guide curve', false, 'Multiple sections', false)
   const main = <>
     {fileGroup}{scanGroup}
     <Group label="Primitives">{primitives}{construct}</Group>
     <Group label="Align">{alignMenu}</Group>
-    <Group label="Cross sections">{cad('sketch', '2D Sketch', 'sketch')}{tool('Multiple sections', 'section', () => { useShell.setState({ workspace: 'elements' }); useShell.getState().setMultipleSectionsOpen(true) }, needsScan, 'Multiple sections: parallel cross sections through the scan at a spacing')}</Group>
+    <Group label="Cross sections">{cad('sketch', '2D Sketch', 'sketch')}{multiSectionsButton}</Group>
     <Group label="Surfacing">{cad('surface', 'Fit Surface', 'surface', true)}{surfacingMenu}</Group>
     <Group label="Freeform">{cad('newFreeform', 'New Freeform', 'freeform', true)}{cad('autoFreeform', 'Auto Freeform', 'autoFreeform', true)}</Group>
     <Group label="Part Design"><div className="ribbon-text-stack">{cadText('extrude', 'Extrude', 'extrude')}{cadText('revolve', 'Revolve', 'revolve')}{cadText('moveFace', 'Move face', 'moveFace')}</div>{cad('trim', 'Trim', 'trim')}<div className="ribbon-text-stack">{cadText('booleanJoin', 'Combine', 'opJoin')}{cadText('booleanCut', 'Cut', 'opCut')}{cadText('booleanIntersect', 'Intersect', 'opIntersect')}</div>{patternMenu}{cad('fillet', 'Fillet / Chamfer', 'fillet')}</Group>
@@ -342,9 +395,9 @@ export function DesktopRibbon({ onFit, onAlign, onFineAlign, onPointAlign, onExp
   // keys and keep a group of their own at the end.
   const scanDataTab = <>
     <Group label="Edit Scan data">
-      {tool('Edit', 'wsMesh', editScan, needsScan || !mesh, 'Open mesh selection, repair and editing')}
+      {tool('Edit', 'wsMesh', editScan, locked || !file || !mesh, 'Open scan selection and editing')}
       <div className="ribbon-text-stack">
-        {smallText('Deselect All', 'select', onDeselect, needsScan || marked === 0, 'Clear the painted scan selection')}
+        {smallText('Deselect All', 'select', onDeselect, locked || !file || marked === 0, 'Clear the painted scan selection')}
         {smallText('Show Hidden', 'eye', onShowHidden, hiddenTriangles === 0, 'Show all hidden triangles')}
         {smallText('Invert Hidden', 'markInvert', () => onInvertHidden?.(), !onInvertHidden || hiddenTriangles === 0, 'Swap hidden and shown triangles')}
       </div>
@@ -365,8 +418,8 @@ export function DesktopRibbon({ onFit, onAlign, onFineAlign, onPointAlign, onExp
       {tool('Align by Coordinate System', 'coordinateSystem', alignCoordinates, needsScan, 'Pick primary, secondary and tertiary features, preview, then Apply')}
       {tool('Align Interactive', 'navigate', () => { go('elements'); useShell.getState().setExtractOpen(false); useMark.getState().setGesture(null); useInteractiveAlign.getState().start(useStore.getState().modelCenter) }, needsScan, 'Drag a colored axis arrow or rotation arc to position the scan; OK applies and Cancel restores the original pose')}
       <div className="ribbon-text-stack">
-        {smallText('By N points', 'pickPoints', () => { go('deviation'); onPointAlign() }, needsScan || !hasReference, 'Requires a loaded scan and reference model; pick corresponding points')}
-        {smallText('Fine-align', 'compare', () => { go('deviation'); onFineAlign() }, needsScan || !hasReference, 'Requires a loaded scan and reference model; run the existing best fit')}
+        {smallText('By N points', 'pickPoints', onPointAlign, needsScan || !canRegister, 'Match corresponding points on the scan and reference')}
+        {smallText('Fine-align', 'compare', onFineAlign, needsScan || !canRegister, 'Refine the scan against a CAD body or all other visible meshes')}
         {smallSoon('Global Fine Align', 'compare')}
       </div>
     </Group>
@@ -390,13 +443,13 @@ export function DesktopRibbon({ onFit, onAlign, onFineAlign, onPointAlign, onExp
       <div className="ribbon-text-stack">{cadText('thread', 'Helix', 'rotateCw')}{soonText('Roll Sketch', 'revolve')}</div></Group>
     <Group label="Tools">
       <div className="ribbon-text-stack">{cadText('duplicateFace', 'Duplicate Face', 'deleteSurface')}{cadText('offsetBody', 'Offset', 'sheet', false, 'Surfacing:Offset')}{cadText('thicken', 'Thicken', 'shell', false, 'Surfacing:Thicken')}</div>
-      <div className="ribbon-text-stack">{cadText('extendSurface', 'Extend Surface', 'extrude')}{cadText('sewSurfaces', 'Sew surfaces', 'opJoin')}{cadText('projectSketch', 'Project sketch', 'project')}</div>
+      <div className="ribbon-text-stack">{cadText('extendSurface', 'Extend Surface', 'extendSurface')}{cadText('sewSurfaces', 'Sew surfaces', 'opJoin')}{cadText('projectSketch', 'Project sketch', 'project')}</div>
       <div className="ribbon-text-stack">{cadText('flatten', 'Flatten', 'sheet')}{cadText('trim', 'Trim', 'trim')}{cadText('sheet', 'Extrude Surface', 'extrude')}</div></Group>
   </>
   // The CAD tab as QUICKSURFACE lays it out: Create is columns of small
   // labelled keys around a large Trim, and Patterns a stack.
   const cadTab = <>
-    <Group label="Cross sections">{cad('sketch', '2D Sketch', 'sketch')}{tool('Multiple sections', 'section', () => { useShell.setState({ workspace: 'elements' }); useShell.getState().setMultipleSectionsOpen(true) }, needsScan, 'Multiple sections: parallel cross sections through the scan at a spacing')}</Group>
+    <Group label="Cross sections">{cad('sketch', '2D Sketch', 'sketch')}{multiSectionsButton}</Group>
     <Group label="Create">
       <div className="ribbon-text-stack">{cadText('extrude', 'Extrude', 'extrude')}{cadText('revolve', 'Revolve', 'revolve')}</div>
       {cad('trim', 'Trim', 'trim')}
@@ -415,13 +468,13 @@ export function DesktopRibbon({ onFit, onAlign, onFineAlign, onPointAlign, onExp
   const analysisTab = <>
     <Group label="Tools">
       {tool('Measure', 'wsMeasure', () => useMeasureTool.getState().setOpen(true), locked || (!file && !measureReady), 'Measure sketch points, solid edges and faces, or points on a scan')}
-      <div className="ribbon-text-stack">{smallText('Surface Area', 'surface', onSurfaceArea, !file, 'Surface area of the scan mesh')}{smallText('Volume', 'model', onVolume, !file, 'Volume enclosed by the scan mesh')}</div>
+      <div className="ribbon-text-stack">{smallText('Surface Area', 'surface', onSurfaceArea, needsScan, 'Surface area of the scan mesh')}{smallText('Volume', 'model', onVolume, needsScan, 'Volume enclosed by the scan mesh')}</div>
       <div className="ribbon-text-stack">{cadText('zebra', 'Zebra Stripes', 'curvature')}{cadText('envMap', 'Environment Map', 'scanColours')}{cadText('draftAnalysis', 'Draft', 'draft', false, 'Analysis:Draft')}</div>
       {tool('Snapshot', 'splitView', onSnapshot, !file, 'Snapshot to clipboard — copy the view as a picture')}
     </Group>
-    <Group label="Control">{tool('Compare', 'compare', () => go('deviation'), locked, 'Compare scan data with CAD or fitted geometry')}{tool('Compare to other meshes', 'compare', () => go('deviation'), locked, 'Compare the scan with a second mesh in Surface Deviation')}</Group>
+    <Group label="Control">{cad('compareCad', 'Compare', 'compare', true)}{tool('Compare to other meshes', 'compare', () => go('deviation'), locked, 'Compare the scan with a second mesh in Surface Deviation')}</Group>
     <Group label="Inspection">{tool('Wall thickness', 'wsThickness', () => go('thickness'), locked, 'Map the wall thickness of the part itself — no reference needed')}{tool('2D Measure', 'wsFlat', () => go('flat'), locked, 'Measure a flatbed scan the way a measuring microscope would')}</Group></>
-  return <div className="desktop-ribbon" aria-label="Workspace tools" inert={rolledTools || undefined} aria-disabled={rolledTools || undefined} title={rolledTools ? 'Restore End of Model in History before creating or editing geometry.' : undefined} style={rolledTools ? { opacity: .55 } : undefined}>
+  return <div className="desktop-ribbon" data-ai-theme={tab === 'ai' ? '' : undefined} aria-label="Workspace tools" inert={rolledTools || undefined} aria-disabled={rolledTools || undefined} title={rolledTools ? 'Restore End of Model in History before creating or editing geometry.' : undefined} style={rolledTools ? { opacity: .55 } : undefined}>
     {tab === 'main' ? main : tab === 'view' ? <>
       <Group label="Edit"><div className="ribbon-text-stack"><UndoRedo ribbon text />{cadText('rebuild', 'Rebuild', 'rotateCw')}</div></Group>
       <Group label="View">
@@ -438,30 +491,36 @@ export function DesktopRibbon({ onFit, onAlign, onFineAlign, onPointAlign, onExp
         {tool('Coordinate System', 'coordinateSystem', () => useNavigationView.getState().setCoordinates(!useNavigationView.getState().coordinates), false, 'Show or hide the world coordinate system')}
       </Group>
       <Group label="Background style"><div className="ribbon-text-stack">{smallText('Linear', 'mesh', () => useNavigationView.getState().setBackground('linear'), false, 'Background: a gradient from top to bottom')}{smallText('Studio', 'mesh', () => useNavigationView.getState().setBackground('studio'), false, 'Background: a studio vignette, lighter in the middle')}</div></Group>
-      <Group label="Display">{tool(wireframe ? 'Solid view' : 'Wireframe', 'mesh', () => useStore.getState().setWireframe(!wireframe), !file)}{tool(translucent ? 'Opaque' : 'Transparent', 'transparent', () => useStore.getState().setTranslucent(!translucent), !file)}{tool('Show scan', 'eye', () => useStore.getState().setScanHidden(false), !file)}{tool('Hide scan', 'eyeOff', () => useStore.getState().setScanHidden(true), !file)}</Group>
+      <Group label="Display">{tool(wireframe ? 'Solid view' : 'Wireframe', 'mesh', () => useStore.getState().setWireframe(!wireframe), !file || cloud)}{tool(translucent ? 'Opaque' : 'Transparent', 'transparent', () => useStore.getState().setTranslucent(!translucent), !file || cloud)}{tool('Show scan', 'eye', () => useStore.getState().setScanHidden(false), !file)}{tool('Hide scan', 'eyeOff', () => useStore.getState().setScanHidden(true), !file)}</Group>
     </> : tab === 'scan' ? scanDataTab
       : tab === 'construct' ? <>
         <Group label="From scan data">{primitives}</Group>
         <Group label="Primitives">
-          {tool('Plane', 'elPlane', method('plane-coords') ?? (() => {}), needsScan, 'Type in a plane')}
+          {constructButton('Plane', constructionIcons.plane, construction.plane)}
           <div className="ribbon-text-stack">
-            {smallText('Middle plane', 'elPlane', method('plane-midplane') ?? (() => {}), needsScan, 'A plane midway between two')}
-            {cadText('planeAlongPath', 'Plane along path', 'elPlane')}
-            {cadText('planeThroughSketchLine', 'Plane through sketch line', 'elPlane')}
+            {constructButton('Middle plane', constructionIcons.middle, construction.middle, true)}
+            {constructButton('Plane along path', constructionIcons.path, construction.path, true)}
+            {constructButton('Plane through sketch line', constructionIcons.linePlane, construction.linePlane, true)}
           </div>
-          <div className="ribbon-text-stack">{cadText('planeFromSketch', 'Plane from 2D sketch', 'elPlane')}</div>
-          {tool('Cylinder', 'elCylinder', fitKind('cylinder'), needsScan, 'Opens the cylinder editor (fit to the scan)')}
           <div className="ribbon-text-stack">
-            {smallText('Cone', 'elCone', fitKind('cone'), needsScan, 'Opens the cone editor (fit to the scan)')}
-            {smallText('Sphere', 'elSphere', fitKind('sphere'), needsScan, 'Opens the sphere editor (fit to the scan)')}
-            {smallText('Symmetry Plane', 'elPlane', method('plane-symmetry') ?? (() => {}), needsScan, 'The plane a part mirrors across')}
+            {constructButton('Plane from 2D sketch', constructionIcons.sketch, construction.sketch, true)}
+            {constructButton('Plane from current view', constructionIcons.view, construction.view, true)}
           </div>
-          {tool('Reference Line', 'elLine', method('line-two-points') ?? (() => {}), needsScan, 'A reference line through two points')}
-          {tool('Reference Point', 'elPoint', method('point-coords') ?? (() => {}), needsScan, 'A reference point at typed coordinates')}
-          <div className="ribbon-text-stack">{(['elPlane', 'elCylinder', 'elCone'] as IconName[]).map((icon) => (
-            <button key={icon} className="ribbon-text-key with-icon" disabled title="From a selected CAD face is not built in Quick Scan yet"><Icon name={icon} size={16} /></button>
-          ))}</div>
-        </Group></>
+          {constructButton('Cylinder', constructionIcons.cylinder, construction.cylinder)}
+          {constructButton('Cone', constructionIcons.cone, construction.cone)}
+          {constructButton('Sphere', constructionIcons.sphere, construction.sphere)}
+          {constructButton('Symmetry Plane', constructionIcons.symmetry, construction.symmetry)}
+          <span className="ribbon-construction-divider" aria-hidden="true" />
+          {constructButton('Reference Line', constructionIcons.line, construction.line)}
+          {constructButton('Reference Point', constructionIcons.point, construction.point)}
+          <span className="ribbon-construction-divider" aria-hidden="true" />
+          <div className="ribbon-text-stack">
+            {constructButton('Plane from CAD', constructionIcons.planeCad, construction.planeCad, true)}
+            {constructButton('Cylinder from CAD', constructionIcons.cylinderCad, construction.cylinderCad, true)}
+            {constructButton('Cone from CAD', constructionIcons.coneCad, construction.coneCad, true)}
+          </div>
+        </Group>
+      </>
       : tab === 'freeform' ? freeformTab
       : tab === 'surfacing' ? surfacingTab
       : tab === 'cad' ? cadTab
@@ -471,7 +530,7 @@ export function DesktopRibbon({ onFit, onAlign, onFineAlign, onPointAlign, onExp
         <Group label="System"><div className="ribbon-text-stack">{textKey('System Log ...', () => setHelpDialog('log'), 'Warnings and errors since Quick Scan started')}{textKey('Reset layout...', () => { if (window.confirm('Reset the layout? The ribbon returns to the Main tab and the tool panel is put back.')) useShell.getState().resetLayout() }, 'Put the ribbon tab and tool panel back as they start')}{textKey('Change log', () => setHelpDialog('changelog'), 'What changed in each release')}</div></Group>
         <Group label="About"><div className="ribbon-text-stack">{textKey('Credits ...', () => useStore.getState().openImprint(true), 'Licences, attribution and imprint')}{textKey('About ...', () => setAbout(true), 'Version and licence')}</div></Group></>
       : tab === 'ai' ? <>{fileGroup}
-        <Group label="Connection">{tool(agentLink ? 'Disconnect AI' : 'Connect AI', 'navigate', () => usePrefs.getState().setAgentLink(!agentLink), busy, agentLink ? `${AGENT_STATUS[agent.status]} — click to switch the AI connection off` : 'Let an AI app on this computer drive Quick Scan (scanruler connector)')}{tool('AI settings', 'settings', () => usePrefs.getState().openSettings(true), false, 'Port, token and data permissions (Settings → Agents)')}</Group>
+        <Group label="Connection">{tool(agentLink ? 'Disconnect AI' : 'Connect AI', 'navigate', () => usePrefs.getState().setAgentLink(!agentLink), busy, agentLink ? `${AGENT_STATUS[agent.status]} — click to switch the AI connection off` : 'Let an AI app on this computer drive Quick Scan (scanruler connector)')}{tool('AI settings', 'settings', () => usePrefs.getState().openSettings(true, 'agents'), false, 'Port, token and data permissions (Settings → Agents)')}</Group>
         <Group label="Rebuild">{tool('Rebuild with AI', 'model', () => setAiWizard(true), false, 'Step by step: connect, add the connector to your AI app, leave notes, ask it to rebuild')}</Group>
         <Group label="Notes">{agentLink ? <>{cad('note', 'Add note', 'note')}{cad('notes', 'Notes', 'labels')}</> : <>{tool('Add note', 'note', () => {}, true, 'Switch the AI connection on first')}{tool('Notes', 'labels', () => {}, true, 'Switch the AI connection on first')}</>}</Group>
         <div className="desktop-ribbon-group ai-status" data-test="ai-ribbon-status"><span title={agentHint}>{!agentLink?'AI connection off':agent.status==='refused'?'AI: check pairing':agentHint.includes("isn't running")?'AI: restart your AI app':`AI: ${AGENT_STATUS[agent.status]}`}</span>{agentLink&&(agent.status==='refused'||agentHint.includes("isn't running"))&&<button onClick={()=>setAiWizard(true)}>Set up my AI app</button>}</div></>
@@ -480,6 +539,6 @@ export function DesktopRibbon({ onFit, onAlign, onFineAlign, onPointAlign, onExp
     {helpDialog && <HelpDialog id={helpDialog} onClose={() => setHelpDialog(null)} />}
     {about && <div className="modalback" data-test="about-dialog" onClick={() => setAbout(false)}><div className="modal about-quick-scan" role="dialog" aria-label="About Quick Scan" onClick={e => e.stopPropagation()}><h2>Quick Scan v{APP_VERSION}</h2><p>Reverse engineering for 3D scans, laid out for QUICKSURFACE users. Built on ScanRuler by Stefan Hermann (CNC Kitchen), AGPL-3.0-only.</p><p>Quick Scan is independent and is not affiliated with or endorsed by KVS Ltd / QUICKSURFACE.</p><div className="toolrow"><button onClick={() => useStore.getState().openImprint(true)}>Credits</button><button className="primary" data-test="about-close" onClick={() => setAbout(false)}>Close</button></div></div></div>}
     <AiWizard open={aiWizard} onClose={() => setAiWizard(false)} onAddNote={cadActions?.note && !cadActions.note.disabled ? () => { go('reverse'); cadActions.note?.run() } : null} noteDisabledReason={cadActions?.note?.title} />
-    <div className="desktop-ribbon-group desktop-ribbon-assistant"><div className="desktop-ribbon-tools">{tool('AI', 'model', () => useShell.getState().setRibbonTab('ai'), false, 'AI tab: connect an AI app, leave notes for it, rebuild with AI')}</div><span className="desktop-ribbon-label">Assistant</span></div>
+    <div className="desktop-ribbon-group desktop-ribbon-assistant" data-ai-theme=""><div className="desktop-ribbon-tools">{tool('AI', 'model', () => useShell.getState().setRibbonTab('ai'), false, 'AI tab: connect an AI app, leave notes for it, rebuild with AI')}</div><span className="desktop-ribbon-label">Assistant</span></div>
   </div>
 }

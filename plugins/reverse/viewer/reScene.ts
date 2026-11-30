@@ -21,6 +21,9 @@ import { SurfacePoleDrag } from './surfacePoleDrag'
 import { surfacePolePreview } from './surfacePolePreview'
 import type { PolynomialSurface } from '../core/surfaceStep'
 import * as THREE from 'three'
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js'
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js'
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 import type { SectionFrame, WorldAxis } from '../../../src/core/section/frame'
 import type { Vec3 } from '../../../src/core/types'
@@ -84,7 +87,7 @@ export class ReScene {
   private finishingMesh: KernelMesh | null = null
   private finishingFaces: readonly number[] = []
   bodyPreview: THREE.Mesh | null = null
-  cagePreview: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial> | null = null
+  cagePreview: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial> | LineSegments2 | null = null
   /** The sketches drawn on the part, and their regions as click targets. */
   readonly sketches: SketchOverlay
   readonly bodyPicks: BodyPicks
@@ -771,8 +774,8 @@ export class ReScene {
 
   /** Arm the sketches' lines as click targets — a revolve asking for its
    *  axis. */
-  setSketchLinePick(on: boolean): void {
-    this.sketches.setLinePick(on)
+  setSketchLinePick(on: boolean, curves = false): void {
+    this.sketches.setLinePick(on, curves)
     this.host.requestHover()
   }
 
@@ -792,7 +795,7 @@ export class ReScene {
   setBodyPreview(
     mesh: { positions: Float32Array; normals: Float32Array; indices: Uint32Array; faceHash?: Int32Array } | null,
     color: string,
-    options: { through?: boolean; fitSurface?: boolean; edgeFeature?: boolean; finishFaces?: readonly number[]; replaces?: readonly number[]; edges?: boolean; edgeSegments?: Uint32Array; cage?: { positions: ArrayLike<number>; faces: readonly (readonly number[])[] } } = {},
+    options: { through?: boolean; previewOpacity?: number; scanStipple?: boolean; cageLineLift?: number; fitSurface?: boolean; edgeFeature?: boolean; finishFaces?: readonly number[]; replaces?: readonly number[]; edges?: boolean; keepSourceEdges?: boolean; edgeSegments?: Uint32Array; cage?: { positions: ArrayLike<number>; faces: readonly (readonly number[])[] } } = {},
   ): void {
     if (this.blendOutline) {
       this.bodyGroup.remove(this.blendOutline)
@@ -806,26 +809,40 @@ export class ReScene {
       this.cagePreview.material.dispose()
       this.cagePreview = null
     }
-    if (mesh && (options.cage || options.edgeSegments)) {
-      const geometry = new THREE.BufferGeometry()
-      if (options.edgeSegments) {
-        geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3))
-        geometry.setIndex(new THREE.BufferAttribute(options.edgeSegments, 1))
-      } else if (options.cage) {
-        geometry.setAttribute('position', new THREE.BufferAttribute(cageLines(options.cage.positions, options.cage.faces), 3))
+    if (mesh && options.edgeSegments) {
+      const indices = options.edgeSegments
+      const segments = new Float32Array(indices.length * 3)
+      for (let i = 0; i < indices.length; i++) {
+        const v = 3 * indices[i]
+        segments[3*i] = mesh.positions[v]
+        segments[3*i+1] = mesh.positions[v+1]
+        segments[3*i+2] = mesh.positions[v+2]
       }
-      const material = new THREE.LineBasicMaterial({ color: '#182630', depthWrite: false })
-      material.clippingPlanes = this.host.clipPlanes()
-      const lines = new THREE.LineSegments(geometry, material)
-      lines.renderOrder = 4
-      this.bodyGroup.add(lines)
-      this.cagePreview = lines
+      const geometry = new LineSegmentsGeometry().setPositions(segments)
+      const material = new LineMaterial({ color: 0x4f4f4f, linewidth: 2.1, transparent: true, depthWrite: false })
+      const lift = options.cageLineLift ?? 0
+      material.onBeforeCompile = shader => {
+        shader.uniforms.cageLineLift = { value: lift }
+        shader.vertexShader = 'uniform float cageLineLift;\n' + shader.vertexShader.replace(
+          'gl_Position = clip;', 'gl_Position = clip; gl_Position.z += projectionMatrix[2][2] * cageLineLift;',
+        )
+      }
+      this.cagePreview = new LineSegments2(geometry, material)
+    } else if (mesh && options.cage) {
+      const geometry = new THREE.BufferGeometry()
+      geometry.setAttribute('position', new THREE.BufferAttribute(cageLines(options.cage.positions, options.cage.faces), 3))
+      this.cagePreview = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: '#182630', depthWrite: false }))
+    }
+    if (this.cagePreview) {
+      this.cagePreview.material.clippingPlanes = this.host.clipPlanes()
+      this.cagePreview.renderOrder = 4
+      this.bodyGroup.add(this.cagePreview)
     }
     const replaces = mesh ? (options.replaces ?? []) : []
     this.replacedBodies = new Set(replaces)
     for (const [id, body] of this.bodyMeshes) (body.material as THREE.Material).visible = !this.replacedBodies.has(id)
     this.showOverlaps()
-    this.bodyPicks.setPreviewEdges(replaces, mesh && options.edges ? mesh : null)
+    this.bodyPicks.setPreviewEdges(options.keepSourceEdges ? [] : replaces, mesh && options.edges ? mesh : null)
     // The ghost's material is kept from one preview to the next, its
     // geometry alone made again: let go, it took its shader program with
     // it whenever no body wore one like it, and the next preview compiled
@@ -845,29 +862,37 @@ export class ReScene {
       geometry.setIndex(new THREE.BufferAttribute(mesh.indices, 1))
       geometry.computeBoundingBox()
       geometry.computeBoundingSphere()
-      const solid = replaces.length > 0 || Boolean(options.cage || options.edgeSegments)
+      const solid = Boolean(options.fitSurface) || replaces.length > 0 || Boolean(options.cage || options.edgeSegments)
       const material = kept ? (kept.material as THREE.MeshStandardMaterial) : new THREE.MeshStandardMaterial({
         side: THREE.DoubleSide,
         // Behind its own edges, as the bodies are.
         polygonOffset: true,
-        polygonOffsetFactor: 1,
+        polygonOffsetFactor: 0,
         polygonOffsetUnits: 1,
       })
       if (material.vertexColors) { material.vertexColors = false; material.needsUpdate = true }
       material.color.set(color)
+      // No slope offset: the scan and the fitted sheet cross where they
+      // cross — see viewer/surfaceContact.
+      material.polygonOffsetFactor = 0
       // Solid or see-through is another program: asked for again.
       if (material.transparent === solid) {
         material.transparent = !solid
         material.needsUpdate = true
       }
-      material.opacity = options.fitSurface ? this.fitPreviewOpacity() : solid ? 1 : 0.45
+      material.opacity = options.fitSurface ? this.fitPreviewOpacity() : solid ? 1 : (options.previewOpacity ?? 0.45)
       material.depthWrite = solid
-      // A best fit can sit just inside the scan. Keep its translucent extent visible there.
-      material.depthTest = !options.through && !options.fitSurface
+      if (options.fitSurface) {
+        material.transparent = this.fitAnalysisShown
+        material.depthWrite = !this.fitAnalysisShown
+      }
+      material.depthTest = !(options.through || (options.fitSurface && this.fitAnalysisShown))
       applyFinish(material, this.host.theme())
       material.clippingPlanes = this.host.clipPlanes()
       const ghost = new THREE.Mesh(geometry, material)
+      ghost.userData.scanContact = !options.through
       ghost.userData.fitSurface = Boolean(options.fitSurface)
+      ghost.userData.scanStipple = Boolean(options.scanStipple)
       ghost.userData.edgeFeature = Boolean(options.edgeFeature)
       ghost.renderOrder = 3
       this.bodyGroup.add(ghost)
@@ -937,7 +962,7 @@ export class ReScene {
   }
 
   private fitPreviewOpacity(): number {
-    return this.fitAnalysisShown ? 0.14 : 0.36
+    return this.fitAnalysisShown ? 0.14 : 1
   }
 
   setFinishingDisplay(display: FinishingDisplay | null): void {
@@ -963,6 +988,8 @@ export class ReScene {
     if (this.bodyPreview?.userData.fitSurface) {
       const material = this.bodyPreview.material as THREE.MeshStandardMaterial
       material.opacity = this.fitPreviewOpacity()
+      material.depthTest = material.depthWrite = !shown
+      material.transparent = shown
       this.host.invalidate()
     }
   }
@@ -1021,6 +1048,7 @@ export class ReScene {
     if (colours) preview.geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3))
     else preview.geometry.deleteAttribute('color')
     const material = preview.material as THREE.MeshStandardMaterial
+    preview.userData.scanContact = !colours
     material.vertexColors = colours !== null
     material.color.set(colours ? '#ffffff' : shadedColour)
     material.needsUpdate = true
@@ -1083,12 +1111,13 @@ export class ReScene {
         geometry.computeBoundingSphere()
         // Pushed a hair back, so the edges drawn on the faces win the depth
         // test against them and lose it against everything in front.
-        const material = new THREE.MeshStandardMaterial({ color: item.color, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })
+        const material = new THREE.MeshStandardMaterial({ color: item.color, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 1 })
         applyFinish(material, this.host.theme())
         this.dressBody(material, item.id)
         material.visible = !this.replacedBodies.has(item.id)
         material.clippingPlanes = this.host.clipPlanes()
         mesh = new THREE.Mesh(geometry, material)
+        mesh.userData.scanContact = true
         mesh.renderOrder = 2
         this.bodyGroup.add(mesh)
         this.bodyMeshes.set(item.id, mesh)
@@ -1342,9 +1371,9 @@ export class ReScene {
 
   /** Arm the faces or the edges of the bodies in play (null: every body)
    *  as click targets, the others dimmed; null stands down. */
-  setBodyPickMode(mode: BodyPickMode | null, inPlay: readonly number[] | null): void {
+  setBodyPickMode(mode: BodyPickMode | null, inPlay: readonly number[] | null, edgeFilter?: ReadonlySet<number>): void {
     this.stepped = null
-    this.bodyPicks.setMode(mode, inPlay)
+    this.bodyPicks.setMode(mode, inPlay, edgeFilter)
     this.host.requestHover()
     this.host.invalidate()
   }
@@ -1432,8 +1461,8 @@ export class ReScene {
   }
 
   /** Light the faces and edges a feature has picked. */
-  setBodyPicks(faces: readonly { bodyId: number; hash: number }[], edges: readonly { bodyId: number; hash: number }[], chain: readonly { bodyId: number; hash: number }[] = [], vertices: readonly BodyVertexHit[] = []): void {
-    this.bodyPicks.setPicked(faces, edges, chain, vertices)
+  setBodyPicks(faces: readonly { bodyId: number; hash: number }[], edges: readonly { bodyId: number; hash: number }[], chain: readonly { bodyId: number; hash: number }[] = [], vertices: readonly BodyVertexHit[] = [], chainColor?: string): void {
+    this.bodyPicks.setPicked(faces, edges, chain, vertices, chainColor)
   }
 
   setBodyVisible(id: number, visible: boolean): void {

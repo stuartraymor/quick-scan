@@ -831,7 +831,7 @@ describe('a sketch on a body’s face after a build', () => {
 })
 
 describe('the body list', () => {
-  it('shows a generated skin against the solid scan and respects the body color override', () => {
+  it('shows every body against the solid scan and respects the body color override', () => {
     const patch = { positions: [0,0,0, 1,0,0, 1,1,0, 0,1,0], faces: [[0,1,2,3]], creases: [], steps: 2, snap: true, fitToScan: false }
     const generated = s().addFreeform({ ...patch, autoFreeform: true })
     const manual = s().addFreeform(patch)
@@ -842,7 +842,7 @@ describe('the body list', () => {
     expect(nameBodies([body(generated)], s().features, { [generated]: { color: '#0055cc' } })[0].color).toBe('#0055cc')
     s().finishBuild([], [body(manual), body(generated)])
     expect(s().bodies[0].color).not.toBe('#c2b7a3')
-    expect(defaultScanTransparency(s())).toBe(true)
+    expect(defaultScanTransparency(s())).toBe(false)
   })
 
   it('names the bodies Solid and Shell in the order of the features that made them', () => {

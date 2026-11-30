@@ -24,7 +24,7 @@ export function SketchAssistDialog({ chains, onClose }: { chains: readonly Vec2[
     return () => transaction.current?.cancel()
   }, [])
   const cancel=()=>{transaction.current?.cancel();onClose()}
-  return createPortal(<div className="modalback" style={{ background:'transparent', alignItems:'flex-start',justifyContent:'flex-start',paddingTop:176,paddingLeft:'min(244px, max(12px, calc(100vw - 350px)))' }}
+  return createPortal(<div className="modalback tool-backdrop" style={{ background:'transparent', alignItems:'flex-start',justifyContent:'flex-start',paddingTop:176,paddingLeft:'min(244px, max(12px, calc(100vw - 350px)))' }}
     onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape'){e.preventDefault();cancel()}}}>
     <form className="modal" role="dialog" aria-modal="true" aria-label="Sketch assist" data-test="sketch-assist-dialog" style={{width:330,padding:14,display:'grid',gap:12}}
       onSubmit={e=>{e.preventDefault();e.stopPropagation();if(!ready)return;try{transaction.current?.accept();onClose()}catch(error){setError(error instanceof Error?error.message:String(error));setReady(false)}}}>

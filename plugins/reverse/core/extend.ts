@@ -19,6 +19,7 @@
 // along the curve of its end (the tangent and the curvature held), Soft with
 // that curvature faded to nothing at the offset.
 
+import type { Vec3 } from '../../../src/core/types'
 import { SketchError } from './freeform/sketch'
 
 export type ExtendType = 'natural' | 'soft' | 'linear'
@@ -27,6 +28,13 @@ export const EXTEND_TYPES: readonly ExtendType[] = ['natural', 'soft', 'linear']
 /** The four edges of a patch's parameter box: u runs along a row of the grid, v down its columns. */
 export type ExtendSide = 'u0' | 'u1' | 'v0' | 'v1'
 export const EXTEND_SIDES: readonly ExtendSide[] = ['u0', 'u1', 'v0', 'v1']
+
+/** A viewport edge on an extendable side of the current kernel body. */
+export interface ExtendBoundaryEdge {
+  hash: number
+  side: ExtendSide
+  grip?: { position: Vec3; direction: Vec3 }
+}
 
 /** Samples a side the sheet is read at, as the fill's grid: a face of 41 × 41 points is a patch of 40 × 40 spans. */
 export const EXTEND_SAMPLES = 41

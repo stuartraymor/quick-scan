@@ -240,14 +240,15 @@ function visitBentEdges(m: WorkMesh, degrees: number, visit: (a: number, b: numb
   }
 }
 
-/** Estimate extra cells from integrated bends and open rims. Both lengths are
+/** Scale the requested cell density using facet turns, integrated bends and rims. Lengths are
  * normalized by the square root of area, independent of the mesh's units. */
-export function featureDetailWeight(mesh: WorkMesh, area: number, target = 2000, topology = scanTopology(mesh)): number {
+export function featureDensityFactor(mesh: WorkMesh, area: number, target = 2000, topology = scanTopology(mesh), detailFactor = BALANCED_DETAIL_FACTOR): number {
   const lengthScale = Math.sqrt(area)
   const threshold = Math.PI / 9
-  let bend = 0, excess = 0, sharpLength = 0
+  let resolvedEdges = 0, bend = 0, excess = 0, sharpLength = 0
   visitBentEdges(mesh, 0, (_a, _b, length, cosine) => {
     const angle = Math.acos(cosine)
+    if (angle > Math.PI / 1800) resolvedEdges++
     bend += length * angle
     excess += length * Math.max(0, angle - threshold)
     if (angle > Math.PI / 4) sharpLength += length
@@ -260,15 +261,37 @@ export function featureDetailWeight(mesh: WorkMesh, area: number, target = 2000,
     // by sqrt(area), tends to 4 sqrt(pi). A fine STL or OBJ seam can remain
     // open at floating-point precision even on an otherwise smooth sphere.
     const gentle = bend / lengthScale <= 1.05 * 4 * Math.sqrt(Math.PI)
-    if (ridge < 0.1 && (gentle || (topology.closed && topology.euler === 2))) return 0
+    if (ridge < 0.1 && (gentle || (topology.closed && topology.euler === 2))) {
+      // Splitting the scan triangles without bending them reduced the native
+      // Medium sphere from 923 to 123 cells. Discount coplanar subdivisions:
+      // the turning-edge fraction halves on subdivision, the cell count falls
+      // approximately eightfold. Fully curved triangulations keep full density.
+      const interiorEdges = (mesh.indices.length - topology.boundaryEdges) / 2
+      if (!topology.closed && bend < 0.9 * 4 * Math.sqrt(Math.PI) * lengthScale) return 1
+      const curvedFraction = resolvedEdges / Math.max(1, interiorEdges)
+      // Above roughly one requested quad per input triangle pair the
+      // reference resolves additional rows (3,000 vs 4,000 on the UV sphere).
+      const inputQuads = mesh.indices.length / 6
+      const finer = Math.min(1, Math.max(0, 3 * (target / inputQuads - 1)))
+      return Math.min(1, Math.max(16 / target, 1.56 * curvedFraction ** (3 - 0.69 * finer)))
+    }
+    if (detailFactor <= 1.04) return detailFactor
     const rows = 1.6 * bend / lengthScale + 9 * ridge
     const curvatureCells = rows * rows
-    return Math.hypot(target, curvatureCells) / target - 1
+    return 1 + (detailFactor - 1) * (Math.hypot(target, curvatureCells) / target - 1)
   }
+  // A single open sheet with isolated sharp edges has no continuous ridge
+  // to receive extra rows. The bumpy reference keeps about the target density.
+  if (topology.euler === 1 && topology.boundaryEdges > 0 && sharpLength < 0.1 * lengthScale) {
+    // Coarse grids spend a larger fraction of their cells on this single rim.
+    const coarseRimAllowance = 0.05 * Math.min(1, Math.max(0, 2000 / target - 1))
+    return 0.97 - coarseRimAllowance + 0.6 * sharpLength / lengthScale * Math.max(0, detailFactor - BALANCED_DETAIL_FACTOR)
+  }
+  if (detailFactor <= 1.04) return detailFactor
   const detail = Math.min(1.5, ridge)
   if (topology.closed && topology.euler === 2) {
     // Localized details of a simply connected shell have a finite cell budget.
-    return detail * 800 / (target + 150)
+    return 1 + (detailFactor - 1) * detail * 800 / (target + 150)
   }
   const rim = Math.max(0, topology.boundaryLength / lengthScale - 4)
   const cycles = Math.max(0, 1 - topology.euler)
@@ -283,7 +306,7 @@ export function featureDetailWeight(mesh: WorkMesh, area: number, target = 2000,
   // On highly perforated sheets, dropping below the topology allowance can
   // omit fine strips even when the requested number of cells has been met.
   const topologyFloor = cycles > target / 12 ? Math.max(0, 44 * cycles / target - 1) / (BALANCED_DETAIL_FACTOR - 1) : 0
-  return Math.max(0, extra, topologyFloor)
+  return 1 + (detailFactor - 1) * Math.max(0, extra, topologyFloor)
 }
 
 export function hardEdgeConstraints(m: WorkMesh, degrees: number): DirectionConstraint[] {

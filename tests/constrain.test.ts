@@ -57,7 +57,7 @@ describe('constrainFit on a plane', () => {
     expect(constrainFit(planeFit([0, 0, 0], [0, 0, 1]), pos, idx, 'perpendicular-oxy')).toBeNull()
   })
 
-  it('does nothing for Not constrained, spheres and cones', () => {
+  it('leaves an unconstrained plane free and rejects a plane-direction constraint for a sphere', () => {
     const { pos, idx } = planePoints([0, 0, 0], [0, 0, 1])
     expect(constrainFit(planeFit([0, 0, 0], [0, 0, 1]), pos, idx, 'none')).toBeNull()
     const sphere: SphereFit = { ...base, kind: 'sphere', center: [0, 0, 0], radius: 5 }

@@ -17,7 +17,7 @@ import type { FitGuide } from './fit/guide'
 import type { RayGrid, RimCircle, ScanRim } from './geometry/scanQa'
 import type { MeshCentroid } from './geometry/centroid'
 import type { CreaseReport, CreaseSetting } from './geometry/crease'
-import type { SeedPlane, SymmetryPlane } from './symmetry'
+import type { SeedPlane, SymmetryAnalysis, SymmetryPlane } from './symmetry'
 import type { AutoAlignResult } from './autoAlign'
 import type { ScanSpot } from './geometry/nearest'
 import type { PlaneRegionReport, Segmentation, SegmentOptions } from './fit/segment'
@@ -163,6 +163,7 @@ export type WorkerRequest =
    *  core/symmetry. With `vertices`, only the marked surface is sampled and
    *  only it is surface the mirror images may land on. */
   | { type: 'symmetry'; requestId: number; seed: SeedPlane | null; vertices?: Uint32Array }
+  | { type: 'symmetry-analysis'; requestId: number; plane: SeedPlane; vertices?: Uint32Array }
   /** The vertices a flood from `seed` reaches over edges whose normals turn
    *  by less than `maxAngleDeg` — a region for a surface fit, see
    *  fit/regionGrow floodByNormal. Capped at `limit` vertices. */
@@ -308,6 +309,7 @@ export type WorkerResponse =
   | { type: 'section-ok'; requestId: number; points: Float32Array; offsets: Uint32Array; normals?: Float32Array; shadow?: ShadowShape }
   | { type: 'centroid-ok'; requestId: number; result: MeshCentroid }
   | { type: 'symmetry-ok'; requestId: number; result: SymmetryPlane }
+  | { type: 'symmetry-analysis-ok'; requestId: number; result: SymmetryAnalysis }
   | { type: 'flood-ok'; requestId: number; vertices: Uint32Array }
   | { type: 'plane-region-ok'; requestId: number; result: PlaneRegionReport }
   | { type: 'segment-ok'; requestId: number; result: Segmentation }

@@ -20,6 +20,7 @@ import { arcLength, evalSpline, evalSplineDerivative, fitSplinePoints, HANDLE_RE
 import type { FlatSplineFit, Vec2 } from '../../../src/core/flat/types'
 import type { SketchSpline } from './sketch'
 import { validControlSpline } from './controlSpline'
+import { periodicSectionSpline } from '../../../src/core/section/reconstruct'
 
 /** What a spline is drawn by: the sketch piece's own fields. `startDir` and
  *  `endDir` are the directions the curve leaves its first point and
@@ -28,6 +29,8 @@ import { validControlSpline } from './controlSpline'
 export interface SplineShape {
   pts: readonly Vec2[]
   controlKnots?: readonly number[]
+  controlMults?: readonly number[]
+  periodicControl?: boolean
   closed?: boolean
   startDir?: number
   endDir?: number
@@ -58,6 +61,10 @@ const segmentsOfFit = (fit: FlatSplineFit): number => (fit.closed ? fit.points.l
  *  through it, a hand that clicked twice — still give a curve, its tangents
  *  read off the neighbours, rather than none. */
 export function splineCurve(e: SplineShape): FlatSplineFit {
+  if (e.periodicControl) {
+    if (!validControlSpline(e)) throw new Error('Invalid periodic cubic control curve knots.')
+    return periodicSectionSpline(e.pts, e.controlKnots)
+  }
   if (e.controlKnots) return controlCurve(e)
   const pts = e.pts
   const n = pts.length
@@ -371,7 +378,8 @@ export function bsplineSamples(b: BSpline<number[]>, count: number): number[][] 
 function controlCurve(e: SplineShape): FlatSplineFit {
   const knots = e.controlKnots!
   if (!validControlSpline(e)) throw new Error('Invalid cubic control curve knots.')
-  const b: BSpline = { poles: e.pts.map((p) => [...p]), knots: [...knots], mults: knots.map((_, i) => i === 0 || i === knots.length - 1 ? 4 : 1) }
+  const b: BSpline = { poles: e.pts.map((p) => [...p]), knots: [...knots], mults: e.controlMults ? [...e.controlMults] : knots.map((_, i) => i === 0 || i === knots.length - 1 ? 4 : 1) }
+  if (e.closed) b.poles.push([...b.poles[0]])
   const poles: Bezier[] = [], spans: number[] = []
   for (let k = 0; k + 1 < knots.length; k++) {
     const h = knots[k + 1] - knots[k], at = (u: number) => bsplineAt(b, knots[k] + u * h) as Vec2
@@ -381,11 +389,12 @@ function controlCurve(e: SplineShape): FlatSplineFit {
     poles.push([p0, p1, p2, p3]); spans.push(h)
   }
   const points = [poles[0][0], ...poles.map((p) => p[3])]
+  if (e.closed) points.pop()
   const tangents = points.map((_, i): Vec2 => {
     const k = Math.min(i, poles.length - 1), a = poles[k][i === poles.length ? 2 : 0], b = poles[k][i === poles.length ? 3 : 1]
     return [3 * (b[0] - a[0]) / spans[k], 3 * (b[1] - a[1]) / spans[k]]
   })
-  const fit: FlatSplineFit = { kind: 'spline', points, tangents, fixed: points.map(() => false), closed: false, length: 0, sigma: 0, usedPoints: e.pts.length, beziers: { poles, spans } }
+  const fit: FlatSplineFit = { kind: 'spline', points, tangents, fixed: points.map(() => false), closed: Boolean(e.closed), length: 0, sigma: 0, usedPoints: e.pts.length, beziers: { poles, spans } }
   fit.length = arcLength(fit)
   return fit
 }

@@ -114,7 +114,7 @@ export type BuildStep =
   | { kind: 'extract'; id: number; name: string; primitive: Primitive; op: BodyOp; target?: number }
   | { kind: 'cutPlane'; id: number; name: string; body: number; plane: PlaneGeometry; keep: 1 | -1 }
   | { kind: 'mirror'; id: number; name: string; body: number; plane: PlaneGeometry | { face: FaceRef }; join: boolean }
-  | { kind: 'boolean'; id: number; name: string; op: BooleanOp; body: number; tool: number; keep?: boolean }
+  | { kind: 'boolean'; id: number; name: string; divideClosedCylinders?: boolean | 'export'; op: BooleanOp; body: number; tool: number; keep?: boolean }
   | { kind: 'draft'; id: number; name: string; body: number; neutral: PlaneGeometry | { face: FaceRef }; faces: FaceRef[]; facesWhere?: StoredPick<FaceRef>[]; angleRad: number; groups?: { faces: FaceRef[]; angleRad: number }[] }
   | { kind: 'moveFace'; id: number; name: string; body: number; faces: FaceRef[]; facesWhere?: StoredPick<FaceRef>[]; offset: number }
   | { kind: 'deleteFace'; id: number; name: string; body: number; faces: FaceRef[]; facesWhere?: StoredPick<FaceRef>[] }
@@ -124,7 +124,7 @@ export type BuildStep =
   | { kind: 'offsetBody'; id: number; name: string; body: number; distance: number; keep: boolean }
   /** A STEP file's bodies, by the key its text was handed to the builder
    *  under (Builder.addStepFiles). */
-  | { kind: 'import'; id: number; name: string; file: string; matrix?:number[] }
+  | { kind: 'import'; id: number; name: string; file: string; simplifyPolygonBoundaries?: boolean; restorePeriodicBands?: boolean; matrix?:number[] }
   /** Bodies carried by a rigid move, row-major 3 × 4 (move.ts) — or copies
    *  of them. */
   | { kind: 'moveBody'; id: number; name: string; bodies: number[]; matrix: number[]; copy: boolean }
@@ -157,7 +157,7 @@ export type BuildStep =
   /** An Extend Surface: a whole-patch sheet run on past its edges (core/extend.ts). */
   | ({ kind: 'extend'; id: number; name: string } & Pick<ExtendFeature, 'sheet' | 'offset' | 'type' | 'sides' | 'samples'>)
   | ({ kind: 'freeform'; id: number; name: string } & Pick<FreeformFeature, 'positions' | 'faces' | 'creases' | 'steps' | 'snap' | 'snapType' | 'refitTolerance' | 'ask' | 'snapRegion'>)
-  | { kind: 'trim'; mergeFaces?: boolean; groupFaces?: boolean; corrections?: { at: Vec3; keep: boolean }[]; removed?: { body: number; at: Vec3 }[]; id: number; name: string; bodies: number[]; primitives: TrimPrimitive[]; tolerance: number; overlap: number }
+  | { kind: 'trim'; sketch?: { id: number; frame: SectionFrame; pieces: LoopPiece[]; profiles: Profile[] }; singleOpenPath?: true; sewOnly?: boolean; mergeFaces?: boolean; groupFaces?: boolean; corrections?: { at: Vec3; keep: boolean }[]; removed?: { body: number; at: Vec3 }[]; id: number; name: string; bodies: number[]; primitives: TrimPrimitive[]; tolerance: number; overlap: number }
   /** A sketch placed on the part before the features on it are built: its
    *  face found again and its projected pieces taken again from what they
    *  were projected from, the sketch solved on them — see build.ts

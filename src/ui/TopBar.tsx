@@ -220,7 +220,7 @@ export function TopBar({
           .setError(
             isTextureFile(file.name)
               ? `${file.name} is part of a textured scan — open it together with its OBJ (select the OBJ, the .mtl and the image at once).`
-              : `Unsupported file type — use a .${PROJECT_EXTENSION} project, STL, PLY, OBJ, 3MF, STEP, PNG or JPEG.`,
+              : `Unsupported file type — use a .${PROJECT_EXTENSION} project, STL, PLY, OBJ, 3MF, STEP, ASC, PNG or JPEG.`,
           )
     }
     // Allow re-picking the same file.
@@ -256,8 +256,7 @@ export function TopBar({
         <div className="partchip file-info" title={fileName}>
           <b>{fileName}</b>
           <span>
-            {triangleCount.toLocaleString('en-US')} triangles ·{' '}
-            {vertexCount.toLocaleString('en-US')} vertices
+            {triangleCount ? `${triangleCount.toLocaleString('en-US')} triangles · ${vertexCount.toLocaleString('en-US')} vertices` : `${vertexCount.toLocaleString('en-US')} points`}
           </span>
         </div>
       )}

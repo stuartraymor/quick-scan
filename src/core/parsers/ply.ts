@@ -53,7 +53,7 @@ function readScalar(dv: DataView, off: number, type: string, little: boolean): n
   }
 }
 
-export function parsePLY(buffer: ArrayBuffer, onProgress?: (text: string) => void): ParsedMesh {
+export function parsePLY(buffer: ArrayBuffer, onProgress?: (text: string) => void, allowPointCloud = false): ParsedMesh {
   const bytes = new Uint8Array(buffer)
   // Locate "end_header" plus its newline in the raw bytes. The body offset
   // must not come from decoded text: a multi-byte character in a comment
@@ -91,8 +91,9 @@ export function parsePLY(buffer: ArrayBuffer, onProgress?: (text: string) => voi
   const vertexEl = elements.find((e) => e.name === 'vertex')
   const faceEl = elements.find((e) => e.name === 'face')
   if (!vertexEl) throw new Error('PLY file has no vertex element.')
-  if (!faceEl || faceEl.count === 0) {
-    throw new Error('This PLY contains no faces — point clouds are not supported yet.')
+  const pointCloud = !faceEl || faceEl.count === 0
+  if (pointCloud && !allowPointCloud) {
+    throw new Error('This PLY contains no faces. A reference mesh needs triangles.')
   }
 
   const little = format === 'binary_little_endian'
@@ -100,6 +101,7 @@ export function parsePLY(buffer: ArrayBuffer, onProgress?: (text: string) => voi
   const mesh = format === 'ascii'
     ? parseAsciiBody(bytes, bodyStart, elements, onProgress)
     : parseBinaryBody(buffer, bodyStart, elements, little, onProgress)
+  if (pointCloud) mesh.kind = 'points'
   if (keepWinding) mesh.keepWinding = true
   return mesh
 }

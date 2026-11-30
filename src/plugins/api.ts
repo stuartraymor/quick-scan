@@ -168,7 +168,22 @@ export interface ExplorerHistoryEntry {
   setVisible?: (on: boolean) => void
 }
 
+export interface RegistrationMesh {
+  positions: Float32Array
+  indices: Uint32Array
+}
+
+export interface RegistrationTarget {
+  id: string
+  name: string
+  kind: 'cad' | 'mesh'
+  version: unknown
+  read(): Promise<readonly RegistrationMesh[]>
+}
+
 export interface PluginRuntime {
+  sectionSketches?: import('../app/multipleSections').SectionSketchActions
+  registrationTargets?: readonly RegistrationTarget[]
   /** The current modeless tool window; changing its key reveals the controls. */
   toolContext?: { title: string; key: string; active: boolean }
   /** The workspace's grouped desktop ribbon actions. */
@@ -194,6 +209,15 @@ export interface PluginRuntime {
   explorerVisibility?: { values: readonly boolean[]; disabled: boolean; setVisible(on: boolean): void }
   /** Explicit view mask for core measured datums in the active workspace. */
   explorerCoreVisibility?: { on: boolean; set(on: boolean): void }
+  /** The workspace draws the reference planes itself (as planes that can be
+   *  clicked, say), reading the shared eyes in state/navigationViewStore;
+   *  the app's own sheets then stand down so no plane is drawn twice. */
+  referencePlanesOwned?: boolean
+  /** A row picked in Objects or History while a tool of this workspace is
+   *  waiting for a reference: the row's document-order key (core:element:3,
+   *  or a plugin's own). True when the tool took it for the box it had armed.
+   *  A pick it has no use for is left as a plain selection. */
+  explorerPick?: (key: string) => boolean
   /** Ways of measuring the plugin adds to Analysis → Measure, a button for
    *  each after the dialog's own (`plugin:<id>` modes). While one is chosen
    *  a click on the view is offered to `pick` and nothing else; a click it
@@ -251,13 +275,13 @@ export interface PluginRuntime {
   /** The workspace's colouring of the scan: one value per scan vertex, the
    *  buffer its colours are painted into, and the scale they are read
    *  through — or null for the bare surface. */
-  field?: { values: Float32Array; rgb: RefObject<Uint8Array | null>; scale: FieldScale } | null
+  field?: { colors?: Uint8Array; values: Float32Array; rgb: RefObject<Uint8Array | null>; scale: FieldScale } | null
   /** Changes whenever `field` is to be painted again — and only then: the
    *  paint is a pass over every vertex of the scan. */
   fieldVersion?: unknown
   /** The marking tools armed for the workspace, marking in `color`; with
    *  `gestures` false what is marked is only shown, the tools stood down. */
-  marking?: { color: string; gestures: boolean } | null
+  marking?: { color: string; gestures: boolean; selectWandFaces?: boolean } | null
   /** The measured elements and sections drawn on the part, as the datums
    *  the workspace works against — without their surface tints. */
   showsElements?: boolean

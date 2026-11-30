@@ -175,16 +175,17 @@ export function sketchesUsedBy(f: { kind: string; sketchId?: number | null; sket
 
 /** A revolve's pitch and hand as the feature keeps them: none for a plain
  *  revolve, the hand only when it is left. */
-export function coilOf(d: Pick<RevolveDraft, 'pitch' | 'leftHanded'>): { pitch?: number; leftHanded?: true } {
-  if (!d.pitch) return {}
+export function coilOf(d: Pick<RevolveDraft, 'pitch' | 'leftHanded' | 'reversed'>): { pitch?: number; leftHanded?: true; reversed?: true } {
+  if (!d.pitch) return d.reversed ? { reversed: true } : {}
   return d.leftHanded ? { pitch: d.pitch, leftHanded: true } : { pitch: d.pitch }
 }
 
 /** A revolve without its pitch and hand, for the box's to take their place. */
-export function withoutCoil<F extends { pitch?: number; leftHanded?: boolean }>(f: F): Omit<F, 'pitch' | 'leftHanded'> {
-  const { pitch: _pitch, leftHanded: _hand, ...rest } = f
+export function withoutCoil<F extends { pitch?: number; leftHanded?: boolean; reversed?: boolean }>(f: F): Omit<F, 'pitch' | 'leftHanded' | 'reversed'> {
+  const { pitch: _pitch, leftHanded: _hand, reversed: _way, ...rest } = f
   void _pitch
   void _hand
+  void _way
   return rest
 }
 
@@ -260,12 +261,12 @@ function generatedSurface(feature?: Feature): boolean {
   return feature?.kind === 'freeform' && feature.autoFreeform === true
 }
 
-/** In an Auto Freeform comparison the scan and skin both write depth, so
- * the scan is visible where it lies outside the fitted surface. */
-export function defaultScanTransparency(s: Pick<ReState, 'bodies' | 'bodiesHidden' | 'features'>): boolean {
-  if (s.bodiesHidden || !s.bodies.length) return false
-  const generated = new Set(s.features.filter(generatedSurface).map(f => f.id))
-  return s.bodies.some(b => b.visible && !generated.has(bodyMaker(b.id)))
+/** Whether the scan is see-through unless asked otherwise. It is not: the
+ *  scan and every body modelled on it are both solid and both write depth,
+ *  so each shows where it stands proud of the other, as QUICKSURFACE draws
+ *  them. Transparent stays a choice in the Scan key's menu. */
+export function defaultScanTransparency(_s: Pick<ReState, 'bodies' | 'bodiesHidden' | 'features'>): boolean {
+  return false
 }
 
 /** The bodies named as a CAD body list names them — Solid 1, Solid 2 for

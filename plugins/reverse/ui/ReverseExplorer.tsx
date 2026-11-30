@@ -3,17 +3,15 @@
 // Menus, rename, delete confirmation, isolation and the dependency card are
 // the document browser's (src/state/explorerStore, src/ui/ExplorerMenu), so
 // sketches, features and bodies behave as measured elements do.
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { Icon } from '../../../src/ui/icons'
 import { useShell } from '../../../src/state/shellStore'
 import { useMeasureTool } from '../../../src/state/measureToolStore'
-import { commandRunning, pluginBusy, useCommandActivity, watchSession } from '../../../src/commands/activity'
-import { sessionBusy } from '../../../src/commands/host'
 import { useStore } from '../../../src/state/store'
-import { useDeviation } from '../../../src/state/deviationStore'
+import { panelAllows, panelRefuses, usePanelAccess, type PanelAccess } from '../../../src/state/panelAccess'
 import { bodyMaker, builtOn, dependentsOf, type Feature } from '../core/features'
-import { bodyColor, openFeatureEditor, reEditorOpen, selectionItems, useReverse } from '../state/reStore'
+import { bodyColor, editingFeatureId, openFeatureEditor, reEditorOpen, selectionItems, useReverse } from '../state/reStore'
 import { FEATURE_ICONS } from './featureReading'
 import { KeyIcon } from './reIcons'
 import { folderPathText } from './BodyList'
@@ -25,54 +23,43 @@ import { hideAllBut, useExplorer } from '../../../src/state/explorerStore'
 import { ExplorerMenu, ExplorerProperties, explorerMenuAt, pickColor, type ExplorerMenuAt, type ExplorerMenuItem, type PropertyRow } from '../../../src/ui/ExplorerMenu'
 import { boundLength } from '../../../src/app/useUnits'
 import { usePrefs } from '../../../src/state/prefsStore'
+import { createPlaneFromSketch } from '../app/reConstruct'
 
-const treeWorking = () => Boolean(sessionBusy()) || commandRunning()
-// Imports also own a non-store lifetime token. Read that at action time;
-// reactive disabled states use the stores registered by each plugin.
-const observedTreeWorking = () => Boolean(pluginBusy()) || commandRunning()
-const subscribeTreeWork = (listener: () => void) => watchSession(listener, [useStore, useReverse, useShell, useDeviation, useCommandActivity])
-const coreDialogOpen = () => {
-  const state = useStore.getState()
-  return Boolean(state.draft || state.sectionDraft || state.dimDraft || state.alignDraft || useShell.getState().extractOpen)
+// What a row may do now is the panels' one answer (src/state/panelAccess):
+// selecting and reading always, showing and hiding in any tool, renaming
+// once nothing is computed, and only what an open tool stands on — edit,
+// delete, a new feature from a row — refused while one is open, by name.
+function useExplorerAccess() {
+  return { state: useReverse(), access: usePanelAccess() }
 }
 
-function useExplorerLocked() {
-  const busy = useStore((s) => s.busy)
-  const picking = useDeviation((s) => s.picking)
-  const state = useReverse()
-  const coreEditor = useStore(s => Boolean(s.draft || s.sectionDraft || s.dimDraft || s.alignDraft))
-  const extracting = useShell(s => s.extractOpen)
-  const sessionWorking = useSyncExternalStore(subscribeTreeWork, observedTreeWorking, () => false)
-  const working = sessionWorking || busy || picking || coreEditor || extracting || state.building || state.playback !== null
-  const editing = reEditorOpen(state)
-  return { state, locked: working || editing, visibilityLocked: working || (editing && !state.sketchDraft) }
-}
+/** A menu item's gate: greyed when its kind of operation is refused (or for
+ *  the item's own reason), with the refusal as its tip. */
+const off = (access: PanelAccess, operation: 'display' | 'annotate' | 'structure', other = false, title?: string) =>
+  ({ disabled: other || access[operation] !== null, title: access[operation] ?? title })
+const menuNote = (access: PanelAccess) => access.structure ?? access.annotate ?? access.display
 
-function objectsLockedNow(): boolean {
-  const state = useReverse.getState()
-  return treeWorking() || coreDialogOpen() || useStore.getState().busy || useDeviation.getState().picking || state.building || state.playback !== null || reEditorOpen(state)
-}
 const rolledNow = () => useDocumentOrder.getState().rollbackAt !== null
 const featureKey = (id: number) => `reverse:feature:${id}`
 
 function setSketchVisibility(ids: readonly number[], on: boolean): void {
-  if (objectsLockedNow() && !canInspectReferences()) return
+  if (!panelAllows('display')) return
   historyAction(`${on ? 'show' : 'hide'} sketches`, () => {
     const state = useReverse.getState()
     for (const f of state.features) if (f.kind === 'sketch' && ids.includes(f.id) && f.visible !== on) state.toggleFeatureVisible(f.id)
   })
 }
 
-/** Reference display and selection remain available while drawing or measuring. */
+/** While drawing or measuring, a hidden reference picked in the tree is
+ *  shown: the pick is for something to snap or measure to. */
 function canInspectReferences(): boolean {
   const state = useReverse.getState()
   const inspecting = Boolean(state.sketchDraft) || (useMeasureTool.getState().open && !reEditorOpen(state))
-  return inspecting && !treeWorking() && !coreDialogOpen() && !useStore.getState().busy &&
-    !useDeviation.getState().picking && !state.building && state.playback === null
+  return inspecting && panelAllows('display')
 }
 
 function setBodyVisibility(ids: readonly number[], on: boolean): void {
-  if (!ids.length || (objectsLockedNow() && !canInspectReferences())) return
+  if (!ids.length || !panelAllows('display')) return
   historyAction(`${on ? 'show' : 'hide'} bodies`, () => {
     const state = useReverse.getState()
     if (on) {
@@ -102,13 +89,13 @@ function sketchOf(feature: Feature | undefined): number | null {
 
 /** Public document-browser contribution, with the plugin owning its masks. */
 export function useReverseExplorerVisibility(): NonNullable<PluginRuntime['explorerVisibility']> {
-  const { state, locked } = useExplorerLocked()
+  const { state, access } = useExplorerAccess()
   const sketches = state.features.filter(f => f.kind === 'sketch')
   return {
     values: [...sketches.map(f => f.visible), ...state.bodies.map(body => body.visible && !state.bodiesHidden)],
-    disabled: locked,
+    disabled: access.display !== null,
     setVisible: on => {
-      if (objectsLockedNow()) return
+      if (!panelAllows('display')) return
       historyAction(`${on ? 'show' : 'hide'} CAD objects`, () => {
         const current = useReverse.getState()
         setSketchVisibility(current.features.filter(f => f.kind === 'sketch').map(f => f.id), on)
@@ -123,13 +110,13 @@ export function useReverseExplorerVisibility(): NonNullable<PluginRuntime['explo
 const useTreeSelection = create<{ id: number | null }>(() => ({ id: null }))
 
 function editFromTree(id: number) {
-  if (treeWorking() || coreDialogOpen() || rolledNow()) return
+  if (rolledNow() || panelRefuses('structure')) return
   useShell.getState().setWorkspace('reverse')
   openFeatureEditor(id)
 }
 
 function startFromSketch(kind: 'extrude' | 'revolve', id: number) {
-  if (objectsLockedNow() || rolledNow()) return
+  if (rolledNow() || panelRefuses('structure')) return
   useShell.getState().setWorkspace('reverse')
   const state = useReverse.getState()
   if (kind === 'extrude') state.startExtrude(id)
@@ -180,12 +167,12 @@ function bodyProperties(id: number): PropertyRow[] {
 }
 
 /** "-> Disable All Next" / "<- Enable To Here" for a History row. */
-function boundaryItems(key: string, locked: boolean): ExplorerMenuItem[] {
+function boundaryItems(key: string, access: PanelAccess): ExplorerMenuItem[] {
   const s = useDocumentOrder.getState()
   const at = s.keys.indexOf(key)
   const rolled = s.rollbackAt !== null && at >= s.rollbackAt
-  if (rolled) return [{ label: '<- Enable To Here', testId: 'explorer-enable-to-here', disabled: locked, onSelect: () => { if (!objectsLockedNow()) endOfModelAfter(key) } }]
-  return canDisableAllNext(key) ? [{ label: '-> Disable All Next', testId: 'explorer-disable-all-next', disabled: locked, onSelect: () => { if (!objectsLockedNow()) endOfModelAfter(key) } }] : []
+  if (rolled) return [{ label: '<- Enable To Here', testId: 'explorer-enable-to-here', ...off(access, 'structure'), onSelect: () => { if (!panelRefuses('structure')) endOfModelAfter(key) } }]
+  return canDisableAllNext(key) ? [{ label: '-> Disable All Next', testId: 'explorer-disable-all-next', ...off(access, 'structure'), onSelect: () => { if (!panelRefuses('structure')) endOfModelAfter(key) } }] : []
 }
 
 function InlineRename({ value, label, onDone }: { value: string; label: string; onDone: (text: string | null) => void }) {
@@ -205,7 +192,7 @@ function InlineRename({ value, label, onDone }: { value: string; label: string; 
 
 function renameFeature(id: number, text: string | null) {
   useExplorer.getState().setRenaming(null)
-  if (text === null || objectsLockedNow()) return
+  if (text === null || panelRefuses('annotate')) return
   const clean = text.trim()
   if (!clean) return
   if (!useReverse.getState().renameFeature(id, clean)) {
@@ -216,7 +203,7 @@ function renameFeature(id: number, text: string | null) {
 
 function renameBody(id: number, text: string | null) {
   useExplorer.getState().setRenaming(null)
-  if (text === null || objectsLockedNow()) return
+  if (text === null || panelRefuses('annotate')) return
   const clean = text.trim()
   const state = useReverse.getState()
   const body = state.bodies.find(b => b.id === id)
@@ -231,15 +218,17 @@ function recolorBodies(ids: readonly number[]) {
   const state = useReverse.getState()
   const first = state.bodies.find(b => ids.includes(b.id))
   pickColor(first?.color ?? (first ? bodyColor(first.id) : null), hex => {
-    if (objectsLockedNow()) return
+    if (panelRefuses('display')) return
     historyAction('Change color', () => { for (const id of ids) useReverse.getState().setBodyStyle(id, { color: hex }) })
   })
 }
 
-function FeatureTreeRow({ feature, locked, rolled = false, location, outputs = [], outputValues = [], parents = [], labelOf }: { feature: Feature; locked: boolean; rolled?: boolean; location: 'object' | 'history'; outputs?: readonly number[]; outputValues?: readonly boolean[]; parents?: readonly string[]; labelOf: (key: string) => string }) {
-  const measuring=useMeasureTool(s=>s.open)
-  const drafting = useReverse(s => Boolean(s.sketchDraft))
-  const presentationLocked = locked && !((measuring || drafting) && canInspectReferences() && (feature.kind === 'sketch' || outputs.length > 0))
+function FeatureTreeRow({ feature, access, rolled = false, location, outputs = [], outputValues = [], parents = [], labelOf }: { feature: Feature; access: PanelAccess; rolled?: boolean; location: 'object' | 'history'; outputs?: readonly number[]; outputValues?: readonly boolean[]; parents?: readonly string[]; labelOf: (key: string) => string }) {
+  const displayOff = access.display !== null
+  // The feature open in its editor carries its name there: a rename from
+  // the tree would be overwritten when the editor is confirmed.
+  const beingEdited = useReverse(s => editingFeatureId(s) === feature.id)
+  const editedTitle = beingEdited ? `${feature.name} is open in its editor: finish or cancel it first.` : undefined
   const selected = useTreeSelection(s => s.id === feature.id)
   const rolledDocument = useDocumentOrder(s => s.rollbackAt !== null)
   const renameKey = `${featureKey(feature.id)}@${location}`
@@ -261,62 +250,72 @@ function FeatureTreeRow({ feature, locked, rolled = false, location, outputs = [
   }
   const edit = () => {
     setMenu(null)
-    if (!locked && !rolled && !feature.suppressed) editFromTree(feature.id)
+    if (!rolled && !feature.suppressed) editFromTree(feature.id)
   }
   const requestDelete = () => {
     setMenu(null)
-    if (locked || treeWorking() || coreDialogOpen()) return
+    if (panelRefuses('structure')) return
     select()
     useExplorer.getState().requestDelete([key])
   }
-  const startRename = () => { if (!locked) { select(); useExplorer.getState().setRenaming(renameKey) } }
+  const startRename = () => {
+    if (beingEdited) { useStore.getState().setStatus(editedTitle!); return }
+    if (!panelRefuses('annotate')) { select(); useExplorer.getState().setRenaming(renameKey) }
+  }
   const setShown = (on: boolean) => sketch ? setSketchVisibility([feature.id], on) : setBodyVisibility(outputs, on)
   const items: (ExplorerMenuItem | false)[] = [
-    { label: 'Edit ...', testId: 'explorer-feature-edit', disabled: rolled || feature.suppressed || rolledDocument, onSelect: edit },
-    editSketch !== null && { label: 'Edit Sketch ...', testId: 'explorer-feature-edit-sketch', disabled: rolledDocument, onSelect: () => editFromTree(editSketch) },
-    { label: 'Hide All But This', testId: 'explorer-hide-all-but', disabled: rolled || (!sketch && outputs.length === 0), onSelect: () => hideAllBut(() => setShown(true)) },
-    { label: shown ? 'Hide' : 'Show', testId: 'explorer-feature-visibility', disabled: rolled || (!sketch && outputs.length === 0), onSelect: () => setShown(!shown) },
+    { label: 'Edit ...', testId: 'explorer-feature-edit', ...off(access, 'structure', rolled || feature.suppressed || rolledDocument), onSelect: edit },
+    sketch && { label: 'Edit Sketch Plane ...', testId: 'explorer-feature-edit-plane', ...off(access, 'structure', rolled || feature.suppressed || rolledDocument), onSelect: () => {
+      edit()
+      useReverse.setState(s => s.sketchDraft?.featureId === feature.id ? { sketchDraft: { ...s.sketchDraft, placing: true } } : {})
+    } },
+    editSketch !== null && { label: 'Edit Sketch ...', testId: 'explorer-feature-edit-sketch', ...off(access, 'structure', rolledDocument), onSelect: () => editFromTree(editSketch) },
+    { label: 'Hide All But This', testId: 'explorer-hide-all-but', ...off(access, 'display', rolled || (!sketch && outputs.length === 0)), onSelect: () => hideAllBut(() => setShown(true)) },
+    { label: shown ? 'Hide' : 'Show', testId: 'explorer-feature-visibility', ...off(access, 'display', rolled || (!sketch && outputs.length === 0)), onSelect: () => setShown(!shown) },
     sketch && 'separator',
-    sketch && { label: 'Extrude ...', testId: 'explorer-sketch-extrude', disabled: rolled || rolledDocument, onSelect: () => startFromSketch('extrude', feature.id) },
-    sketch && { label: 'Revolve ...', testId: 'explorer-sketch-revolve', disabled: rolled || rolledDocument, onSelect: () => startFromSketch('revolve', feature.id) },
+    sketch && { label: 'Extrude ...', testId: 'explorer-sketch-extrude', ...off(access, 'structure', rolled || rolledDocument), onSelect: () => startFromSketch('extrude', feature.id) },
+    sketch && { label: 'Revolve ...', testId: 'explorer-sketch-revolve', ...off(access, 'structure', rolled || rolledDocument), onSelect: () => startFromSketch('revolve', feature.id) },
+    sketch && { label: 'Plane from 2D sketch', testId: 'explorer-sketch-construct-plane', ...off(access, 'structure', rolled || feature.suppressed || rolledDocument), onSelect: () => {
+      if (!panelRefuses('structure')) createPlaneFromSketch(feature.id)
+    } },
     'separator',
-    { label: 'Rename ...', shortcut: 'F2', testId: 'explorer-feature-rename', onSelect: startRename },
-    sketch && { label: 'Duplicate', testId: 'explorer-sketch-duplicate', disabled: rolled || rolledDocument, onSelect: () => {
+    { label: 'Rename ...', shortcut: 'F2', testId: 'explorer-feature-rename', ...off(access, 'annotate', beingEdited, editedTitle), onSelect: startRename },
+    sketch && { label: 'Duplicate', testId: 'explorer-sketch-duplicate', ...off(access, 'structure', rolled || rolledDocument), onSelect: () => {
       setMenu(null)
-      if (locked || objectsLockedNow() || rolledNow()) return
+      if (rolledNow() || panelRefuses('structure')) return
       let made: number | null = null
       historyAction('Duplicate sketch', () => { made = useReverse.getState().duplicateSketch(feature.id) })
       if (made !== null) { useTreeSelection.setState({ id: made }); useExplorer.getState().setFocus(featureKey(made)) }
     } },
-    ...(location === 'history' ? boundaryItems(key, locked) : []),
+    ...(location === 'history' ? boundaryItems(key, access) : []),
     'separator',
-    { label: 'Delete ...', danger: true, testId: 'explorer-delete', disabled: rolledDocument, onSelect: requestDelete },
+    { label: 'Delete ...', danger: true, testId: 'explorer-delete', ...off(access, 'structure', rolledDocument), onSelect: requestDelete },
     { label: 'Properties ...', testId: 'explorer-feature-properties', onSelect: () => setProperties(featureProperties(feature, parents, labelOf)) },
   ]
-  return <div className={`explorer-row${selected ? ' selected' : ''}${rolled ? ' is-rolled' : ''}${failed ? ' is-failed' : ''}`} data-test={`explorer-${location}-row-${feature.id}`}
+  return <div className={`explorer-row${selected ? ' selected' : ''}${rolled ? ' is-rolled' : ''}${failed ? ' is-failed' : ''}${beingEdited ? ' is-editing' : ''}`} data-test={`explorer-${location}-row-${feature.id}`}
     onKeyDown={event => {
       if (renaming) return
+      // The panel's own keys never go on to the open tool.
       if (event.key === 'F2') { event.preventDefault(); event.stopPropagation(); startRename(); return }
-      if (event.key !== 'Delete' || locked) return
+      if (event.key !== 'Delete') return
       event.preventDefault()
       event.stopPropagation()
       requestDelete()
     }}
     onContextMenu={event => {
       event.preventDefault()
-      if (locked) return
       select()
       setMenu(explorerMenuAt(event, 13))
     }}>
-    {sketch && <ExplorerCheckbox values={[feature.visible && !rolled]} label={`${feature.name} visibility`} disabled={presentationLocked || rolled} onSet={on => setSketchVisibility([feature.id], on)} />}
-    {!sketch && location === 'history' && <ExplorerCheckbox values={outputValues} label={`${feature.name} output visibility`} disabled={presentationLocked || rolled} onSet={on => setBodyVisibility(outputs, on)} />}
-    {renaming ? <InlineRename value={feature.name} label={feature.name} onDone={text => renameFeature(feature.id, text)} /> : <button type="button" className="explorer-item" disabled={presentationLocked} data-test={`explorer-${location}-feature-${feature.id}`}
+    {sketch && <ExplorerCheckbox values={[feature.visible && !rolled]} label={`${feature.name} visibility`} disabled={displayOff || rolled} onSet={on => setSketchVisibility([feature.id], on)} />}
+    {!sketch && location === 'history' && <ExplorerCheckbox values={outputValues} label={`${feature.name} output visibility`} disabled={displayOff || rolled} onSet={on => setBodyVisibility(outputs, on)} />}
+    {renaming ? <InlineRename value={feature.name} label={feature.name} onDone={text => renameFeature(feature.id, text)} /> : <button type="button" className="explorer-item" data-test={`explorer-${location}-feature-${feature.id}`}
       aria-pressed={selected} onClick={select} onDoubleClick={edit}
       title={rolled ? 'Below End of Model. Right-click → Enable To Here to bring it back.' : failed ? `${feature.name} failed: ${failed}` : `${feature.name} · right-click for actions, double-click to edit, F2 to rename`}>
       <span className="explorer-icon"><KeyIcon name={FEATURE_ICONS[feature.kind]} size={16} /></span>
-      <span>{feature.name}</span>{failed && <span className="explorer-failed" aria-label="Failed" data-test="explorer-feature-failed">⚠</span>}<small>{rolled ? 'rolled back' : feature.suppressed ? 'suppressed' : feature.kind}</small>
+      <span>{feature.name}</span>{failed && <span className="explorer-failed" aria-label="Failed" data-test="explorer-feature-failed">⚠</span>}<small className={beingEdited ? 'explorer-editing' : undefined}>{rolled ? 'rolled back' : beingEdited ? 'editing' : feature.suppressed ? 'suppressed' : feature.kind}</small>
     </button>}
-    {menu && !locked && <ExplorerMenu at={menu} head={feature.name} items={items} onClose={() => setMenu(null)} testId="explorer-feature-menu" />}
+    {menu && <ExplorerMenu at={menu} head={feature.name} items={items} onClose={() => setMenu(null)} note={menuNote(access)} testId="explorer-feature-menu" />}
     {properties && <ExplorerProperties title={feature.name} rows={properties} onClose={() => setProperties(null)} />}
   </div>
 }
@@ -324,13 +323,14 @@ function FeatureTreeRow({ feature, locked, rolled = false, location, outputs = [
 type BodyMenu = { at: ExplorerMenuAt; kind: 'body' } | { at: ExplorerMenuAt; kind: 'group'; label: 'Surfaces' | 'Solids'; ids: number[] } | { at: ExplorerMenuAt; kind: 'sketches' }
 
 export function ReverseObjects() {
-  const { state, locked, visibilityLocked } = useExplorerLocked()
+  const { state, access } = useExplorerAccess()
+  const displayOff = access.display !== null
   const fileName = useStore(s => s.fileName)
   const rolledDocument = useDocumentOrder(s => s.rollbackAt !== null)
   const renaming = useExplorer(s => s.renaming)
   const [menu, setMenu] = useState<BodyMenu | null>(null)
   const [properties, setProperties] = useState<{ title: string; rows: PropertyRow[] } | null>(null)
-  useEffect(() => { setMenu(null) }, [fileName, locked])
+  useEffect(() => { setMenu(null) }, [fileName])
   useEffect(() => { useTreeSelection.setState({ id: null }) }, [fileName])
   useEffect(() => {
     const id = useTreeSelection.getState().id
@@ -355,14 +355,14 @@ export function ReverseObjects() {
   const canMerge = mergeIds.length >= 2 && mergeIds.length === picked.length && picked.every(id => state.bodies.some(body => body.id === id))
     && mergeIds.every(id => state.features.some(feature => feature.id === id && feature.kind === 'freeform' && !feature.suppressed))
   const merge = () => {
-    if (objectsLockedNow() || rolledNow()) return
+    if (rolledNow() || panelRefuses('structure')) return
     const current = useReverse.getState()
     try { current.mergeFreeforms(current.listSelection.bodies.map(bodyMaker)) }
     catch (error) { useStore.getState().setError(error instanceof Error ? error.message : String(error)) }
   }
   const labelOf = (key: string) => { const m = /^reverse:feature:(\d+)$/.exec(key); return m ? featureLabel(Number(m[1])) : key }
   const deleteBodies = (ids: readonly number[]) => {
-    if (locked || treeWorking() || coreDialogOpen()) return
+    if (panelRefuses('structure')) return
     useExplorer.getState().requestDelete([...new Set(ids.map(id => featureKey(bodyMaker(id))))])
   }
   const bodyItems = (): (ExplorerMenuItem | false | undefined)[] => {
@@ -371,35 +371,35 @@ export function ReverseObjects() {
     const editSketch = sketchOf(maker)
     const shown = picked.every(id => state.bodies.find(b => b.id === id)?.visible) && !state.bodiesHidden
     return [
-      one && { label: 'Edit ...', testId: 'explorer-body-edit', disabled: rolledDocument || !maker || maker.suppressed, onSelect: () => editFromTree(bodyMaker(one.id)) },
-      one && editSketch !== null && { label: 'Edit Sketch ...', testId: 'explorer-body-edit-sketch', disabled: rolledDocument, onSelect: () => editFromTree(editSketch) },
-      { label: 'Hide All But This', testId: 'explorer-hide-all-but', onSelect: () => hideAllBut(() => setBodyVisibility(picked, true), picked.length > 1 ? 'Hide all but these' : 'Hide all but this') },
-      { label: shown ? 'Hide' : 'Show', testId: 'explorer-body-visibility', onSelect: () => setBodyVisibility(picked, !shown) },
+      one && { label: 'Edit ...', testId: 'explorer-body-edit', ...off(access, 'structure', rolledDocument || !maker || maker.suppressed), onSelect: () => editFromTree(bodyMaker(one.id)) },
+      one && editSketch !== null && { label: 'Edit Sketch ...', testId: 'explorer-body-edit-sketch', ...off(access, 'structure', rolledDocument), onSelect: () => editFromTree(editSketch) },
+      { label: 'Hide All But This', testId: 'explorer-hide-all-but', ...off(access, 'display'), onSelect: () => hideAllBut(() => setBodyVisibility(picked, true), picked.length > 1 ? 'Hide all but these' : 'Hide all but this') },
+      { label: shown ? 'Hide' : 'Show', testId: 'explorer-body-visibility', ...off(access, 'display'), onSelect: () => setBodyVisibility(picked, !shown) },
       'separator',
-      { label: 'Color ...', testId: 'explorer-body-color', onSelect: () => recolorBodies(picked) },
-      { label: 'Set Default Color', testId: 'explorer-body-default-color', disabled: !picked.some(id => state.bodyStyles[id]?.color), onSelect: () => { if (!objectsLockedNow()) historyAction('Set default color', () => { for (const id of picked) useReverse.getState().setBodyStyle(id, { color: null }) }) } },
-      { label: 'Transparent', testId: 'explorer-body-transparent', checked: picked.length > 0 && picked.every(id => state.bodyStyles[id]?.transparent), title: picked.length > 1 ? 'See through these bodies' : 'See through this body', onSelect: () => {
-        if (objectsLockedNow()) return
+      { label: 'Color ...', testId: 'explorer-body-color', ...off(access, 'display'), onSelect: () => recolorBodies(picked) },
+      { label: 'Set Default Color', testId: 'explorer-body-default-color', ...off(access, 'display', !picked.some(id => state.bodyStyles[id]?.color)), onSelect: () => { if (!panelRefuses('display')) historyAction('Set default color', () => { for (const id of picked) useReverse.getState().setBodyStyle(id, { color: null }) }) } },
+      { label: 'Transparent', testId: 'explorer-body-transparent', checked: picked.length > 0 && picked.every(id => state.bodyStyles[id]?.transparent), ...off(access, 'display', false, picked.length > 1 ? 'See through these bodies' : 'See through this body'), onSelect: () => {
+        if (panelRefuses('display')) return
         const on = !picked.every(id => useReverse.getState().bodyStyles[id]?.transparent)
         historyAction(on ? 'Transparent' : 'Opaque', () => { for (const id of picked) useReverse.getState().setBodyStyle(id, { transparent: on || null }) })
       } },
       'separator',
-      one && { label: 'Rename ...', shortcut: 'F2', testId: 'explorer-body-rename', onSelect: () => useExplorer.getState().setRenaming(`reverse:body:${one.id}`) },
-      picked.length > 1 && { label: 'Merge', testId: 'explorer-merge-freeform', disabled: !canMerge || rolledDocument, title: 'Combine selected Freeform objects into one editable control mesh', onSelect: merge },
+      one && { label: 'Rename ...', shortcut: 'F2', testId: 'explorer-body-rename', ...off(access, 'annotate'), onSelect: () => { if (!panelRefuses('annotate')) useExplorer.getState().setRenaming(`reverse:body:${one.id}`) } },
+      picked.length > 1 && { label: 'Merge', testId: 'explorer-merge-freeform', ...off(access, 'structure', !canMerge || rolledDocument, 'Combine selected Freeform objects into one editable control mesh'), onSelect: merge },
       'separator',
-      { label: 'Delete ...', danger: true, testId: 'explorer-body-delete', disabled: rolledDocument, onSelect: () => deleteBodies(picked) },
+      { label: 'Delete ...', danger: true, testId: 'explorer-body-delete', ...off(access, 'structure', rolledDocument), onSelect: () => deleteBodies(picked) },
       one && { label: 'Properties ...', testId: 'explorer-body-properties', onSelect: () => setProperties({ title: one.name, rows: bodyProperties(one.id) }) },
     ]
   }
   const groupItems = (label: string, ids: number[]): ExplorerMenuItem[] => [
-    { label: 'Show All', testId: 'explorer-group-show', onSelect: () => setBodyVisibility(ids, true) },
-    { label: 'Hide All', testId: 'explorer-group-hide', onSelect: () => setBodyVisibility(ids, false) },
+    { label: 'Show All', testId: 'explorer-group-show', ...off(access, 'display'), onSelect: () => setBodyVisibility(ids, true) },
+    { label: 'Hide All', testId: 'explorer-group-hide', ...off(access, 'display'), onSelect: () => setBodyVisibility(ids, false) },
     'separator',
-    { label: 'Color ...', testId: 'explorer-group-color', onSelect: () => recolorBodies(ids) },
-    { label: 'Set Default Color', testId: 'explorer-group-default-color', disabled: !ids.some(id => state.bodyStyles[id]?.color), onSelect: () => { if (!objectsLockedNow()) historyAction('Set default color', () => { for (const id of ids) useReverse.getState().setBodyStyle(id, { color: null }) }) } },
-    { label: 'Transparent', testId: 'explorer-group-transparent', checked: state.bodiesSeeThrough, title: 'See through every CAD body', onSelect: () => useReverse.getState().setBodiesSeeThrough(!useReverse.getState().bodiesSeeThrough) },
+    { label: 'Color ...', testId: 'explorer-group-color', ...off(access, 'display'), onSelect: () => recolorBodies(ids) },
+    { label: 'Set Default Color', testId: 'explorer-group-default-color', ...off(access, 'display', !ids.some(id => state.bodyStyles[id]?.color)), onSelect: () => { if (!panelRefuses('display')) historyAction('Set default color', () => { for (const id of ids) useReverse.getState().setBodyStyle(id, { color: null }) }) } },
+    { label: 'Transparent', testId: 'explorer-group-transparent', checked: state.bodiesSeeThrough, ...off(access, 'display', false, 'See through every CAD body'), onSelect: () => { if (!panelRefuses('display')) useReverse.getState().setBodiesSeeThrough(!useReverse.getState().bodiesSeeThrough) } },
     'separator',
-    { label: 'Delete ...', danger: true, testId: 'explorer-group-delete', disabled: rolledDocument || ids.length === 0, title: `Delete every body in ${label} (the features that make them)`, onSelect: () => deleteBodies(ids) },
+    { label: 'Delete ...', danger: true, testId: 'explorer-group-delete', ...off(access, 'structure', rolledDocument || ids.length === 0, `Delete every body in ${label} (the features that make them)`), onSelect: () => deleteBodies(ids) },
   ]
   const sketches = state.features.filter(f => f.kind === 'sketch')
   const partShown = !state.bodiesHidden && (!state.sketchDraft || state.sketchModelShown)
@@ -416,8 +416,8 @@ export function ReverseObjects() {
     useExplorer.getState().setFocus(featureKey(bodyMaker(id)))
   }
   return <>
-  {(['Surfaces', 'Solids'] as const).map(label => { const bodies = state.bodies.filter(body => Boolean(body.surface) === (label === 'Surfaces')); return <ExplorerGroup key={label} label={label} values={bodies.map(body => body.visible && partShown)} disabled={visibilityLocked} onSet={on => setBodyVisibility(bodies.map(body => body.id), on)} testId={`explorer-${label.toLowerCase()}`}
-    onContextMenu={event => { if (!locked) setMenu({ kind: 'group', at: explorerMenuAt(event, 7), label, ids: bodies.map(b => b.id) }) }}>
+  {(['Surfaces', 'Solids'] as const).map(label => { const bodies = state.bodies.filter(body => Boolean(body.surface) === (label === 'Surfaces')); return <ExplorerGroup key={label} label={label} values={bodies.map(body => body.visible && partShown)} disabled={displayOff} onSet={on => setBodyVisibility(bodies.map(body => body.id), on)} testId={`explorer-${label.toLowerCase()}`}
+    onContextMenu={event => setMenu({ kind: 'group', at: explorerMenuAt(event, 7), label, ids: bodies.map(b => b.id) })}>
       {bodies.map(body => {
         const index = state.bodies.findIndex(item => item.id === body.id)
         const folder = state.bodyFolders.find((f) => f.bodies.includes(body.id))
@@ -425,7 +425,6 @@ export function ReverseObjects() {
         return <div key={body.id} className={`explorer-row${rowPicked(body.id) ? ' selected' : ''}`} data-test={`explorer-body-row-${body.id}`}
           onContextMenu={event => {
             event.preventDefault()
-            if (locked) return
             // Opening actions for one of the selected objects retains the group.
             if (!picked.includes(body.id)) state.setListSelection({ bodies: [body.id], folders: [] })
             useExplorer.getState().setFocus(featureKey(bodyMaker(body.id)))
@@ -434,31 +433,33 @@ export function ReverseObjects() {
           onKeyDown={event => {
             if (renaming) return
             const now = useReverse.getState().listSelection.bodies
-            if (event.key === 'F2' && !locked && now.length === 1) { event.preventDefault(); event.stopPropagation(); useExplorer.getState().setRenaming(`reverse:body:${now[0]}`) }
-            if (event.key === 'Delete' && !locked && now.length > 0) { event.preventDefault(); event.stopPropagation(); deleteBodies(now) }
+            // The panel's own keys never go on to the open tool.
+            if (event.key === 'F2' || event.key === 'Delete') event.stopPropagation()
+            if (event.key === 'F2' && now.length === 1) { event.preventDefault(); if (!panelRefuses('annotate')) useExplorer.getState().setRenaming(`reverse:body:${now[0]}`) }
+            if (event.key === 'Delete' && now.length > 0) { event.preventDefault(); deleteBodies(now) }
           }}
           onMouseEnter={() => state.setBodyHover({ ids: [body.id], from: 'list' })}
           onMouseLeave={() => { if (useReverse.getState().bodyHover?.from === 'list') useReverse.getState().setBodyHover(null) }}>
-          <ExplorerCheckbox values={[body.visible && partShown]} label={`${body.name} visibility`} disabled={visibilityLocked} onSet={on => setBodyVisibility([body.id], on)} />
-          {renaming === `reverse:body:${body.id}` ? <InlineRename value={body.name} label={body.name} onDone={text => renameBody(body.id, text)} /> : <button type="button" className="explorer-item" disabled={visibilityLocked} data-test={`explorer-body-${body.id}`} aria-pressed={rowPicked(body.id)}
+          <ExplorerCheckbox values={[body.visible && partShown]} label={`${body.name} visibility`} disabled={displayOff} onSet={on => setBodyVisibility([body.id], on)} />
+          {renaming === `reverse:body:${body.id}` ? <InlineRename value={body.name} label={body.name} onDone={text => renameBody(body.id, text)} /> : <button type="button" className="explorer-item" data-test={`explorer-body-${body.id}`} aria-pressed={rowPicked(body.id)}
             title={`${location ? `${location} / ` : ''}${body.name} · ${body.surface ? 'surface' : 'solid'} · click to select, right-click for actions, double-click to edit its feature, F2 to rename`}
             onClick={(event) => pickBody(body.id, index, event)}
-            onDoubleClick={() => { if (!locked) editFromTree(bodyMaker(body.id)) }}>
+            onDoubleClick={() => editFromTree(bodyMaker(body.id))}>
             <span className="explorer-icon" style={{ color: body.color ?? bodyColor(body.id) }}><Icon name={body.surface ? 'sheet' : 'model'} size={16} /></span>
             <span>{body.name}</span><small>{body.surface ? 'surface' : 'solid'}</small>
           </button>}
         </div>
       })}
   </ExplorerGroup> })}
-  <ExplorerGroup label="Sketches" values={sketches.map(f => f.visible)} disabled={visibilityLocked} onSet={on => setSketchVisibility(sketches.map(f => f.id), on)} testId="explorer-sketches"
-    onContextMenu={event => { if (!locked) setMenu({ kind: 'sketches', at: explorerMenuAt(event, 2) }) }}>
-      {sketches.map(feature => <FeatureTreeRow key={feature.id} feature={feature} locked={locked} location="object" parents={[...builtOn(feature).map(featureKey)]} labelOf={labelOf} />)}
+  <ExplorerGroup label="Sketches" values={sketches.map(f => f.visible)} disabled={displayOff} onSet={on => setSketchVisibility(sketches.map(f => f.id), on)} testId="explorer-sketches"
+    onContextMenu={event => setMenu({ kind: 'sketches', at: explorerMenuAt(event, 2) })}>
+      {sketches.map(feature => <FeatureTreeRow key={feature.id} feature={feature} access={access} location="object" parents={[...builtOn(feature).map(featureKey)]} labelOf={labelOf} />)}
   </ExplorerGroup>
-  {menu && !locked && menu.kind === 'body' && picked.length > 0 && <ExplorerMenu at={menu.at} head={picked.length === 1 ? state.bodies.find(b => b.id === picked[0])?.name : `${picked.length} objects`} items={bodyItems()} onClose={() => setMenu(null)} testId="explorer-body-menu" />}
-  {menu && !locked && menu.kind === 'group' && <ExplorerMenu at={menu.at} head={menu.label} items={groupItems(menu.label, menu.ids)} onClose={() => setMenu(null)} testId="explorer-group-menu" />}
-  {menu && !locked && menu.kind === 'sketches' && <ExplorerMenu at={menu.at} head="Sketches" onClose={() => setMenu(null)} testId="explorer-group-menu" items={[
-    { label: 'Show All', testId: 'explorer-group-show', onSelect: () => setSketchVisibility(sketches.map(f => f.id), true) },
-    { label: 'Hide All', testId: 'explorer-group-hide', onSelect: () => setSketchVisibility(sketches.map(f => f.id), false) },
+  {menu && menu.kind === 'body' && picked.length > 0 && <ExplorerMenu at={menu.at} head={picked.length === 1 ? state.bodies.find(b => b.id === picked[0])?.name : `${picked.length} objects`} items={bodyItems()} onClose={() => setMenu(null)} note={menuNote(access)} testId="explorer-body-menu" />}
+  {menu && menu.kind === 'group' && <ExplorerMenu at={menu.at} head={menu.label} items={groupItems(menu.label, menu.ids)} onClose={() => setMenu(null)} note={menuNote(access)} testId="explorer-group-menu" />}
+  {menu && menu.kind === 'sketches' && <ExplorerMenu at={menu.at} head="Sketches" onClose={() => setMenu(null)} note={menuNote(access)} testId="explorer-group-menu" items={[
+    { label: 'Show All', testId: 'explorer-group-show', ...off(access, 'display'), onSelect: () => setSketchVisibility(sketches.map(f => f.id), true) },
+    { label: 'Hide All', testId: 'explorer-group-hide', ...off(access, 'display'), onSelect: () => setSketchVisibility(sketches.map(f => f.id), false) },
   ]} />}
   {properties && <ExplorerProperties title={properties.title} rows={properties.rows} onClose={() => setProperties(null)} />}
   </>
@@ -488,7 +489,7 @@ function coreParents(feature: Feature): string[] {
 }
 
 export function useReverseExplorerHistoryEntries(): NonNullable<PluginRuntime['explorerHistoryEntries']> {
-  const { state, locked } = useExplorerLocked()
+  const { state, access } = useExplorerAccess()
   const all = [...state.features, ...state.rolledBack]
   const labels = new Map(all.map(f => [featureKey(f.id), f.name]))
   const labelOf = (key: string) => labels.get(key) ?? useStore.getState().elements.find(e => `core:element:${e.id}` === key)?.name ?? useStore.getState().sections.find(s => `core:section:${s.id}` === key)?.name ?? 'Unavailable reference'
@@ -501,7 +502,7 @@ export function useReverseExplorerHistoryEntries(): NonNullable<PluginRuntime['e
     const sketch = feature.kind === 'sketch'
     return {
       key: featureKey(feature.id), label: feature.name, parents,
-      node: <FeatureTreeRow feature={feature} locked={locked} rolled={index >= state.features.length} location="history" outputs={bodies.map(body => body.id)} outputValues={bodies.map(body => body.visible && !state.bodiesHidden && (!state.sketchDraft || state.sketchModelShown))} parents={parents} labelOf={labelOf} />,
+      node: <FeatureTreeRow feature={feature} access={access} rolled={index >= state.features.length} location="history" outputs={bodies.map(body => body.id)} outputValues={bodies.map(body => body.visible && !state.bodiesHidden && (!state.sketchDraft || state.sketchModelShown))} parents={parents} labelOf={labelOf} />,
       // Dependents go first (the browser removes in reverse order), so the
       // store's own "built on by a later feature" refusal never fires here.
       remove: () => { if ([...useReverse.getState().features, ...useReverse.getState().rolledBack].some(f => f.id === feature.id)) useReverse.getState().removeFeature(feature.id) },
@@ -521,7 +522,7 @@ export function reverseCoreItems(key: string): ExplorerCoreItem[] {
   return [{
     label: '2D Sketch', testId: 'explorer-core-sketch', title: `Start a CAD sketch on ${el.name}`,
     onSelect: () => {
-      if (objectsLockedNow() || rolledNow()) return
+      if (rolledNow() || panelRefuses('structure')) return
       useShell.getState().setWorkspace('reverse')
       if (!useReverse.getState().startSketchOn({ kind: 'plane', id })) useStore.getState().setError(`${el.name} cannot be sketched on.`)
     },

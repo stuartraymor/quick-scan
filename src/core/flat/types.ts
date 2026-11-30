@@ -71,6 +71,12 @@ export interface FlatSplineFit extends FlatFitBase {
   /** Exact cubic spans supplied by a control-pole curve. Legacy interpolating
    * curves leave this absent. Span endpoints are also stored in points. */
   beziers?: { poles: [Vec2, Vec2, Vec2, Vec2][]; spans: number[] }
+  /** Editable control polygon of a periodic cubic section curve. */
+  periodicPoles?: Vec2[]
+  /** Distinct breakpoints over one period; omitted for a uniform section. */
+  periodicKnots?: number[]
+  /** Controls and distinct clamped knots of an open section spline. */
+  sectionControls?: { poles: Vec2[]; knots: number[] }
 }
 
 export type FlatFit = FlatPointFit | FlatLineFit | FlatCircleFit | FlatArcFit | FlatSplineFit

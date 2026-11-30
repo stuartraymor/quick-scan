@@ -93,13 +93,13 @@ describe('cylinder constraint list and Auto Constrain, as QUICKSURFACE 8.0.128 s
     expect(Math.abs(Math.abs(auto.fit.axis[2]) - 1)).toBeLessThan(1e-12)
     expect(Math.hypot(auto.fit.center[0], auto.fit.center[1])).toBeLessThan(1e-9)
   })
-  it('an existing cylinder exactly parallel wins over the world axis', () => {
-    const fit = { ...free } as unknown as FitData
-    const tilted = { ...cyl, fit: { ...free, axis: [Math.sin(0.001), 0, Math.cos(0.001)] } as unknown as FitData }
-    const own = { ...free, axis: [Math.sin(0.001), 0, Math.cos(0.001)] } as unknown as FitData
-    const auto = autoConstrainFit(own, g.positions, free.used!, [plane, tilted], { tiltDeg: 0.5, coincidenceMm: 1 })
+  it('an exactly parallel existing cylinder wins outside the world-axis coincidence tolerance', () => {
+    const shifted = g.positions.slice()
+    for (let i = 0; i < shifted.length; i += 3) shifted[i] += 3
+    const own = { ...free, center: [free.center[0]+3, free.center[1], free.center[2]], axis: [Math.sin(0.001), 0, Math.cos(0.001)] } as FitData
+    const tilted = { ...cyl, fit: own }
+    const auto = autoConstrainFit(own, shifted, free.used!, [plane, tilted], { tiltDeg: 0.5, coincidenceMm: 1 })
     expect(auto.choice?.label).toBe('Parallel to Cylinder(1)')
-    void fit
   })
 })
 

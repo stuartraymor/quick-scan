@@ -87,6 +87,36 @@ function sheet(value: unknown, path: string): void {
   }
 }
 
+function datums(s: RecordValue): void {
+  fields(s, 'nextId nextNumber nextDimensionId', 'number', 'scan')
+  fields(s, 'selectMode', 'string', 'scan')
+  fields(s, 'showOverlays', 'boolean', 'scan')
+  object(s.nextOfKind, 'scan.nextOfKind')
+  object(s.nextOfDimGroup, 'scan.nextOfDimGroup')
+  const settings = object(s.settings, 'scan.settings')
+  fields(settings, 'method', 'string', 'scan.settings')
+  fields(settings, 'sigma', 'number', 'scan.settings')
+  entries(s.elements, 'scan.elements', (e) => {
+    fields(e, 'kind name color status', 'string', 'element')
+    fields(e, 'visible', 'boolean', 'element')
+    const source = object(e.source, 'element.source')
+    if (!['picked', 'fitted', 'constructed'].includes(source.type as string)) invalid('element.source.type')
+    if (source.type === 'fitted') indices(source.seeds, 'element.seeds')
+    if (source.type === 'constructed') { indices(source.refs, 'element.refs'); array(source.params, 'element.params') }
+    if (source.selection !== undefined) indices(source.selection, 'element.selection')
+    if (!['point', 'line', 'plane', 'sphere', 'cylinder', 'cone', 'circle', 'torus'].includes(e.kind as string)) invalid('element.kind')
+    if (e.fit !== undefined) {
+      const fit = object(e.fit, 'element.fit')
+      if (fit.kind !== e.kind) invalid('element.fit.kind')
+      fields(fit, 'sigma usedPoints regionSize', 'number', 'element.fit')
+      vector(fit.center, 3, 'element.fit.center')
+      for (const key of ['axis', 'normal', 'dir', 'basisU', 'basisV']) if (fit[key] !== undefined) vector(fit[key], 3, `element.fit.${key}`)
+    }
+  })
+  entries(s.dimensions, 'scan.dimensions', (e) => { fields(e, 'type name', 'string', 'dimension'); indices(e.refs, 'dimension.refs') })
+  if (s.sections !== undefined) entries(s.sections, 'scan.sections', (e) => object(e.frame, 'section.frame'))
+}
+
 export function validateProjectParts(raw: unknown): void {
   const m = object(raw, 'root')
   // Reject non-finite numbers even in optional/nested recipes. The depth cap
@@ -110,34 +140,10 @@ export function validateProjectParts(raw: unknown): void {
     const s = object(m.scan, 'scan')
     file(s, 'scan')
     if (s.companions !== undefined) for (const c of array(s.companions, 'scan.companions')) file(c, 'scan.companions')
-    fields(s, 'nextId nextNumber nextDimensionId', 'number', 'scan')
-    fields(s, 'selectMode', 'string', 'scan')
-    fields(s, 'showOverlays', 'boolean', 'scan')
-    object(s.nextOfKind, 'scan.nextOfKind')
-    object(s.nextOfDimGroup, 'scan.nextOfDimGroup')
-    const settings = object(s.settings, 'scan.settings')
-    fields(settings, 'method', 'string', 'scan.settings')
-    fields(settings, 'sigma', 'number', 'scan.settings')
     rigid(s.appliedAlignment, 'scan.appliedAlignment')
-    entries(s.elements, 'scan.elements', (e) => {
-      fields(e, 'kind name color status', 'string', 'element')
-      fields(e, 'visible', 'boolean', 'element')
-      const source = object(e.source, 'element.source')
-      if (!['picked', 'fitted', 'constructed'].includes(source.type as string)) invalid('element.source.type')
-      if (source.type === 'fitted') indices(source.seeds, 'element.seeds')
-      if (source.type === 'constructed') { indices(source.refs, 'element.refs'); array(source.params, 'element.params') }
-      if (source.selection !== undefined) indices(source.selection, 'element.selection')
-      if (!['point', 'line', 'plane', 'sphere', 'cylinder', 'cone', 'circle', 'torus'].includes(e.kind as string)) invalid('element.kind')
-      if (e.fit !== undefined) {
-        const fit = object(e.fit, 'element.fit')
-        if (fit.kind !== e.kind) invalid('element.fit.kind')
-        fields(fit, 'sigma usedPoints regionSize', 'number', 'element.fit')
-        vector(fit.center, 3, 'element.fit.center')
-        for (const key of ['axis', 'normal', 'dir', 'basisU', 'basisV']) if (fit[key] !== undefined) vector(fit[key], 3, `element.fit.${key}`)
-      }
-    })
-    entries(s.dimensions, 'scan.dimensions', (e) => { fields(e, 'type name', 'string', 'dimension'); indices(e.refs, 'dimension.refs') })
-    if (s.sections !== undefined) entries(s.sections, 'scan.sections', (e) => object(e.frame, 'section.frame'))
+    datums(s)
+  } else if (m.datums !== undefined) {
+    datums(object(m.datums, 'datums'))
   }
   const d = object(m.deviation, 'deviation')
   fields(d, 'localMaxDistance range maxDistance tolerance nextProbeId targetSide', 'number', 'deviation')

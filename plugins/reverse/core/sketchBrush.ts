@@ -73,6 +73,46 @@ function lineByLength(selected: readonly BrushPoint[], unique: readonly BrushPoi
   return { center: [mx + origin[0], my + origin[1]], dir, weights: w }
 }
 
+/** For a fixed direction, the median normal projection minimizes the sum of
+ * absolute perpendicular distances. Search over a half turn because a line
+ * has the same residual in either direction. */
+function freeBrushLine(points: Vec2[], initial: {center: Vec2; dir: Vec2}) {
+  const origin = points[0]
+  const offsets = points.map(([x, y]) => [x - origin[0], y - origin[1]])
+  const projected = new Float64Array(points.length)
+  function at(angle: number) {
+    const dx = Math.cos(angle), dy = Math.sin(angle)
+    for (let i = 0; i < offsets.length; i++) projected[i] = dx * offsets[i][1] - dy * offsets[i][0]
+    projected.sort()
+    const mid = Math.floor(projected.length / 2)
+    const median = (projected[mid] + projected[(projected.length - 1) >> 1]) / 2
+    let cost = 0
+    for (const distance of projected) cost += Math.abs(distance - median)
+    return { angle, median, cost }
+  }
+  let best = at(Math.atan2(initial.dir[1], initial.dir[0]))
+  if (best.cost <= points.length * 1e-12) return initial
+  const step = Math.PI / 32
+  const samples = Array.from({length: 32}, (_, i) => at(i * step))
+  for (let i = 0; i < samples.length; i++) {
+    const sample = samples[i]
+    if (sample.cost > samples[(i + 31) % 32].cost || sample.cost > samples[(i + 1) % 32].cost) continue
+    let lo = sample.angle - step, hi = sample.angle + step
+    if (sample.cost < best.cost) best = sample
+    for (let j = 0; j < 52; j++) {
+      const left = at(lo + (hi - lo) / 3), right = at(hi - (hi - lo) / 3)
+      if (left.cost < best.cost) best = left
+      if (right.cost < best.cost) best = right
+      if (left.cost < right.cost) hi = right.angle
+      else lo = left.angle
+    }
+  }
+  const dx = Math.cos(best.angle), dy = Math.sin(best.angle)
+  const dir: Vec2 = dx < 0 ? [-dx, -dy] : [dx, dy]
+  const center: Vec2 = [origin[0] - dy * best.median, origin[1] + dx * best.median]
+  return { dir, center }
+}
+
 /** The least-squares circle through `points`, from a first fit: the sum of
  *  squared distances off the circle taken to its minimum (Levenberg–
  *  Marquardt). The kernel's circle fit approaches that minimum by a fixed-
@@ -151,19 +191,33 @@ export function fitBrushPrimitive(kind: BrushPrimitive, selected: readonly Brush
   try {
     if (kind === 'line') {
       fitLinePoints(points) // its checks and messages for degenerate points
-      const fit = lineByLength(identities, unique)
+      const weighted = lineByLength(identities, unique)
+      // An uninterrupted span has a measured absolute-distance fit. For
+      // separate strokes keep their existing independent segment weights.
+      const indices = identities.map(p => p.index)
+      const singleSpan = identities.every(p => p.chain === identities[0].chain) &&
+        Math.max(...indices) - Math.min(...indices) + 1 === identities.length
+      const fit = singleSpan ? freeBrushLine(points, weighted) : weighted
       const angle = Math.atan2(fit.dir[1], fit.dir[0])
       const limit = Math.max(0, Math.min(45, options.axisDegrees)) * Math.PI / 180
       let dir = fit.dir
       if (limit > 0 && Math.abs(Math.sin(angle)) < Math.sin(limit)) { dir = [1, 0]; axis = 'horizontal' }
       else if (limit > 0 && Math.abs(Math.cos(angle)) < Math.sin(limit)) { dir = [0, 1]; axis = 'vertical' }
-      // Snapped or not, the line runs through the points' weighted centre.
-      const projections = points.map((p) => (p[0] - fit.center[0]) * dir[0] + (p[1] - fit.center[1]) * dir[1])
+      const center = axis ? weighted.center : fit.center
+      const projections = points.map((p) => (p[0] - center[0]) * dir[0] + (p[1] - center[1]) * dir[1])
       const lo = Math.min(...projections), hi = Math.max(...projections)
       // Scatter describes this final carrier, including an inferred H/V hold.
       // Using the free TLS direction understates its residual after snapping.
-      const sumSquared = points.reduce((sum, p) => sum + (-(p[0] - fit.center[0]) * dir[1] + (p[1] - fit.center[1]) * dir[0]) ** 2, 0)
-      entity = { kind: 'line', a: [fit.center[0] + lo * dir[0], fit.center[1] + lo * dir[1]], b: [fit.center[0] + hi * dir[0], fit.center[1] + hi * dir[1]], points: points.map((p) => [...p]), pointWeights: fit.weights, scatter: Math.max(Math.sqrt(sumSquared / points.length), 0.001) }
+      const sumSquared = points.reduce((sum, p) => sum + (-(p[0] - center[0]) * dir[1] + (p[1] - center[1]) * dir[0]) ** 2, 0)
+      // The sketch solver minimizes weighted squared distances. At the
+      // absolute-distance solution its equivalent local weights are 1/|d|.
+      // Reusing length weights here would pull the line off its fitted
+      // carrier on the first dimension or constraint edit.
+      const pointWeights = axis || fit === weighted ? weighted.weights : points.map(p => {
+        const residual = Math.abs((p[1] - center[1]) * dir[0] - (p[0] - center[0]) * dir[1])
+        return 1 / Math.max(1e-10, residual)
+      })
+      entity = { kind: 'line', a: [center[0] + lo * dir[0], center[1] + lo * dir[1]], b: [center[0] + hi * dir[0], center[1] + hi * dir[1]], points: points.map((p) => [...p]), pointWeights, scatter: Math.max(Math.sqrt(sumSquared / points.length), 0.001) }
     } else if (kind === 'curve') {
       if (new Set(identities.map((p) => p.chain)).size !== 1) return { ok: false, error: 'Fit Curve needs one connected section chain. Highlight one contour at a time.' }
       const orderedPoints = [...identities].sort((a, b) => a.index - b.index)

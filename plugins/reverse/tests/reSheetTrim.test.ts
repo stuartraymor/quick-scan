@@ -12,9 +12,10 @@
 import { describe, expect, it } from 'vitest'
 import { NominalSurface } from '../../../src/core/deviation/surface'
 import { Builder } from '../core/build'
-import type { Feature, ThickenSide } from '../core/features'
+import { islandId, type Feature, type ThickenSide } from '../core/features'
 import { ReKernel, type Shape } from '../core/kernel'
 import { addEntity, emptySketch } from '../core/sketch'
+import { findRegions } from '../core/regions'
 import { build, extrudeAll, rectangleSketch, XY } from './reKit'
 
 const kernelPromise = ReKernel.load()
@@ -350,6 +351,239 @@ describe('a sheet trimmed before it is thickened', () => {
     addEntity(far, { kind: 'line', a: [40, -10], b: [40, 10] })
     const apart = await build(builder, [skin, { id: 3, kind: 'sketch', name: 'Far line', plane: { kind: 'world', axis: 'z', offset: 0 }, frame: XY, sketch: far, visible: true }, { id: 4, kind: 'sheet', name: 'Far sheet', sketchId: 3, from: 0, to: 10, visible: true }, { id: 7, kind: 'boolean', name: 'Join', op: 'join', body: 1, tool: 4, visible: true }])
     expect(apart.results.find((r) => r.id === 7)?.message).toMatch(/^Flange face and Far sheet do not meet edge to edge — sewn within 0\.05 mm they stay 2 sheets apart\. Trim each by the other first/)
+    builder.dispose()
+  })
+})
+
+describe('automatic trim paths on fitted patches', () => {
+  it('uses the single intersection supported by the scan and detects competing paths', async () => {
+    const kernel = await ReKernel.load()
+    const patch = (z: (x: number) => number) => {
+      const points: number[] = []
+      for (let i = -3; i <= 3; i++) {
+        for (let j = -3; j <= 3; j++) points.push(i, j, z(i))
+      }
+      return kernel.surfaceThrough(Float64Array.from(points), 7, 7)
+    }
+    const sheet = patch(() => 0), cutter = patch(x => 0.02 * (x * x - 2))
+    try {
+      const both = { onScan: () => true, multipleOpenPaths: false, offScanPath: false, recovered: [] }
+      const full = kernel.completedSplineTrim(sheet, cutter, 0.001, both)
+      if (full) kernel.release(...full)
+      expect(both.multipleOpenPaths).toBe(true)
+      const single = { onScan: (point: readonly number[]) => point[0] > 0, multipleOpenPaths: false, offScanPath: false, recovered: [] }
+      const pieces = kernel.completedSplineTrim(sheet, cutter, 0.001, single)
+      try {
+        expect(single.multipleOpenPaths).toBe(false)
+        expect(single.offScanPath).toBe(true)
+        expect(both.offScanPath).toBe(false)
+      } finally { if (pieces) kernel.release(...pieces) }
+    } finally { kernel.release(sheet, cutter) }
+  })
+})
+
+it('closes a sewn shell while retaining coplanar faces already present in the shell', async () => {
+  const kernel = await ReKernel.load()
+  const builder = new Builder(kernel)
+  const block = kernel.box([0, 0, 0], [12, 8, 4])
+  const faces = kernel.facesOf(block)
+  const cap = faces.find(f => kernel.bounds(f).min[2] > 3.9)!
+  const floor = faces.find(f => kernel.bounds(f).max[2] < 0.1)!
+  const divider = kernel.sheet([{ kind: 'line', a: [6, -2, -1], b: [6, 10, -1] }], [0, 0, 1], 0, 6)
+  const halves = kernel.splitFaces(floor, [divider])
+  const walls = faces.filter(f => f !== cap && f !== floor)
+  const shell = kernel.sewPatches([...walls, ...halves], 0.001, false)
+  try {
+    expect(halves).toHaveLength(2)
+    expect(kernel.faceCount(shell)).toBe(6)
+    const step = kernel.exportStep([cap, shell])
+    builder.addStepFiles([['sheets', step]])
+    const imported: Feature = { id: 1, kind: 'import', name: 'Sheets', file: { key: 'sheets', name: 'sheets.step', size: step.length }, visible: true }
+    const sew: Feature = { id: 2, kind: 'trim', name: 'Sew surfaces', sewOnly: true, tolerance: 0.001, overlap: 0.1, tools: [{ kind: 'body', id: 1 }, { kind: 'body', id: islandId(1, 1) }], visible: true }
+    const result = await build(builder, [imported, sew])
+    expect(result.results[1].status).toBe('ok')
+    const solid = builder.body(2)!
+    expect(kernel.isClosedSolid(solid)).toBe(true)
+    expect(kernel.isValid(solid)).toBe(true)
+    expect(kernel.oddEdges(solid).counts.free).toBe(0)
+    expect(kernel.volume(solid)).toBeCloseTo(384, 6)
+    expect(kernel.faceCount(solid)).toBe(7)
+  } finally {
+    builder.dispose()
+    kernel.release(shell, ...halves, divider, ...faces, block)
+  }
+})
+
+describe('projected sketch Trim', () => {
+  it.each([
+    { mergeFaces: true, expectedFaces: 1, expectedFree: 4 },
+    { mergeFaces: false, expectedFaces: 2, expectedFree: 6 },
+  ])('keeps all material with no removal picks when Merge faces is $mergeFaces', async ({ mergeFaces, expectedFaces, expectedFree }) => {
+    const k = await kernelPromise
+    const builder = new Builder(k)
+    const outer = rectangleSketch(1, 40, 20)
+    const line = emptySketch()
+    addEntity(line, { kind: 'line', a: [12, -1], b: [12, 21] })
+    const sketch: Feature = { id: 3, kind: 'sketch', name: 'Measured line', plane: { kind: 'world', axis: 'z', offset: 0 }, frame: XY, sketch: line, visible: true }
+    const run = await build(builder, [outer, { id: 2, kind: 'sheet', name: 'Deck', sketchId: 1, planar: true, from: 0, to: 1, visible: true }, sketch,
+      { id: 4, kind: 'trim', name: 'Whole deck', tools: [{ kind: 'body', id: 2 }, { kind: 'sketch', id: 3 }], removed: [], mergeFaces, tolerance: 0.1, overlap: 0, visible: true }])
+    const result = run.results.find(r => r.id === 4)
+    expect(result?.status, result?.message).toBe('ok')
+    expect(result?.trim).toMatchObject({ faces: 2, kept: 2, closed: false })
+    const whole = builder.body(4)!
+    expect(k.faceCount(whole)).toBe(expectedFaces)
+    expect(k.oddEdges(whole).counts.free).toBe(expectedFree)
+    expect(k.surfaceArea(whole)).toBeCloseTo(800, 6)
+    builder.dispose()
+  })
+
+  it('keeps the picked side of a finite sheet using disconnected lines on a distant sketch plane', async () => {
+    const k = await kernelPromise
+    const builder = new Builder(k)
+    const base = rectangleSketch(1, 40, 20)
+    const section = emptySketch()
+    for (const x of [10, 25]) addEntity(section, { kind: 'line', a: [x, -2], b: [x, 22] })
+    const sketch: Feature = { id: 3, kind: 'sketch', name: 'Section lines', plane: { kind: 'world', axis: 'z', offset: 500 }, frame: { ...XY, origin: [0, 0, 500] }, sketch: section, visible: true }
+    const run = await build(builder, [base, { id: 2, kind: 'sheet', name: 'Measured face', sketchId: 1, planar: true, from: 0, to: 1, visible: true }, sketch,
+      { id: 4, kind: 'trim', name: 'Keep middle', tools: [{ kind: 'body', id: 2 }, { kind: 'sketch', id: 3 }], removed: [{ body: 2, at: [4, 10, 0] }, { body: 2, at: [36, 10, 0] }], tolerance: 0.1, overlap: 0, visible: true }])
+    const result = run.results.find(r => r.id === 4)
+    expect(result?.status, result?.message).toBe('ok')
+    expect(result?.trim).toMatchObject({ faces: 3, kept: 1, closed: false })
+    const kept = run.bodies.find(b => b.id === 4)
+    expect(kept?.surface).toBe(true)
+    expect(k.surfaceArea(builder.body(4)!)).toBeCloseTo(300, 6)
+  })
+  it('applies automatic overlap only inside the closed outline when the scan supports both sides', async () => {
+    const k = await kernelPromise
+    const builder = new Builder(k)
+    const scan = gridScan(24, (u, v) => [40 * u, 20 * v, 0])
+    const points = Float32Array.from(scan.positions)
+    builder.setScan(new NominalSurface(points, Uint32Array.from(scan.indices)), points)
+    const stock = rectangleSketch(1, 40, 20)
+    const rim = rectangleSketch(3, 10, 10, [5, 5])
+    const run = await build(builder, [stock, { id: 2, kind: 'sheet', name: 'Sheet', sketchId: 1, planar: true, from: 0, to: 1, visible: true }, rim,
+      { id: 4, kind: 'trim', name: 'Keep outline', tools: [{ kind: 'body', id: 2 }, { kind: 'sketch', id: 3 }], tolerance: 0.1, overlap: 0.1, visible: true }])
+    const result = run.results.find(r => r.id === 4)
+    expect(result?.status, result?.message).toBe('ok')
+    expect(result?.trim).toMatchObject({ faces: 2, kept: 1, closed: false })
+    expect(k.surfaceArea(builder.body(4)!)).toBeCloseTo(100, 6)
+  })
+  it('keeps an annulus and its interior island through a hole in one closed sketch', async () => {
+    const k = await kernelPromise
+    const builder = new Builder(k)
+    const scan = gridScan(30, (u, v) => [40 * u, 40 * v, 0])
+    const points = Float32Array.from(scan.positions)
+    builder.setScan(new NominalSurface(points, Uint32Array.from(scan.indices)), points)
+    const stock = rectangleSketch(1, 40, 40)
+    const rings = emptySketch()
+    for (const radius of [12, 8, 3]) addEntity(rings, { kind: 'circle', c: [20, 20], r: radius })
+    const regions = findRegions(rings).sort((a,b) => b.area - a.area)
+    expect(regions).toHaveLength(3)
+    expect(regions.map(r => r.holes.length)).toEqual([1, 1, 0])
+    const outlines: Feature = { id: 3, kind: 'sketch', name: 'Concentric section', plane: { kind: 'world', axis: 'z', offset: 0 }, frame: XY, sketch: rings, visible: true }
+    const result = await build(builder, [stock, { id: 2, kind: 'sheet', name: 'Sheet', sketchId: 1, planar: true, from: 0, to: 1, visible: true }, outlines,
+      { id: 4, kind: 'trim', name: 'Annulus with island', tools: [{ kind: 'body', id: 2 }, { kind: 'sketch', id: 3 }], tolerance: 0.1, overlap: 0.1, visible: true }])
+    const trim = result.results.find(r => r.id === 4)
+    expect(trim?.status, trim?.message).toBe('ok')
+    expect(trim?.trim).toMatchObject({ faces: 4, kept: 2, closed: false })
+    const body = builder.body(4)!
+    expect(k.faceCount(body)).toBe(2)
+    expect(k.oddEdges(body).counts.free).toBe(3)
+    expect(k.surfaceArea(body)).toBeCloseTo(Math.PI * (12 ** 2 - 8 ** 2 + 3 ** 2), 5)
+    for (const [radius, inside] of [[0, true], [5, false], [10, true], [15, false]] as const) {
+      expect(k.distanceToPoint(body, [20 + radius, 20, 0]) < 1e-5).toBe(inside)
+    }
+  })
+})
+
+it('imports a straight polygon boundary with its corners and keeps the raw STEP subdivisions readable', async () => {
+  const kernel = await ReKernel.load()
+  const builder = new Builder(kernel)
+  const points: [number, number, number][] = [[0, 0, 0], [8, 0, 0], [9.98, 0, 0], [10, 0, 0], [10, 1, 0], [0, 1, 0]]
+  const face = kernel.face({ outer: points.map((a, i) => ({ kind: 'line', a, b: points[(i + 1) % points.length] })), holes: [] })
+  try {
+    const step = kernel.exportStep([face])
+    const raw = kernel.readStepParts(step)
+    try { expect(kernel.oddEdges(raw[0].shape).counts.free).toBe(6) } finally { kernel.release(...raw.map(p => p.shape)) }
+    builder.addStepFiles([['wall', step]])
+    const legacy: Feature = { id: 1, kind: 'import', name: 'Legacy wall', file: { key: 'wall', name: 'wall.step', size: step.length }, visible: true }
+    const imported: Feature = { ...legacy, id: 2, name: 'New wall', simplifyPolygonBoundaries: true }
+    const result = await build(builder, [legacy, imported])
+    expect(result.results.map(r => r.status)).toEqual(['ok', 'ok'])
+    expect(kernel.oddEdges(builder.body(1)!).counts.free).toBe(6)
+    const wall = builder.body(2)!
+    expect(kernel.oddEdges(wall).counts.free).toBe(4)
+    expect(kernel.faceCount(wall)).toBe(1)
+    expect(kernel.surfaceArea(wall)).toBeCloseTo(10, 10)
+  } finally {
+    builder.dispose()
+    kernel.release(face)
+  }
+})
+
+describe('Sew surfaces on separate open patches', () => {
+  it('keeps two open components under one history feature', async () => {
+    const kernel = await kernelPromise
+    const builder = new Builder(kernel)
+    const patch = (z: number) => kernel.sheet([{ kind: 'line', a: [0, 0, z], b: [3, 0, z] }], [0, 1, 0], 0, 4)
+    const faceOne = patch(0)
+    const faceTwo = patch(5)
+    const file = kernel.exportStep([faceOne, faceTwo])
+    builder.addStepFiles([['patches', file]])
+    const imported: Feature = { id: 1, kind: 'import', name: 'Patches', file: { key: 'patches', name: 'patches.step', size: file.length }, visible: true }
+    const sew: Feature = { id: 2, kind: 'trim', name: 'Sew surfaces', sewOnly: true, tolerance: 0.05, overlap: 0.1, tools: [{ kind: 'body', id: 1 }, { kind: 'body', id: islandId(1,1) }], visible: true }
+    try {
+      const out = await build(builder, [imported, sew])
+      expect(out.results.at(-1)?.status).toBe('ok')
+      expect(out.results.at(-1)?.trim?.closed).toBe(false)
+      const result = builder.body(2)!
+      const pieces = kernel.trimComponents(result)
+      try {
+        expect(pieces).toHaveLength(2)
+        expect(kernel.faceCount(result)).toBe(2)
+        expect(kernel.oddEdges(result).counts.free).toBe(8)
+        expect(kernel.surfaceArea(result)).toBeCloseTo(24,8)
+        expect(kernel.isValid(result)).toBe(true)
+      } finally { kernel.release(...pieces) }
+    } finally { builder.dispose(); kernel.release(faceOne,faceTwo) }
+  })
+})
+
+describe('automatic Trim with an isolated surviving fitted face', () => {
+  it('removes internal split edges only when all retained pieces cover the same whole fitted face', async () => {
+    const k = await kernelPromise
+    const builder = new Builder(k)
+    const top = gridScan(25, (u, v) => [40 * u - 20, 40 * v - 20, 0])
+    const positions = [...top.positions]
+    const indices = [...top.indices]
+    const wallPoints: number[] = []
+    // Only the four corners of the crossing wall were scanned. Its fit extends
+    // across the deck but neither of its two halves meets the scan overlap.
+    for (const y of [-23, 21]) for (const z of [-12, 10]) {
+      const corner = gridScan(6, (u, v) => [0, y + 2 * u, z + 2 * v], positions.length / 3)
+      positions.push(...corner.positions)
+      indices.push(...corner.indices)
+      wallPoints.push(...corner.region)
+    }
+    const vertices = Float32Array.from(positions)
+    builder.setScan(new NominalSurface(vertices, Uint32Array.from(indices)), vertices)
+    const fit = { net: { u: 5, v: 5 }, degree: 3, expandPct: 0, smoothness: 0.01 }
+    const inputs: Feature[] = [
+      { id: 1, kind: 'surface', name: 'Scanned deck', region: Uint32Array.from(top.region), fit, visible: true },
+      { id: 2, kind: 'surface', name: 'Crossing wall', region: Uint32Array.from(wallPoints), fit, visible: true },
+    ]
+    const trim: Feature = { id: 3, kind: 'trim', name: 'Deck', singleOpenPath: true, tools: [{ kind: 'body', id: 1 }, { kind: 'body', id: 2 }], tolerance: 0.25, overlap: 0.6, visible: true }
+    const first = await build(builder, inputs)
+    expect(first.results.every(r => r.status === 'ok')).toBe(true)
+    const original = builder.body(1)!
+    const area = k.surfaceArea(original), edges = k.oddEdges(original).counts.free
+    const result = await build(builder, [...inputs, trim]);const row = result.results.find(r => r.id === trim.id)
+    expect(row?.status, row?.message).toBe('ok')
+    expect(row?.trim).toMatchObject({ faces: 4, kept: 2, closed: false })
+    const kept = builder.body(3)!
+    expect(k.surfaceArea(kept)).toBeCloseTo(area, 5)
+    expect(k.faceCount(kept)).toBe(1)
+    expect(k.oddEdges(kept).counts.free).toBe(edges)
     builder.dispose()
   })
 })

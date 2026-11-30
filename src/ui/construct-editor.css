@@ -1,0 +1,23 @@
+.construct-editor { display: grid; gap: 9px; padding: 9px 4px 5px; }
+.construct-group { display: grid; gap: 7px; min-width: 0; margin: 0; padding: 7px 8px 8px; border: 1px solid var(--line); border-radius: 5px; }
+.construct-group legend { padding-inline: 4px; }
+.construct-group legend label, .construct-solid, .construct-average label { display: flex; align-items: center; gap: 5px; }
+.construct-row { display: grid; grid-template-columns: minmax(77px, 0.82fr) minmax(0, 1.7fr); gap: 6px; align-items: center; }
+.construct-row > div { min-width: 0; }
+.construct-row select, .construct-group > select, .construct-row input, .construct-vector > button { width: 100%; min-width: 0; box-sizing: border-box; }
+.construct-vector { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.construct-pick, .construct-scalar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; align-items: center; }
+.construct-source-prompt { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.construct-source-prompt button { flex: none; min-width: 63px; }
+.construct-path-offset { display: grid; grid-template-columns: minmax(30px, 1fr) auto auto; gap: 5px; align-items: center; }
+.construct-rotation { display: grid; gap: 4px; }
+.construct-rotate-step { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 4px; }
+.construct-round-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.construct-round-header > .construct-row { grid-template-columns: auto minmax(0, 100px); }
+.construct-editor button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.construct-status { margin: 0; color: var(--dim); }
+.construct-extent > summary { cursor: pointer; color: var(--dim); }
+.construct-average { display: grid; max-height: 125px; overflow: auto; }
+.construct-footer { display: grid; gap: 6px; }
+.construct-footer > div { display: flex; justify-content: flex-end; gap: 6px; }
+.construct-footer > div > button { min-width: 72px; }

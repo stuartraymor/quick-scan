@@ -45,6 +45,13 @@ const ICONS = {
       <path className="i-a" d="M11.5 10V1.5M9.3 3.7l2.2-2.2 2.2 2.2" />
     </>
   ),
+  extendSurface: (
+    <>
+      <path className="i-g" d="M2.5 16c3.2-4.2 5.1-7.4 6.4-11 3.2 1.6 6.2 1.7 9.6.9l-5.4 11c-3.7.9-7.1.6-10.6-.9Z" />
+      <path className="i-f" d="m18.5 5.9 3.7 2.1-5.6 11.4-3.5-2.5Z" />
+      <path className="i-a" d="m18 16.5 3.9 2.5m-2.7.3 2.7-.3-.8-2.6" />
+    </>
+  ),
   revolve: (
     <>
       <path className="i-f" d="M12 8.5H6.5v4H9v9h3Z" />
@@ -471,6 +478,121 @@ const ICONS = {
       <circle className="i-dt" cx="19" cy="5.5" r="1.6" />
     </>
   ),
+  constructPrimitives: (
+    <>
+      <path className="i-cad-side" d="M3 7.5 10 4l7 3.5v8.2l-7 4.1-7-4.1Z" />
+      <path className="i-cad-front" d="m3 7.5 7 3.6 7-3.6L10 4Z" />
+      <path className="i-cad-edge" d="M10 11.2v8.5" />
+      <path className="i-cad-face" d="m14 13.3 4-2 3.8 2v5.9L18 21l-4-1.8Z" />
+      <path className="i-cad-edge" d="m14 13.3 4 1.8 3.8-1.8M18 15.1V21" />
+    </>
+  ),
+  constructPlane: (
+    <>
+      <path className="i-cad-front" d="M2.6 17.8 7 6.2h14.4L17 17.8Z" />
+      <path className="i-cad-edge" d="M5.5 15.7h9.8l2.8-7.3" />
+    </>
+  ),
+  constructMiddle: (
+    <>
+      <path className="i-cad-guide" d="m2.5 9 4.2-5h14.7l-4.2 5ZM2.5 20l4.2-5h14.7l-4.2 5Z" />
+      <path className="i-cad-front" d="m2.5 14.5 4.2-5h14.7l-4.2 5Z" />
+    </>
+  ),
+  constructView: (
+    <>
+      <rect className="i-cad-guide" x="3" y="4" width="18" height="13" rx="2" />
+      <path className="i-cad-front" d="M7 13.3 9.3 7.7H17l-2.3 5.6Z" />
+      <path className="i-cad-edge" d="M12 17v3m-3 0h6" />
+    </>
+  ),
+  constructPath: (
+    <>
+      <path className="i-cad-front" d="m9 5 8-2.4v15.2L9 21Z" />
+      <path className="i-cad-edge" d="M2.5 17C7 17 7.8 12 13 12c3.4 0 5.4.6 8.2-2.5" />
+      <circle className="i-cad-point" cx="13" cy="12" r="1.6" />
+    </>
+  ),
+  constructThroughLine: (
+    <>
+      <path className="i-cad-guide" d="m3 17 4-5.5h14L17 17Z" />
+      <path className="i-cad-front" d="M7 11.5 9.4 5h11.1L18 11.5Z" />
+      <path className="i-cad-edge" d="M5 11.5h15" />
+      <circle className="i-cad-point" cx="7" cy="11.5" r="1.2" />
+      <circle className="i-cad-point" cx="18" cy="11.5" r="1.2" />
+    </>
+  ),
+  constructSketch: (
+    <>
+      <path className="i-cad-front" d="M3 18 7 6h14l-4 12Z" />
+      <path className="i-cad-edge" d="m7 14.7 3.4-4.9 3.2 3 3.4-2" />
+      <circle className="i-cad-point" cx="10.4" cy="9.8" r="1.2" />
+      <circle className="i-cad-point" cx="17" cy="10.8" r="1.2" />
+    </>
+  ),
+  constructSymmetry: (
+    <>
+      <path className="i-cad-side" d="m3 15 5-8 1.4 1v10Z" />
+      <path className="i-cad-side" d="m21 15-5-8-1.4 1v10Z" />
+      <path className="i-cad-front" d="m10.3 4 3.4-1.3v17.5l-3.4 1.1Z" />
+      <path className="i-cad-edge" d="M12 5v15" />
+    </>
+  ),
+  constructCylinder: (
+    <>
+      <path className="i-cad-side" d="M5 6.3h14V18c0 1.9-3.1 3.4-7 3.4S5 19.9 5 18Z" />
+      <ellipse className="i-cad-front" cx="12" cy="6.3" rx="7" ry="3.4" />
+      <path className="i-cad-highlight" d="M8 11.2v6.2" />
+    </>
+  ),
+  constructCone: (
+    <>
+      <path className="i-cad-side" d="m12 2.8 8 15c.8 1.9-3.2 3.7-8 3.7S3.2 19.7 4 17.8Z" />
+      <path className="i-cad-highlight" d="m12 5.1-3.6 10.8" />
+      <path className="i-cad-edge" d="M5 17.8c3.2 2.5 10.8 2.5 14 0" />
+    </>
+  ),
+  constructSphere: (
+    <>
+      <circle className="i-cad-front" cx="12" cy="12" r="8.9" />
+      <path className="i-cad-edge" d="M5 15.8c3.4 2.9 9.9 3.2 13.7-.3" />
+      <path className="i-cad-highlight" d="M6.8 10a6.1 6.1 0 0 1 3.7-4.1" />
+    </>
+  ),
+  constructLine: (
+    <>
+      <path className="i-cad-edge" d="m5 18.7 14-13.4" />
+      <circle className="i-cad-front" cx="5" cy="18.7" r="2" />
+      <circle className="i-cad-front" cx="19" cy="5.3" r="2" />
+    </>
+  ),
+  constructPoint: (
+    <>
+      <path className="i-cad-guide" d="M12 4v4.6m0 6.8V20M4 12h4.6m6.8 0H20" />
+      <circle className="i-cad-point" cx="12" cy="12" r="2.7" />
+    </>
+  ),
+  constructCadPlane: (
+    <>
+      <path className="i-cad-guide" d="m3 8 6-4 8 2.6v9.2L9 20 3 17Z" />
+      <path className="i-cad-face" d="m9 10.7 8-4.1v9.2L9 20Z" />
+      <path className="i-cad-edge" d="m3 8 6 2.7" />
+    </>
+  ),
+  constructCadCylinder: (
+    <>
+      <path className="i-cad-face" d="M5 6.5H19v11c0 2-3.1 3.6-7 3.6s-7-1.6-7-3.6Z" />
+      <ellipse className="i-cad-guide" cx="12" cy="6.5" rx="7" ry="3.3" />
+      <path className="i-cad-highlight" d="M8 11v6" />
+    </>
+  ),
+  constructCadCone: (
+    <>
+      <path className="i-cad-face" d="m12 3.2 8 14.9c.8 1.8-3.2 3.4-8 3.4s-8.8-1.6-8-3.4Z" />
+      <path className="i-cad-highlight" d="m12 6-3 10" />
+      <path className="i-cad-edge" d="M5.4 17.8c3.4 2 9.8 2 13.2 0" />
+    </>
+  ),
   alignSheet: (
     <>
       <path className="i-th i-ft i-ds" d="M3 19 19 7" />
@@ -616,6 +738,13 @@ const ICONS = {
       <circle className="i-dt" cx="11" cy="15.5" r="1" />
       <circle className="i-dt" cx="16" cy="8.8" r="1" />
     </>
+  ),
+  multipleSections: (
+    <g stroke="var(--ink)" strokeWidth=".95" strokeLinejoin="round" fill="var(--panel)">
+      <path d="M7 7.5h14v15H7Z" />
+      <path d="M4.5 4.8h14v15h-14Z" />
+      <path d="M2 2h14v15H2Z" />
+    </g>
   ),
   section: (
     <>

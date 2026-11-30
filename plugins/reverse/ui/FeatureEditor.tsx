@@ -26,7 +26,7 @@ import { snapFitKind } from '../core/snapFace'
 import { symmetryPlaneRef } from '../core/symmetryPlane'
 import { chamferRadius, faceAgainstThread, maxThreadOffset, minorDiameter, sizeForFace, sizeOf, THREAD_STANDARDS, threadDepth, threadDesignation, threadName, threadProblem, threadSizes, threadsPerInch, type ThreadStandard } from '../core/thread'
 import { describeEdgeIn, describeFaceIn } from '../core/topo'
-import { DEFAULT_SPLIT_TOLERANCE_MM } from '../state/reDrafts'
+import { DEFAULT_SPLIT_TOLERANCE_MM, manualTrimCanCommit } from '../state/reDrafts'
 import { DEFAULT_WALL_MM, type FeatureDraft, type FeatureDraftKind, featureDraftReady, filletModeSwitch, historyEditOf, snapDraftOf, snapPlanOf, trimToleranceFor, useReverse } from '../state/reStore'
 import { AnalysisRow, ClearPicks, Num, OpFields, PreviewLine, StepFileKey, XyzField } from './featureFields'
 import { fileSize } from './featureReading'
@@ -90,7 +90,7 @@ export function FeatureEditor() {
   const offerTrim = betweenFits && trimCount >= 2
   const edgeTool = d.kind === 'fillet' || d.kind === 'chamfer'
   const edgePreviewReady = !edgeTool || (preview.status === 'ok' && !preview.failure && (preview.closed || bodies.some(b => b.id === d.body && b.surface)))
-  const canCommit = ready && edgePreviewReady && (d.kind !== 'surface' || (preview.status === 'ok' && !!preview.surface)) && (d.kind !== 'trim' || (preview.status === 'ok' && !!preview.trim && (!d.removed || d.removed.length > 0)))
+  const canCommit = ready && edgePreviewReady && (d.kind !== 'surface' || (preview.status === 'ok' && !!preview.surface)) && (d.kind !== 'trim' || (preview.status === 'ok' && !!preview.trim && manualTrimCanCommit(d)))
   const canRequest = (!edgeTool || !invalidSize) && (canCommit || (edgeTool && ready && preview.status === 'building'))
   const confirm = (stay = false) => {
     if (edgeTool && Object.keys(useFinishingInput.getState().errors).length) return
@@ -1194,28 +1194,44 @@ export function FeatureEditor() {
       fields = <NetworkFields d={d} />
       break
     case 'trim': {
+      if (d.sewOnly) {
+        fields = <fieldset><legend>Surfaces to sew</legend>
+          {bodies.filter(b => b.surface && b.id !== d.featureId).map(body => {
+            const checked = d.tools.some(t => t.kind === 'body' && t.id === body.id)
+            return <label className="checkrow" key={body.id}><input type="checkbox"
+              data-test={`sew-body-${body.id}`} checked={checked}
+              onChange={() => set({ tools: checked ? d.tools.filter(t => t.id !== body.id)
+                : [...d.tools, { kind: 'body', id: body.id }] })} />{body.name}</label>
+          })}
+        </fieldset>
+        break
+      }
       const has = (t: TrimTool) => d.tools.some((x) => x.kind === t.kind && x.id === t.id)
       const toggle = (t: TrimTool) => {
         const tools = has(t) ? d.tools.filter((x) => !(x.kind === t.kind && x.id === t.id)) : [...d.tools, t]
         resetTrimDisplay()
         set({ tools, corrections: undefined, ...(d.removed ? { removed: d.removed.filter(p => tools.some(t => t.kind === 'body' && t.id === p.body)) } : {}), ...(d.toleranceTyped ? {} : { tolerance: trimToleranceFor(tools, results) }) })
       }
+      const prior = d.featureId === undefined ? features : features.slice(0, features.findIndex(f => f.id === d.featureId))
+      const availableSketches = sketches.filter(s => prior.includes(s) && !s.suppressed && s.sketch.entities.some(e =>
+        !e.construction && (e.kind === 'line' || e.kind === 'circle' || e.kind === 'arc' || e.kind === 'spline')))
+      const manualTool = (t: TrimTool) => t.kind === 'sketch' || (t.kind === 'body' && bodies.some(b => b.id === t.id && b.surface))
       const surfaces = bodies.filter((b) => b.id !== d.featureId && (!d.removed || b.surface))
       const solids = d.removed ? [] : elements.filter((e) => e.fit && (e.fit.kind === 'plane' || e.fit.kind === 'cylinder' || e.fit.kind === 'cone' || e.fit.kind === 'sphere' || e.fit.kind === 'torus'))
       fields = (
         <>
           <fieldset>
             <legend>Automatic Trimming</legend>
-            <Num label="Tolerance (±)" testId="trim-tolerance" slot="tolerance" value={d.tolerance} onCommit={(v) => set({ tolerance: Math.abs(v), toleranceTyped: true })} hint="How far a face's sampled point may lie from the scan and still count as on it — three times the scan's scatter, read off the surfaces' own fits" />
+            <Num label="Tolerance (±)" testId="trim-tolerance" slot="tolerance" value={d.tolerance} onCommit={(v) => set({ tolerance: Math.abs(v), toleranceTyped: true })} hint="How far a face's sampled point may lie from the scan and still count as on it; the default uses the scan's longest dimension" />
           <p className="hint" data-test="trim-tolerance-source">
             {d.toleranceTyped ? 'Tolerance as typed.' : d.tools.some((t) => t.kind === 'body' && results[t.id]?.surface) ? 'Three times the median σ of the fitted surfaces in the set.' : `No fitted surface in the set — ${mm(DEFAULT_SPLIT_TOLERANCE_MM)} to start.`}
           </p>
-          <Num label="Overlap" unit="%" testId="trim-overlap" slot="overlap" value={Math.round(d.overlap * 100)} onCommit={(v) => set({ overlap: Math.min(1, Math.max(0.05, Math.abs(v) / 100)) })} hint="The share of a face's samples that must lie on the scan for the face to be kept" />
-            <input type="range" aria-label="Overlap with reference mesh" min="5" max="100" step="1" value={Math.round(d.overlap * 100)} onChange={e => set({ overlap: Number(e.target.value) / 100 })} />
-            <button type="button" className="block" data-test="trim-auto" disabled={!scanLoaded || !d.tools.length} onClick={() => { resetTrimDisplay(); set({ removed: undefined, corrections: undefined }) }}>Apply Automatic Trimming</button>
+          <Num label="Overlap" unit="%" testId="trim-overlap" slot="overlap" value={Math.round(d.overlap * 100)} onCommit={(v) => set({ overlap: Math.min(1, Math.abs(v) / 100) })} hint="The share of a face's samples that must lie on the scan for the face to be kept" />
+            <input type="range" aria-label="Overlap with reference mesh" min="0" max="100" step="10" value={Math.round(d.overlap * 100)} onChange={e => set({ overlap: Number(e.target.value) / 100 })} />
+            <button type="button" className="block" data-test="trim-auto" disabled={!scanLoaded || !d.tools.length} onClick={() => { resetTrimDisplay(); set({ singleOpenPath: true, removed: undefined, corrections: undefined }) }}>Apply Automatic Trimming</button>
           </fieldset>
           <label className="field"><span>Trim method</span><select data-test="trim-method" value={d.removed ? 'manual' : 'scan'} onChange={e => { resetTrimDisplay(); set(e.target.value === 'manual'
-            ? { removed: [], corrections: undefined, tools: d.tools.filter(t => t.kind === 'body' && bodies.some(b => b.id === t.id && b.surface)) }
+            ? { removed: [], corrections: undefined, tools: d.tools.filter(manualTool) }
             : { removed: undefined, corrections: undefined }) }}>
             <option value="scan" disabled={!scanLoaded}>Automatic · keep on scan</option><option value="manual">Manual · remove pieces</option>
           </select></label>
@@ -1230,7 +1246,7 @@ export function FeatureEditor() {
             </button>)}
             <button type="button" data-test="trim-swap" disabled={preview.status !== 'ok' || !preview.trim?.pieces} onClick={() => useTrimDisplay.setState({ hidden: d.tools.filter(t => t.kind === 'body' && !display.hidden.includes(t.id)).map(t => t.id) })}>Swap visible</button>
           </fieldset>
-          <details open><summary>Input surfaces <b data-test="trim-count">{d.tools.length} of {surfaces.length + solids.length}</b></summary>
+          <details open><summary>Trim inputs <b data-test="trim-count">{d.tools.length} of {surfaces.length + solids.length + availableSketches.length}</b></summary>
           <div className="checklist" data-test="trim-tools">
             {surfaces.map((b) => (
               <label key={`b${b.id}`} className="checkrow">
@@ -1239,6 +1255,12 @@ export function FeatureEditor() {
                   {b.name}
                   {results[b.id]?.surface ? ` · σ ${len.fmt(results[b.id]!.surface!.rms, 3)}` : b.surface ? '' : ' · solid'}
                 </span>
+              </label>
+            ))}
+            {availableSketches.map(s => (
+              <label key={`s${s.id}`} className="checkrow">
+                <input type="checkbox" data-test={`trim-tool-sketch-${s.id}`} checked={has({ kind: 'sketch', id: s.id })} disabled={d.tools.some(t => t.kind === 'sketch' && t.id !== s.id)} onChange={() => toggle({ kind: 'sketch', id: s.id })} />
+                <span>{s.name}</span>
               </label>
             ))}
             {solids.map((e) => (
@@ -1263,7 +1285,7 @@ export function FeatureEditor() {
               useTrimDisplay.setState({ history: display.history.slice(0, -1) })
               set(previous ?? (d.removed ? { removed: d.removed.slice(0, -1) } : { corrections: d.corrections?.slice(0, -1) }))
             }}>Undo last pick</button>
-            <button type="button" data-test="trim-reset" disabled={!d.tools.every(t => t.kind === 'body' && bodies.some(b => b.id === t.id && b.surface))} onClick={() => { resetTrimDisplay(); set({ removed: [], corrections: undefined }) }}>Reset Trim</button>
+            <button type="button" data-test="trim-reset" disabled={!d.tools.every(manualTool)} onClick={() => { resetTrimDisplay(); set({ removed: [], corrections: undefined }) }}>Reset Trim</button>
           </div>
         </>
       )
@@ -1273,7 +1295,7 @@ export function FeatureEditor() {
   const bodyNamed = 'body' in d && d.body !== null ? (bodies.find((b) => b.id === d.body)?.name ?? features.find((f) => f.id === d.body)?.name) : null
   return (
     <div className="draftbox" data-test={`${testKind}-editor`}>
-      <div className="sec-head">{d.kind === 'trim' ? 'Trim selected objects' : d.featureId !== undefined ? `Edit ${d.name ?? title[d.kind]}` : d.kind === 'fillet' || d.kind === 'chamfer' ? 'Fillet / Chamfer' : d.kind === 'import' || d.kind === 'moveBody' ? title[d.kind] : `New ${title[d.kind].toLowerCase()}`}</div>
+      <div className="sec-head">{d.kind === 'trim' ? (d.sewOnly ? 'Sew surfaces' : 'Trim selected objects') : d.featureId !== undefined ? `Edit ${d.name ?? title[d.kind]}` : d.kind === 'fillet' || d.kind === 'chamfer' ? 'Fillet / Chamfer' : d.kind === 'import' || d.kind === 'moveBody' ? title[d.kind] : `New ${title[d.kind].toLowerCase()}`}</div>
       {d.featureId !== undefined && <NameField value={d.name ?? ''} testId={`${testKind}-name`} onChange={(name) => set({ name })} />}
       {fields}
       {edgeTool && errors.grip && <p className="hint warn" role="status" data-test="grip-size-error">{errors.grip}</p>}

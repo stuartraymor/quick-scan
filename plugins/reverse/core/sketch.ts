@@ -50,7 +50,7 @@ export interface SketchLine {
   b: Vec2
   /** The slice points the piece was fitted to, or none for free geometry. */
   points?: Vec2[]
-  /** Relative section lengths for brush-fit samples, in the same order as
+  /** Relative solve weights for brush-fit samples, in the same order as
    * points. Optional so older, point-counted fits keep their meaning. */
   pointWeights?: number[]
   /** The scatter of those points, millimetres — the weight the soft data
@@ -117,9 +117,14 @@ export interface SketchSpline {
   id: number
   kind: 'spline'
   pts: Vec2[]
-  /** Distinct knots of an open clamped cubic (end multiplicity 4, inner 1).
+  /** Distinct knots of a clamped cubic or the boundaries of one full periodic cycle.
    * When present, pts are control poles; absent preserves legacy interpolation. */
   controlKnots?: number[]
+  /** Interior knot multiplicities for an exact composite cubic. On a closed
+   * chain the clamped terminal pole is the first pole, stored only once. */
+  controlMults?: number[]
+  /** pts are the distinct poles of a periodic cubic B-spline. Knots default to uniform. */
+  periodicControl?: boolean
   closed?: boolean
   startDir?: number
   endDir?: number
@@ -296,6 +301,8 @@ export interface Sketch {
   /** Frozen section data in this sketch's own (u,v) coordinates. Undefined
    *  keeps legacy live-section behavior; [] explicitly clears reference data. */
   referenceChains?: Vec2[][]
+  /** Projected cloud samples occupy independent positions in the sketch. */
+  referencePointsOnly?: boolean
 }
 
 export function emptySketch(): Sketch {

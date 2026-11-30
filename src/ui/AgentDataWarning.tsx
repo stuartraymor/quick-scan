@@ -18,6 +18,7 @@ export function AgentDataWarning() {
     <div className="modalback" onClick={() => answer(false)}>
       <div
         className="modal agentdata"
+        data-ai-theme=""
         data-test="agent-data-warning"
         role="dialog"
         aria-modal="true"

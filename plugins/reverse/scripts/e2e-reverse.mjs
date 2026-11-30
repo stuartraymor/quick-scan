@@ -312,26 +312,30 @@ const volume = Number((/([\d.]+) mm³/.exec((await bodyRows())[0]) ?? [])[1])
 check(Math.abs(volume - SIZE ** 3) < 1, `the body has the cube's volume (${volume} mm³)`)
 await page.screenshot({ path: shotPath('reverse-body.png') })
 
-// The bodies are see-through over the scan; the view bar's Scan key puts
-// the scan away.
+// The view bar's Scan key puts the scan away.
 check((await page.$('[data-test=toggle-scan]:not([aria-disabled])')) !== null, 'the view bar offers the Scan key once there is a body')
 await click(page, '[data-test=toggle-scan]')
 await sleep(300)
 await page.screenshot({ path: shotPath('reverse-body-solid.png') })
 await click(page, '[data-test=toggle-scan]')
-// The menus over the Scan and Bodies keys turn it round: the scan solid,
-// the bodies see-through over it — and back.
+// Both are solid as built. The menus over the Scan and Bodies keys make
+// either see-through — and back.
+const asBuilt = await page.evaluate(() => ({ scan: window.__re.scene().mesh.material.opacity, body: [...window.__re.reScene().bodyMeshes.values()][0].material.transparent, dot: Boolean(document.querySelector('[data-test=toggle-scan] .partdot')) }))
+check(asBuilt.scan === 1 && !asBuilt.body && !asBuilt.dot, 'the scan and the body are both solid as built')
+await viewOption(page, 'toggle-scan', 'toggle-translucent')
+await sleep(300)
+const veiled = await page.evaluate(() => ({ scan: window.__re.scene().mesh.material.opacity, dot: Boolean(document.querySelector('[data-test=toggle-scan] .partdot')) }))
+check(veiled.scan < 1 && veiled.dot, 'Transparent in the menu over the Scan key makes the scan see-through, the key dotted for it')
 await viewOption(page, 'toggle-scan', 'toggle-translucent')
 await viewOption(page, 'toggle-bodies', 'toggle-bodies-transparent')
 await sleep(300)
 const turned = await page.evaluate(() => {
   const body = [...window.__re.reScene().bodyMeshes.values()][0]
-  return { scan: window.__re.scene().mesh.material.opacity, body: body.material.transparent, dot: Boolean(document.querySelector('[data-test=toggle-scan] .partdot')) }
+  return { scan: window.__re.scene().mesh.material.opacity, body: body.material.transparent }
 })
 console.log('turned round:', JSON.stringify(turned))
-check(turned.scan === 1 && turned.body && turned.dot, 'the scan solid and the bodies see-through, the Scan key dotted for it')
+check(turned.scan === 1 && turned.body, 'the scan solid and the bodies see-through')
 await page.screenshot({ path: shotPath('reverse-body-see-through.png') })
-await viewOption(page, 'toggle-scan', 'toggle-translucent')
 await viewOption(page, 'toggle-bodies', 'toggle-bodies-transparent')
 // The tangent edges, three ways, in the Bodies key's menu.
 await viewOption(page, 'toggle-bodies', 'tangent-edges-removed')

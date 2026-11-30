@@ -24,9 +24,12 @@
 // estimates and operations that extrapolate or interpolate new geometry.
 
 import { principalFrame } from '../../../src/core/deviation/prealign'
+import { boxAngle } from '../../../src/core/geometry/planarBounds'
 import { choleskySolve, solveLinear, symmetricEigen3 } from '../../../src/core/fit/linalg'
 import type { Vec3 } from '../../../src/core/types'
 import type { SurfaceFitParams, SurfaceOrientation } from './features'
+import { fitCircle2d } from '../../../src/core/fit/circle2d'
+import { fitQuartic, refinedBoxAngle, refinedSamples, refinedSelectionFrame, quarticProjector, type QuarticPoles } from './refinedQuartic'
 import { addSurfaceLevelFairness } from './surfaceFairness'
 
 /** The smallest and largest net per side; Auto chooses within them. */
@@ -102,6 +105,8 @@ export interface SurfaceFitResult {
   nu: number
   nv: number
   heights: Float64Array
+  /** Local XYZ control coordinates for the parametric Refined fit. */
+  quartic?: QuarticPoles
   /** The fit's residuals in the plane's normal: RMS and largest, mm. */
   rms: number
   max: number
@@ -226,25 +231,50 @@ export function heightFrame(axes: readonly Vec3[], normal?: Vec3): [Vec3, Vec3, 
  *  own noise in millimetres, for Auto's net; the plane residual's spread is
  *  used when it is null. `pull` is the pull toward the plane the cells
  *  with no points near start from (PULL; 0 fits without it). */
-export function fitSurface(xyz: Float32Array | Float64Array, params: SurfaceFitParams, scatter: number | null = null, pullIn = PULL): SurfaceFitResult {
+export function fitSurface(xyz: Float32Array | Float64Array, params: SurfaceFitParams, scatter: number | null = null, pullIn = PULL, stabilizeMargin: boolean | QuarticPoles = false, exactIntegration = false): SurfaceFitResult {
   if (params.smoothingLevel !== undefined && (!Number.isInteger(params.smoothingLevel) || params.smoothingLevel < 0 || params.smoothingLevel > 5)) throw new Error('Surface smoothing level must be an integer from 0 to 5.')
-  const n = Math.floor(xyz.length / 3)
-  if (n < 4) throw new Error('Too few points to fit a surface through.')
+  const markedCount = Math.floor(xyz.length / 3)
+  if (markedCount < 4) throw new Error('Too few points to fit a surface through.')
   if (xyz.length % 3 || !xyz.every(Number.isFinite)) throw new Error('The selected region contains incomplete or non-finite coordinates.')
-  const frame = principalFrame(xyz)
-  const [au, av, an] = heightFrame(frame.axes, params.normal ?? orientationNormal(params.orientation, frame.axes[2]))
+  const refinedQuartic = params.method === 'refined' && params.orientation === 'bounds' && !params.normal &&
+    params.smoothingLevel === 1 && params.maxDegree && params.net?.u === 5 && params.net.v === 5
+  const principal = principalFrame(xyz)
+  const frame = refinedQuartic ? refinedSelectionFrame(xyz, principal) : principal
+  let [au, av, an] = heightFrame(frame.axes, params.normal ?? orientationNormal(params.orientation, frame.axes[2]))
   const c = frame.centroid
+  if (params.orientation === 'bounds' && !params.normal) {
+    // The plane normal comes from the cloud, but a patch edge follows the
+    // enclosing rectangle. On a triangular mark PCA tracks its diagonal.
+    const projected = new Float64Array(2 * markedCount)
+    for (let i = 0; i < markedCount; i++) {
+      const x = xyz[3*i] - c[0], y = xyz[3*i+1] - c[1], z = xyz[3*i+2] - c[2]
+      projected[2*i] = x*au[0] + y*au[1] + z*au[2]
+      projected[2*i+1] = x*av[0] + y*av[1] + z*av[2]
+    }
+    const angle = refinedQuartic ? refinedBoxAngle(projected) : boxAngle(projected)
+    // Of the two equivalent axes, keep U nearest the original U. Unequal
+    // U and V control counts should retain their direction on near-aligned marks.
+    const turn = angle > Math.PI/4 ? angle - Math.PI/2 : angle
+    const cos = Math.cos(turn), sin = Math.sin(turn)
+    const rotate = (a: number, b: number): Vec3 => [
+      a*au[0]+b*av[0], a*au[1]+b*av[1], a*au[2]+b*av[2],
+    ]
+    const edgeU = rotate(cos, sin)
+    av = rotate(-sin, cos)
+    au = edgeU
+  }
   // Simple is the plain fit: no pull toward the plane in the empty cells.
   const pull = params.method === 'simple' ? 0 : pullIn
   const degreeAsked = Math.max(1, Math.min(MAX_DEGREE, Math.round(Number.isFinite(params.degree) ? params.degree : 3)))
 
-  // Every point over the plane.
+  const samples = refinedQuartic && stabilizeMargin !== true ? refinedSamples(xyz) : xyz
+  const n = samples.length / 3
   const u = new Float64Array(n)
   const v = new Float64Array(n)
   const h = new Float64Array(n)
   let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity
   for (let i = 0; i < n; i++) {
-    const x = xyz[i * 3] - c[0], y = xyz[i * 3 + 1] - c[1], z = xyz[i * 3 + 2] - c[2]
+    const x = samples[i * 3] - c[0], y = samples[i * 3 + 1] - c[1], z = samples[i * 3 + 2] - c[2]
     u[i] = x * au[0] + y * au[1] + z * au[2]
     v[i] = x * av[0] + y * av[1] + z * av[2]
     h[i] = x * an[0] + y * an[1] + z * an[2]
@@ -292,6 +322,27 @@ export function fitSurface(xyz: Float32Array | Float64Array, params: SurfaceFitP
   const nv = Math.max(net.v, p + 1)
   const knotsU = clampedKnots(nu, p, uRange[0], uRange[1])
   const knotsV = clampedKnots(nv, p, vRange[0], vRange[1])
+
+  if (refinedQuartic && nu === 5 && nv === 5 && stabilizeMargin !== true) {
+    let boundedMargin
+    if (stabilizeMargin) {
+      let low = Infinity, high = -Infinity
+      for (const value of h) { low = Math.min(low, value); high = Math.max(high, value) }
+      const allowance = Math.max(extentU, extentV) * (margin + RUNAWAY_SHARE)
+      boundedMargin = { prior: stabilizeMargin, heights: [low - allowance, high + allowance] as [number, number] }
+    }
+    const quartic = fitQuartic(u, v, h, uRange, vRange, boundedMargin, exactIntegration)
+    const project = quarticProjector(quartic, uRange, vRange)
+    let sum = 0, max = 0
+    for (let i = 0; i < markedCount; i++) {
+      const x = xyz[3*i] - c[0], y = xyz[3*i+1] - c[1], z = xyz[3*i+2] - c[2]
+      const residual = project(x*au[0]+y*au[1]+z*au[2], x*av[0]+y*av[1]+z*av[2], x*an[0]+y*an[1]+z*an[2])[2]
+      sum += residual * residual
+      max = Math.max(max, Math.abs(residual))
+    }
+    return { origin: c, axisU: au, axisV: av, normal: an, uRange, vRange,
+      degree: p, knotsU, knotsV, nu, nv, heights: quartic[2], quartic, rms: Math.sqrt(sum/markedCount), max, net }
+  }
 
   // Normal equations over the heights, assembled point by point from the
   // (p + 1)² basis products each point touches.
@@ -402,7 +453,7 @@ export function fitSurface(xyz: Float32Array | Float64Array, params: SurfaceFitP
       if (i + 1 < nu && j + 2 < nv) cross(i, j, dividedWeights(xu, i, 1), dividedWeights(xv, j, 2), 3 * area)
     }
   }
-  if (params.smoothingLevel !== undefined) addSurfaceLevelFairness(ata, knotsU, knotsV, nu, nv, p, params.smoothingLevel)
+  if (params.smoothingLevel !== undefined) addSurfaceLevelFairness(ata, knotsU, knotsV, nu, nv, p, params.smoothingLevel, stabilizeMargin === true)
   // A whisper on the diagonal keeps a net span no point falls in — out in
   // the margin — from making the system singular where the bending term
   // alone does not reach it.
@@ -526,6 +577,7 @@ const ROBUST_ROUNDS = 3
 export function surfaceResiduals(fit: SurfaceFitResult, xyz: Float32Array | Float64Array): Float64Array {
   const n = Math.floor(xyz.length / 3)
   const out = new Float64Array(n)
+  const project = fit.quartic && quarticProjector(fit.quartic,fit.uRange,fit.vRange)
   const bu = new Float64Array(fit.degree + 1)
   const bv = new Float64Array(fit.degree + 1)
   for (let i = 0; i < n; i++) {
@@ -533,7 +585,7 @@ export function surfaceResiduals(fit: SurfaceFitResult, xyz: Float32Array | Floa
     const uu = x * fit.axisU[0] + y * fit.axisU[1] + z * fit.axisU[2]
     const vv = x * fit.axisV[0] + y * fit.axisV[1] + z * fit.axisV[2]
     const hh = x * fit.normal[0] + y * fit.normal[1] + z * fit.normal[2]
-    out[i] = hh - evalHeight(fit.knotsU, fit.knotsV, fit.nu, fit.nv, fit.degree, fit.heights, uu, vv, bu, bv)
+    out[i] = project ? project(uu,vv,hh)[2] : hh - evalHeight(fit.knotsU, fit.knotsV, fit.nu, fit.nv, fit.degree, fit.heights, uu, vv, bu, bv)
   }
   return out
 }
@@ -610,7 +662,34 @@ export function fitSurfaceReported(
     points = next
     fit = fitSurface(points, params)
   }
-  const away = runAway(fit, xyz, params.expandPct, params.normal, facing)
+  let away = runAway(fit, xyz, params.expandPct, params.normal, facing)
+  if (away && fit.quartic) {
+    // Near a fold, a tiny difference in fairing can move a Newton update
+    // across the finite patch boundary. Try the exact energy integral before
+    // falling back to a height field, preserving any stable parametric fit.
+    const exact = fitSurface(points, params, null, PULL, false, true)
+    if (!runAway(exact, xyz, params.expandPct, params.normal, facing) &&
+        (params.tolerance === undefined || exact.max <= params.tolerance)) {
+      fit = exact
+      away = null
+    }
+  }
+  if (away && params.method === 'refined' && params.orientation === 'bounds' && params.expandPct > 0 &&
+      params.smoothingLevel !== undefined && !strayGroups(fit, xyz, robustAt).length) {
+    let stable = fitSurface(points, { ...params, net: fit.net }, null, PULL, true)
+    if (fit.quartic && stable.rms > fit.rms && stable.max > fit.max) {
+      // The height-field fallback can flatten an almost edge-on curved wall.
+      // Preserve its three-dimensional parameters while bounding the margin.
+      const bounded = fitSurface(points, params, null, PULL, fit.quartic)
+      if (bounded.rms < stable.rms && bounded.max < stable.max &&
+          !runAway(bounded, xyz, params.expandPct, params.normal, facing)) stable = bounded
+    }
+    if ((params.tolerance === undefined || stable.max <= params.tolerance) &&
+        !runAway(stable, xyz, params.expandPct, params.normal, facing)) {
+      fit = stable
+      away = null
+    }
+  }
   if (away) {
     const strays = strayGroups(fit, xyz, robustAt)
     throw new StraysRefusal(`${away}${straysWords(strays)}`, strays)
@@ -1005,6 +1084,29 @@ export function runAway(fit: SurfaceFitResult, xyz: Float32Array | Float64Array,
     }
   }
   if (!(worst > allowed)) return null
+  // The principal-plane height on a turned wall is its axial station.
+  // Check how far a parametric extension leaves the measured cylinder
+  // before treating axial continuation as a normal departure.
+  if (fit.quartic && expandPct > 0 && !asked) {
+    const circle = fitCircle2d(pu, pv)
+    if (circle && extent >= Math.SQRT2 * circle.r && worst <= 2 * circle.r + allowed) {
+      const radialOffset = (u: number, v: number) => Math.abs(Math.hypot(u - circle.cu, v - circle.cv) - circle.r)
+      const thickness = Math.min(.02 * circle.r, .05 * (hHi - hLo))
+      if (pu.every((u, i) => radialOffset(u, pv[i]) <= thickness)) {
+        let withinBand = true
+        for (let r = 0; r < rows && withinBand; r++) for (let c = 0; c < cols; c++) {
+          const u = fit.uRange[0] + (fit.uRange[1] - fit.uRange[0]) * r / (rows - 1)
+          const v = fit.vRange[0] + (fit.vRange[1] - fit.vRange[0]) * c / (cols - 1)
+          const local = (poles: Float64Array) => evalHeight(fit.knotsU, fit.knotsV, fit.nu, fit.nv, fit.degree, poles, u, v)
+          if (radialOffset(local(fit.quartic[0]), local(fit.quartic[1])) > Math.min(allowed, RUNAWAY_SHARE * circle.r)) {
+            withinBand = false
+            break
+          }
+        }
+        if (withinBand) return null
+      }
+    }
+  }
   // The last point before the spot: the nearest over the plane.
   let last = 0, best = Infinity
   for (let i = 0; i < n; i++) {
@@ -1187,7 +1289,12 @@ function evalHeight(
 
 /** The fitted point at (u, v), in the part's frame. */
 export function evalSurface(fit: SurfaceFitResult, uu: number, vv: number): Vec3 {
-  const hh = evalHeight(fit.knotsU, fit.knotsV, fit.nu, fit.nv, fit.degree, fit.heights, uu, vv)
+  const component = (poles: Float64Array) => evalHeight(fit.knotsU,fit.knotsV,fit.nu,fit.nv,fit.degree,poles,uu,vv)
+  const hh = component(fit.heights)
+  if (fit.quartic) {
+    const u = component(fit.quartic[0]), v = component(fit.quartic[1])
+    return [0,1,2].map(k => fit.origin[k]+u*fit.axisU[k]+v*fit.axisV[k]+hh*fit.normal[k]) as Vec3
+  }
   return [
     fit.origin[0] + uu * fit.axisU[0] + vv * fit.axisV[0] + hh * fit.normal[0],
     fit.origin[1] + uu * fit.axisU[1] + vv * fit.axisV[1] + hh * fit.normal[1],
@@ -1220,14 +1327,15 @@ export function gridOf(fit: SurfaceFitResult, perSpan = GRID_PER_SPAN): { points
  *  the fit's knots and its height the pole's height over the base plane, so
  *  the pole lies where the surface's own frame puts it; the surface is the
  *  B-spline of these poles, preserved by the kernel's exact constructor. */
-export function controlNetOf(fit: Pick<SurfaceFitResult, 'origin' | 'axisU' | 'axisV' | 'normal' | 'knotsU' | 'knotsV' | 'nu' | 'nv' | 'degree' | 'heights'>): { points: Float64Array; rows: number; cols: number; degree: number } {
+export function controlNetOf(fit: Pick<SurfaceFitResult, 'origin' | 'axisU' | 'axisV' | 'normal' | 'knotsU' | 'knotsV' | 'nu' | 'nv' | 'degree' | 'heights' | 'quartic'>): { points: Float64Array; rows: number; cols: number; degree: number } {
   const gu = greville(fit.knotsU, fit.nu, fit.degree)
   const gv = greville(fit.knotsV, fit.nv, fit.degree)
   const points = new Float64Array(fit.nu * fit.nv * 3)
   for (let r = 0; r < fit.nu; r++) {
     for (let c = 0; c < fit.nv; c++) {
-      const h = fit.heights[r * fit.nv + c]
-      for (let k = 0; k < 3; k++) points[(r * fit.nv + c) * 3 + k] = fit.origin[k] + gu[r] * fit.axisU[k] + gv[c] * fit.axisV[k] + h * fit.normal[k]
+      const idx = r * fit.nv + c, h = fit.heights[idx]
+      const u = fit.quartic?.[0][idx] ?? gu[r], v = fit.quartic?.[1][idx] ?? gv[c]
+      for (let k = 0; k < 3; k++) points[(r * fit.nv + c) * 3 + k] = fit.origin[k] + u * fit.axisU[k] + v * fit.axisV[k] + h * fit.normal[k]
     }
   }
   return { points, rows: fit.nu, cols: fit.nv, degree: fit.degree }
@@ -1281,10 +1389,10 @@ export function reachOver(fit: Pick<SurfaceFitResult, 'origin' | 'axisU' | 'axis
 /** The height of a fitted surface at (u, v) as a split carries it on
  *  (reachingGridOf): the fit's own within its range; past its edge, flat
  *  along the slope it has there, read just inside it. */
-export function carriedHeight(fit: SurfaceFitResult, uu: number, vv: number): number {
+export function carriedHeight(fit: SurfaceFitResult, uu: number, vv: number, poles = fit.heights): number {
   const eu = (fit.uRange[1] - fit.uRange[0]) * 1e-4
   const ev = (fit.vRange[1] - fit.vRange[0]) * 1e-4
-  const h = (a: number, b: number) => evalHeight(fit.knotsU, fit.knotsV, fit.nu, fit.nv, fit.degree, fit.heights, a, b)
+  const h = (a: number, b: number) => evalHeight(fit.knotsU, fit.knotsV, fit.nu, fit.nv, fit.degree, poles, a, b)
   const cu = Math.min(fit.uRange[1], Math.max(fit.uRange[0], uu))
   const cv = Math.min(fit.vRange[1], Math.max(fit.vRange[0], vv))
   const at = h(cu, cv)
@@ -1324,8 +1432,10 @@ export function reachingGridOf(fit: SurfaceFitResult, u: [number, number], v: [n
   us.forEach((uu, r) => {
     vs.forEach((vv, c) => {
       const hh = carriedHeight(fit, uu, vv)
+      const x = fit.quartic ? carriedHeight(fit,uu,vv,fit.quartic[0]) : uu
+      const y = fit.quartic ? carriedHeight(fit,uu,vv,fit.quartic[1]) : vv
       const o = (r * vs.length + c) * 3
-      for (let k = 0; k < 3; k++) points[o + k] = fit.origin[k] + uu * fit.axisU[k] + vv * fit.axisV[k] + hh * fit.normal[k]
+      for (let k = 0; k < 3; k++) points[o + k] = fit.origin[k] + x * fit.axisU[k] + y * fit.axisV[k] + hh * fit.normal[k]
     })
   })
   return { points, rows: us.length, cols: vs.length }

@@ -10,12 +10,14 @@ import { useLengthDraft } from '../../../src/app/useLengthDraft'
 // it first when there was no preview.
 
 import { useState } from 'react'
+import { usePanelTool } from '../../../src/state/panelAccess'
 import { useStore } from '../../../src/state/store'
 import { undo } from '../../../src/state/historyStore'
 import { useMark } from '../../../src/state/markStore'
 import { useMeshTools } from '../state/meshStore'
 
 export function ReduceNoiseDialog({ onRun, onClose }: { onRun: (iterations: number, boundary: boolean, selectionOnly: boolean) => Promise<unknown>; onClose: () => void }) {
+  usePanelTool('Reduce Noise')
   const len = useLength()
   const wireframe = useStore((s) => s.wireframe)
   const marked = useMark((s) => s.count)
@@ -36,7 +38,7 @@ export function ReduceNoiseDialog({ onRun, onClose }: { onRun: (iterations: numb
   const run = async () => { await onRun(iterations, boundary, selectionOnly); setPreviewed(true) }
   const finish = () => { useMeshTools.getState().setCopyDeviation(false); useMeshTools.getState().setMapRange(null); onClose() }
   return (
-    <div className="modalback" data-test="reduce-noise" onKeyDown={(e) => { if (e.key === 'Escape') { if (previewed) void undo(); finish() } }}>
+    <div className="modalback tool-backdrop" data-test="reduce-noise" onKeyDown={(e) => { if (e.key === 'Escape') { if (previewed) void undo(); finish() } }}>
       <div className="modal" style={{ width: 300, display: 'grid', gap: 8, padding: 14 }}>
         <header style={{ fontWeight: 600 }}>Reduce Noise</header>
         <span>Iterations</span>

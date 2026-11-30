@@ -3,13 +3,14 @@
 // rides along while a surface fit is open. Renders nothing without a draft.
 
 import { hasDiameter } from '../core/elements/assumed'
+import type { ComponentProps } from 'react'
 import { creationMethod, methodsForKind, takesSurface } from '../core/elements/construct'
 import { isExtendable } from '../core/elements/extend'
 import { isOrientable } from '../core/elements/orient'
 import { elementKindInfo } from '../core/elements/kinds'
 import { formatDetail, formatPrimary, SIGMA_LABELS } from '../core/summary'
 import { BASE_PLANE_SEEDS } from '../core/symmetry'
-import type { SigmaPreset } from '../core/types'
+import type { SigmaPreset, Vec3 } from '../core/types'
 import { useMark } from '../state/markStore'
 import { blockedRefs, draftColorOf, orientedDraft, useStore, type SelectMode } from '../state/store'
 import { dimensionRefsOf } from '../state/sectionModel'
@@ -24,6 +25,8 @@ import { OrientFields } from './OrientFields'
 import { NameField, providersFor, RefSelect } from './RefSelect'
 import { tintStyle } from './tint'
 import { useLength } from '../app/useUnits'
+import { ConstructEditor } from './ConstructEditor'
+import { PrepareSymmetry } from './PrepareSymmetry'
 
 export function DraftEditor({
   onSelectMode,
@@ -34,6 +37,7 @@ export function DraftEditor({
   onCancelDraft,
   onConfirmDraft,
   onFindSymmetry,
+  symmetryPreview,
 }: {
   /** Switch between clicking a point and marking the surface by hand. */
   onSelectMode: (mode: SelectMode) => void
@@ -45,10 +49,11 @@ export function DraftEditor({
   onClearPaint: () => void
   onUndoPick: () => void
   onCancelDraft: () => void
-  onConfirmDraft: () => void
+  onConfirmDraft: (stay?: boolean) => void
   /** Search the scan for its mirror plane, for the open symmetry-plane
    *  draft — from its seed plane, or from the scan's principal planes. */
-  onFindSymmetry: () => void
+  onFindSymmetry: (seed?: { normal: Vec3; point: Vec3 }) => Promise<void>
+  symmetryPreview: ComponentProps<typeof PrepareSymmetry>['preview']
 }) {
   const busy = useStore((s) => s.busy)
   const elements = useStore((s) => s.elements)
@@ -116,6 +121,8 @@ export function DraftEditor({
             : `Add more points if the ${draftKind.noun} is split across unconnected patches.`
 
   if (draft === null) return null
+  if (draft.constructPanel && draft.method !== 'plane-symmetry')
+    return <ConstructEditor key={draft.kind} draft={draft} onConfirm={onConfirmDraft} onCancel={onCancelDraft} />
 
   return (
     <>
@@ -239,11 +246,15 @@ export function DraftEditor({
                   <button
                     data-test="find-symmetry"
                     disabled={busy || draft.status === 'fitting'}
-                    onClick={onFindSymmetry}
+                    onClick={() => void onFindSymmetry()}
                     title="Reflect the scan through the seed — a coordinate plane, a plane element or a section; with none, through each of its principal planes — fit the reflection back onto the scan, and read the mirror plane off the fit"
                   >
                     {draft.status === 'ready' ? 'Find again' : 'Find symmetry plane'}
                   </button>
+                  {draft.constructPanel && <details className="construct-extent">
+                    <summary>Interactive placement and analysis</summary>
+                    <PrepareSymmetry rebuild={onFindSymmetry} preview={symmetryPreview} />
+                  </details>}
                 </>
               )}
               {draft.note && (
@@ -379,7 +390,7 @@ export function DraftEditor({
             className={pulse ? 'primary block pulse' : 'primary block'}
             data-test="create-element"
             disabled={draft.status !== 'ready'}
-            onClick={onConfirmDraft}
+            onClick={() => onConfirmDraft()}
           >
             {edited ? 'Save changes' : `Create ${draftKind.noun}`}
           </button>

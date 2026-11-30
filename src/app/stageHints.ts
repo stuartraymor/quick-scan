@@ -65,8 +65,14 @@ export function openSlotHintOf(s: {
   }
   if (draft && draftMode === 'construct') {
     const method = creationMethod(draft.kind, draft.method)
+    if (draft.pickCoordinates !== undefined) return 'Click the scan to set the coordinates · Esc to stop picking'
+    if (draft.pickSource) return draft.method === 'plane-path'
+      ? 'Pick a sketch curve or CAD edge · Esc to stop picking'
+      : 'Pick a straight sketch line · Esc to stop picking'
     if (draft.pickSlot != null)
-      return picksItsPoints(draft)
+      return draft.constructPanel || method.slots[draft.pickSlot].role !== 'point'
+        ? `Click an element for “${method.slots[draft.pickSlot].label}” · Esc to stop picking`
+        : picksItsPoints(draft)
         ? `Click the scan or a point element for “${method.slots[draft.pickSlot].label}”`
         : `Click the scan to pick “${method.slots[draft.pickSlot].label}” · Esc to stop picking`
     const empty = draft.refs.findIndex((r) => r === null)

@@ -10,6 +10,7 @@ import { useLengthDraft } from '../../../src/app/useLengthDraft'
 // reduction is Quick Scan's own, run to the triangle count asked for.
 
 import { useState } from 'react'
+import { usePanelTool } from '../../../src/state/panelAccess'
 import { useStore } from '../../../src/state/store'
 import { useMeshTools } from '../state/meshStore'
 import { count } from './meshFormat'
@@ -22,6 +23,7 @@ export function reductionTarget(current: number, typed: number, as: 'triangles' 
 }
 
 export function PolygonReductionDialog({ onPreview, onReplace, onClose }: { onPreview: () => Promise<unknown>; onReplace: () => Promise<unknown>; onClose: () => void }) {
+  usePanelTool('Polygon Reduction')
   const name = useStore((s) => s.fileName)
   const current = useStore((s) => s.triangleCount)
   const len = useLength()
@@ -46,7 +48,7 @@ export function PolygonReductionDialog({ onPreview, onReplace, onClose }: { onPr
   }
   const close = () => { useMeshTools.getState().setMapRange(null); onClose() }
   return (
-    <div className="modalback" data-test="polygon-reduction" onKeyDown={(e) => { if (e.key === 'Escape') close() }}>
+    <div className="modalback tool-backdrop" data-test="polygon-reduction" onKeyDown={(e) => { if (e.key === 'Escape') close() }}>
       <div className="modal" style={{ width: 300, display: 'grid', gap: 8, padding: 14 }}>
         <header style={{ fontWeight: 600 }}>Polygon Reduction</header>
         <div className="kv"><span className="name">Active Mesh:</span><b>{name}</b></div>

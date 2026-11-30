@@ -382,6 +382,10 @@ function solveHeld(sketch: Sketch, options: SolveOptions, inspectOnly = false): 
   // A round piece measured on its rim by a gap or a span keeps its size
   // while the number is set: its centre moves, as a hand expects, and its
   // radius gives only where nothing else can.
+  // A manually placed axis relation supersedes the transverse fit. Keep
+  // the original samples for Analyze, refit, and removal of the relation.
+  const placedAxisLines = new Set(sketch.constraints.flatMap(c =>
+    (c.kind === 'horizontal' || c.kind === 'vertical') && !c.inferred ? [c.entity] : []))
   const rimSized = new Set(
     sketch.constraints.flatMap((c) => (c.kind === 'distance' && c.edge ? [c.p, ...('entity' in c.q ? [c.q] : [])].filter((a) => a.at === 'center').map((a) => a.entity) : [])),
   )
@@ -412,7 +416,7 @@ function solveHeld(sketch: Sketch, options: SolveOptions, inspectOnly = false): 
     const weights = e.kind === 'line' && e.pointWeights?.length === e.points?.length &&
       e.pointWeights?.every((w) => Number.isFinite(w) && w > 0) ? e.pointWeights : null
     const points = 'points' in e && e.points && e.points.length > 0 ? (weights ? e.points : thin(e.points)) : null
-    if (!points || e.kind === 'point') continue
+    if (!points || e.kind === 'point' || placedAxisLines.has(e.id)) continue
     const scatter = Math.max(('scatter' in e && e.scatter) || 0, 1e-3)
     softCount += points.length
     // The points as two flat arrays, and the residuals written out in
