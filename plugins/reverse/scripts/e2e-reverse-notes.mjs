@@ -133,6 +133,8 @@ try {
   const { re, screen } = reverseHelpers(page)
   const notes = () => re(() => window.__reNotes.getState().notes.map((n) => ({ id: n.id, text: n.text, on: n.on.map((t) => t.kind), done: !!n.done, reply: n.reply ?? null })))
   check(Boolean(await page.$('[data-test=note-list]')), 'the panel has Notes for the agent while the connection is on')
+  // The fixture's scan covers the CAD body. Reveal the face and edges to pick them.
+  await ok('view_set', { show: { scan: false } })
   await page.click('[data-test=note-add]')
   await sleep(150)
   check((await page.$eval('[data-test=note-add]', (b) => b.getAttribute('aria-pressed'))) === 'true', 'the Note key is in hand')
@@ -175,7 +177,7 @@ try {
 
   // On the scan above the block, the bodies put away so the scan is what
   // the click meets.
-  await ok('view_set', { show: { bodies: false } })
+  await ok('view_set', { show: { scan: true, bodies: false } })
   await page.click('[data-test=note-add]')
   const [sx, sy] = await screen([30, 15, 14])
   await page.mouse.move(sx, sy)
@@ -196,7 +198,7 @@ try {
   const listed = await ok('reverse_note_list', {})
   const [n1, n2, n3] = listed.json?.notes ?? []
   check(n1?.on?.[0]?.face?.index === top?.index && n1.on[0].face.madeBy?.name === 'Block', `reverse_note_list: note 1 on face ${n1?.on?.[0]?.face?.index}, made by ${n1?.on?.[0]?.face?.madeBy?.name}`)
-  check(Math.abs((n1?.at?.[2] ?? 0) - 10) < 1e-3, `its pin on the top, z ${n1?.at?.[2]}`)
+  check(Math.abs((n1?.at?.[2] ?? 0) - 10) < 1e-3, `its pin on the top at z ${n1?.at?.[2]} (expected 10)`)
   const edgeIds = (n2?.on ?? []).map((o) => o.edge?.index).sort((a, b) => a - b)
   check(JSON.stringify(edgeIds) === JSON.stringify([front.index, right.index].sort((a, b) => a - b)), `note 2 on edges ${edgeIds}`)
   check(n3?.on?.[0]?.scan === true && n3.nearest?.face === top?.index && Math.abs(n3.nearest.distance - 4) < 0.05, `note 3 on the scan, ${n3?.nearest?.distance?.toFixed(3)} mm above face ${n3?.nearest?.face}`)
