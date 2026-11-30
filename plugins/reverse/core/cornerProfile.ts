@@ -5,10 +5,9 @@
 // that corner. This follows the chain from where it leaves one line to where
 // it joins the other and fits the tangent round to it.
 //
-// The radius is QUICKSURFACE's: the least-squares tangent arc (centre on the
-// bisector) over the section's own points — mesh vertices and edge crossings
-// — that lie on the arc, between its two tangent points; points beyond them
-// are not counted. On analysis/corner-sweep-2026-11-19's plate this reads
+// Auto Fillet fits a tangent arc (centre on the bisector) to the measured
+// section. For a noncircular transition, the final fit is confined to the
+// points inside the fitted tangent points. On the plate reference this reads
 // R 5.004062 for the R5 round (native 5.004061) and R 4.565252 for the 3 × 9
 // elliptical corner (native 4.565252): a corner that is not circular still
 // gets the arc that fits it best, never a free curve or a chamfer. A corner
@@ -329,13 +328,20 @@ export function analyseCornerProfile(f: CornerFrame, chains: readonly (readonly 
   const spread = sa > 0 && sb > 0 ? Math.min(sa, sb) : sigma
   const jit = ja !== null && jb !== null ? Math.min(ja, jb) : ja ?? jb
   const quiet = jit !== null ? Math.min(jit, spread) : spread
-  if (profileRadius < MIN_READ_RADIUS || profileRadius * (1 - Math.sin(half)) <= 2 * quiet) return { kind: 'sharp', used, sigma, confident: true }
+  const arcDepth = profileRadius * (1 - Math.sin(half))
+  if (profileRadius < MIN_READ_RADIUS || arcDepth <= 2 * quiet) return { kind: 'sharp', used, sigma, confident: true }
   // QUICKSURFACE's radius uses every section point on the arc, wherever the
   // lines' slack put the split between flat and round: all of this run's
   // own points (strays aside) that the arc spans.
   const runPoints = fitSet === own ? best.run.filter((p) => original.has(p)) : best.run.filter((_, k) => k % Math.max(1, Math.ceil(best!.run.length / 2000)) === 0)
   const arcSet = runPoints.filter((p) => Math.abs(arcProfileDistance(f, half, bis, p, profileRadius).d) <= limit)
-  const radius = search(arcSet, false, true, Math.max(rMin, profileRadius / 1.35), Math.min(rMax, profileRadius * 1.35)) ?? profileRadius
+  const arcRms = Math.sqrt(loss(arcSet, profileRadius, false, true))
+  // For a nearly circular section, the continuous profile constrains both
+  // tangencies. An arc-only mean can otherwise reward moving a tangent point
+  // across a sample just to change which points count.
+  const radius = arcRms > Math.max(0.01 * arcDepth, 2 * quiet)
+    ? search(arcSet, false, true, Math.max(rMin, profileRadius / 1.35), Math.min(rMax, profileRadius * 1.35)) ?? profileRadius
+    : profileRadius
   const res = runPoints.map((p) => ({ p, q: arcProfileDistance(f, half, bis, p, radius) })).filter((v) => v.q.onArc)
   const inliers = res.filter((v) => Math.abs(v.q.d) <= limit)
   const share = res.length ? inliers.length / res.length : 1

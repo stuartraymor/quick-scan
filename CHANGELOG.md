@@ -1,3 +1,7 @@
+## Quick Scan 1.3.65 | Preserve Auto Fillet radii
+
+Use the continuous profile for nearly circular sections and refine the arc on its own for visibly noncircular corners. The measured plate matches in both section directions, and the elliptical corner keeps its reference radius.
+
 ## Quick Scan 1.3.64 | Preserve established Refined fits
 
 Limit the sparse Refined Surface correction to selections with fewer than eight samples per control point. Denser selections retain their existing smoothing.
