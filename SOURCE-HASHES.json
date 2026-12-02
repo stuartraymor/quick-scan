@@ -1328,7 +1328,7 @@
   "scripts/e2e-align.mjs": "57a6bd75c6c628f9a2f16e9041ebc56cf8e2b0dd17793a2d7170a899c00684e9",
   "scripts/e2e-auto-align.mjs": "50398681b38a09861a4629706439ca776f6a6913db3f413c924797961d1509dc",
   "scripts/e2e-ci.mjs": "8df030047d30218009e9950fa376040a548ae1b6a661966e0f09ba0b3d715dd5",
-  "scripts/e2e-circle.mjs": "c78d4bd1cbe5bcccb6fc1bba634fb9a3d6f885d60f12ce6b70fd03d313028bc0",
+  "scripts/e2e-circle.mjs": "611bf2d9f1c1d7571b04245fbe68abbb97f8402baf02ca6e13579328081609fd",
   "scripts/e2e-crease-fixture.mjs": "9822b193d137d9ada21fd505660b689a2f7e8846eac7f201e8c49d32015d337b",
   "scripts/e2e-crease.mjs": "32418614c657e5d9809cc78d7168ed98adfc5c34eb22d2742135e1751ddf4092",
   "scripts/e2e-datum-parity.mjs": "df2b2e8281a6e7b55864aa2f400053d37fcef052cfbf5d21eae558646505ee17",

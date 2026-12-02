@@ -101,7 +101,10 @@ const dotPixels = async ({ x, y }, half = 40) => {
 const zoomAt = async ({ x, y }, notches) => {
   await page.mouse.move(x, y)
   for (let i = 0; i < Math.abs(notches); i++) {
-    await page.mouse.wheel({ deltaY: notches > 0 ? -120 : 120 })
+    // The wheel zooms in on a positive deltaY by default (wheelZoomsOut in
+    // navSchemes, as QUICKSURFACE's scroll down zooms in). The old sign zoomed
+    // out ~3x, which drew pick 2 into the measured box and doubled the count.
+    await page.mouse.wheel({ deltaY: notches > 0 ? 120 : -120 })
     await sleep(40)
   }
   await sleep(400)
