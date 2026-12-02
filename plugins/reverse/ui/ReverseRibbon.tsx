@@ -9,6 +9,7 @@ import type { FreeformFeature } from '../core/features'
 import { fittedSheetsToTrim, startSurfaceFit, trimFittedSheets } from '../app/startSurfaceFit'
 import { useZebra } from '../state/zebraStore'
 import type { ReactNode } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { Icon, type IconName } from '../../../src/ui/icons'
 import { useStore } from '../../../src/state/store'
 import { useDeviation } from '../../../src/state/deviationStore'
@@ -75,12 +76,25 @@ async function convertFreeform(source: FreeformFeature) {
 
 /** Shared workflow buttons still call plugin-owned verbs and prerequisites. */
 export function useReverseRibbonActions(onExport: () => void, onCompare: () => void): NonNullable<PluginRuntime['ribbonActions']> {
-  const state = useReverse()
+  // Only what the keys read: this hook runs in the host's render, so a
+  // whole-store subscription re-rendered the application on every CAD-store
+  // write — a hover, a grip or a sketch point dragged (1.3.75). The drafts
+  // are read as flags: an open sketch changes on every edit.
+  const state = useReverse(useShallow((s) => ({
+    bodies: s.bodies, bodyFolders: s.bodyFolders, building: s.building, features: s.features,
+    kernelStatus: s.kernelStatus, listSelection: s.listSelection, playback: s.playback, selection: s.selection,
+    editing: reEditorOpen(s), featureBoxOpen: !!s.extrudeDraft || !!s.revolveDraft || !!s.featureDraft,
+    sheetsToTrim: fittedSheetsToTrim(s).length,
+    startFeature: s.startFeature, startExtrude: s.startExtrude, startRevolve: s.startRevolve, startSketchOn: s.startSketchOn,
+  })))
   useMark(s => s.count)
+  const agentLink = usePrefs((s) => s.agentLink)
+  const primitivesToTrim = useStore((s) => s.elements.some((e) => ['plane', 'cylinder', 'cone', 'sphere'].includes(e.fit?.kind ?? '')))
   const busy = useStore((s) => s.busy)
   const fileName = useStore((s) => s.fileName)
+  const extractable = useStore((s) => s.elements.some((e) => e.fit && ['plane', 'cylinder', 'cone', 'sphere', 'torus'].includes(e.fit.kind)) || s.sections.some((x) => x.kind === 'shadow'))
   const picking = useDeviation((s) => s.picking)
-  const locked = busy || state.building || state.playback !== null || picking || reEditorOpen(state)
+  const locked = busy || state.building || state.playback !== null || picking || state.editing
   const ready = state.kernelStatus === 'ready'
   const sketches = state.features.filter((f) => f.kind === 'sketch').length
   const editorOpen = useFreeformEditor(s => s.open)
@@ -101,7 +115,7 @@ export function useReverseRibbonActions(onExport: () => void, onCompare: () => v
     disabled: locked || !ready || !requirement,
     title: locked ? 'Finish the current operation first.' : !ready ? 'Open the CAD workspace to load the CAD kernel.' : !requirement ? reason : undefined,
   })
-  const construction = useConstructReferenceActions(busy || state.building || state.playback !== null || picking || !!state.extrudeDraft || !!state.revolveDraft || !!state.featureDraft)
+  const construction = useConstructReferenceActions(busy || state.building || state.playback !== null || picking || state.featureBoxOpen)
   return {
     ...construction,
     rebuild: action(() => {
@@ -143,12 +157,12 @@ export function useReverseRibbonActions(onExport: () => void, onCompare: () => v
     fillet: action(() => state.startFeature('fillet'), state.bodies.length > 0, 'Create or import a body first.'),
     chamfer: action(() => state.startFeature('chamfer'), state.bodies.length > 0, 'Create or import a body first.'),
     moveFace: action(() => state.startFeature('moveFace'), state.bodies.length > 0, 'Create or import a body first.'),
-    note: action(() => { useNotes.getState().setPinsShown(true); useNotes.getState().setPlacing(true) }, usePrefs.getState().agentLink, 'Switch the AI connection on first (AI tab).'),
-    notes: action(() => { useNotes.getState().setPinsShown(true); useStore.getState().setStatus('Notes for the AI are listed in the CAD panel, under Notes; their pins are on the part.') }, usePrefs.getState().agentLink, 'Switch the AI connection on first (AI tab).'),
-    trim: fittedSheetsToTrim(state).length >= 2 ? {
+    note: action(() => { useNotes.getState().setPinsShown(true); useNotes.getState().setPlacing(true) }, agentLink, 'Switch the AI connection on first (AI tab).'),
+    notes: action(() => { useNotes.getState().setPinsShown(true); useStore.getState().setStatus('Notes for the AI are listed in the CAD panel, under Notes; their pins are on the part.') }, agentLink, 'Switch the AI connection on first (AI tab).'),
+    trim: state.sheetsToTrim >= 2 ? {
       run: trimFittedSheets, disabled: busy || state.building || !ready || !!state.playback || picking,
       title: 'Trim the surfaces just created',
-    } : action(() => state.startFeature('trim', fileName ? undefined : { removed: [] }), state.bodies.filter(b => b.surface).length >= 2 || (!!fileName && (state.bodies.some((b) => b.surface) || useStore.getState().elements.some((e) => ['plane', 'cylinder', 'cone', 'sphere'].includes(e.fit?.kind ?? '')))), 'Fit surfaces or primitives first.'),
+    } : action(() => state.startFeature('trim', fileName ? undefined : { removed: [] }), state.bodies.filter(b => b.surface).length >= 2 || (!!fileName && (state.bodies.some((b) => b.surface) || primitivesToTrim)), 'Fit surfaces or primitives first.'),
     duplicateFace: action(() => state.startFeature('duplicateFace', selection?.kind === 'bodyFace'
       ? { body: selection.bodyId, faces: [selection.face] } : undefined), state.bodies.length > 0, 'Create or import a body first.'),
     sewSurfaces: action(() => {
@@ -217,6 +231,11 @@ export function useReverseRibbonActions(onExport: () => void, onCompare: () => v
     moveBody: action(() => state.startFeature('moveBody', { bodies: state.bodies.filter((b) => b.visible).map((b) => b.id) }), state.bodies.length > 0, 'Create or import a body first.'),
     scaleBody: action(() => { state.startFeature('moveBody', { bodies: state.bodies.filter((b) => b.visible).map((b) => b.id) }); useReverse.setState((s) => (s.featureDraft?.kind === 'moveBody' ? { featureDraft: { ...s.featureDraft, scale: 1 } } : {})); useStore.getState().setStatus('Scale body: type the factor in Scale — 2 doubles every size, 0.5 halves it — then Create.') }, state.bodies.length > 0, 'Create or import a body first.'),
     split: action(() => state.startFeature('split'), state.bodies.length > 0, 'Create or import a body first.'),
+    // The panel's Extract, Hole and Cut by plane, on the CAD tab from 1.3.74;
+    // the same requirements as the panel's keys (ReversePanel).
+    extract: action(() => state.startFeature('extract'), Boolean(fileName) && extractable, 'Measure a plane, cylinder, cone, sphere or torus, or make a shadow section, first.'),
+    hole: action(() => state.startFeature('hole'), state.bodies.length > 0, 'Create or import a body first.'),
+    cutPlane: action(() => state.startFeature('cutPlane'), state.bodies.length > 0, 'Create or import a body first.'),
     offsetBody: action(() => state.startFeature('offsetBody'), state.bodies.length > 0, 'Create or import a body first.'),
     compareCad: action(onCompare, !!fileName && state.features.some(f => f.kind !== 'sketch'), 'Load a scan and show a CAD surface or solid first.'),
     export: action(onExport, state.bodies.some((b) => b.visible && (b.closed || b.surface)), 'Create a visible solid or surface first.'),

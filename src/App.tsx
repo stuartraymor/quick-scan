@@ -33,6 +33,7 @@ import {
 import { chainBounds, projectCut } from './core/section/slice'
 import { shadowFlatFits } from './core/section/shadow'
 import { elementKindInfo } from './core/elements/kinds'
+import { openWorkOf } from './app/openWork'
 import { creationMethod, pathStation, takesSurface } from './core/elements/construct'
 import { defaultExtractExtension, extensionOf, fitWindow, isExtendable, sideValue } from './core/elements/extend'
 import { roleOf } from './core/elements/refs'
@@ -110,7 +111,8 @@ import type { FieldScale } from './core/field/colormap'
 import { deviationScale } from './core/deviation/deviation'
 import { thicknessScale } from './core/thickness/thickness'
 import { rigidToColumnMajor } from './core/deviation/rigid'
-import { exportElementsStep, exportScanMesh, exportScanPointCloud, exportVisibleScan, runExport, saveBuilt, textBytes, type BuiltFile } from './app/exports'
+import type { CloudFormat } from './core/exportPointCloud'
+import { exportElementsStep, exportElementsStepAs, exportScanMesh, exportScanPointCloud, exportVisibleScan, runExport, saveBuilt, textBytes, type BuiltFile } from './app/exports'
 import type { MeshFormat } from './core/exportMesh'
 import { PICK_MARK_TOOL_STATUS } from './app/deviationWorkspace'
 import { useElementField } from './app/useElementField'
@@ -129,6 +131,7 @@ import { useDragDrop } from './app/useDragDrop'
 import { useOpenFromAddress } from './app/useOpenFromAddress'
 import { useProject } from './app/useProject'
 import { prepareImage, runImport, type PreparedImage } from './app/imports'
+import { imageSheetHoldsWork, workAtRisk } from './app/project'
 import { plugins } from './plugins/registry'
 import type { PluginHost, PluginRuntime, RegistrationTarget } from './plugins/api'
 import { markHintOf, openSlotHintOf, paintHintOf, stageHintOf } from './app/stageHints'
@@ -296,13 +299,15 @@ export default function App() {
     clearHistory()
   }
 
+  // Another image lets go of what was measured on the image sheet (the other
+  // sheets stay): asked first when that is not saved, as a scan is (1.3.74).
   const openImage = (file: File) => runImport(imports, 'Reading image…', async () => {
     const image = await prepareImage(file)
     commitImage(image)
     useShell.getState().setWorkspace('flat')
     void runEdgeDetect()
     useStore.getState().setStatus(`Image loaded — ${file.name}.`)
-  })
+  }, () => !workAtRisk(imageSheetHoldsWork) || window.confirm('Opening an image replaces the measurements on the 2D image sheet, which are not saved. Continue?')).then(() => undefined)
 
   /** A section laid flat for the 2D sheet: its cut projected into its own
    *  plane, indexed for snapping, and the bounds of a sheet with room round
@@ -621,6 +626,12 @@ export default function App() {
   const handleExportStep = exportElementsStep
   const handleExportMesh = (format: MeshFormat) => exportScanMesh(sceneRef, format)
   const handleExportCloud = () => exportScanPointCloud(sceneRef, useStore.getState().cloudFormat)
+  // The ribbon's and the app menu's: the format is picked with the command and
+  // remembered, as the panel's selector remembers it.
+  const exportCloudAs = (format: CloudFormat) => {
+    useStore.getState().setCloudFormat(format)
+    return exportScanPointCloud(sceneRef, format)
+  }
 
 
   // ---- Deviation workspace -------------------------------------------------
@@ -1028,11 +1039,15 @@ export default function App() {
     // Extraction owns the next type choice; a fresh hidden draft blocks it.
     if (useStore.getState().draft) useStore.getState().cancelDraft()
     // Named as the Objects tree names it — Plane(1).
-    const name = useStore.getState().elements.find((e) => e.id === made)?.name ?? extractPreview.kind[0].toUpperCase() + extractPreview.kind.slice(1)
+    const madeElement = useStore.getState().elements.find((e) => e.id === made)
+    const name = madeElement?.name ?? extractPreview.kind[0].toUpperCase() + extractPreview.kind.slice(1)
+    // Held by Auto Constrain or a constraint: said once more as it is kept, as a
+    // tolerance read on it will say (1.3.74).
+    const hold = madeElement?.fit?.constraint ? ` It is held ${madeElement.fit.constraint.to}.` : ''
     setExtractPreview(null)
     useExtract.getState().setAnalysed(null)
     clearPaint()
-    useStore.getState().setStatus(stay ? `${name} created — select the next area, or Close.` : `${name} created.`)
+    useStore.getState().setStatus(stay ? `${name} created.${hold} Select the next area, or Close.` : `${name} created.${hold}`)
     return true
   }
   /** Clear the fit, keeping the marked area available for the next type. */
@@ -1065,12 +1080,21 @@ export default function App() {
       const refs = useStore.getState().elements.filter((e) => e.fit).map((e) => ({ id: e.id, name: e.name, fit: e.fit as FitData }))
       const label = constraintLabel(ex.constraint, refs, fit.kind).toLowerCase()
       const held = constrainFit(next, pos, selection, ex.constraint, refs, ex.coincidentAxis)
-      if (held) { next = held; notes.push(ex.coincidentAxis && canHoldCoincidentAxis(fit, ex.constraint, refs) ? `${label}, coincident axis` : label) }
+      if (held) {
+        const coincident = ex.coincidentAxis && canHoldCoincidentAxis(fit, ex.constraint, refs)
+        notes.push(coincident ? `${label}, coincident axis` : label)
+        // Recorded on the fit, so a tolerance read on it can say so (1.3.74).
+        next = { ...held, constraint: { to: notes.join(', '), auto: false, coincident: coincident || ex.constraint.startsWith('center-') } }
+      }
       else return { fit, notes, problem: `Cannot fit the selection ${label}.` }
     } else if (ex.autoConstrain) {
       const others = useStore.getState().elements.filter((e) => e.fit).map((e) => ({ id: e.id, name: e.name, fit: e.fit as FitData }))
       const auto = autoConstrainFit(next, pos, selection, others, { tiltDeg: ex.tiltDeg, coincidenceMm: ex.coincidenceMm })
-      return auto.notes.length ? { fit: auto.fit, notes: auto.notes, autoChoice: auto.choice } : null
+      if (!auto.notes.length) return null
+      const coincident = auto.fit.kind === 'sphere' || auto.notes.some((n) => n.startsWith('coincident with') || n.startsWith('on the '))
+      // A sphere is held at a centre: the origin's, or another sphere's.
+      const to = auto.fit.kind === 'sphere' ? (auto.choice?.id === 'origin' ? 'at the origin' : `at the centre of ${auto.notes[0]}`) : auto.notes.join(', ')
+      return { fit: { ...auto.fit, constraint: { to, auto: true, coincident } }, notes: auto.notes, autoChoice: auto.choice }
     }
     return next === fit && notes.length === 0 ? null : { fit: next, notes }
   }
@@ -1710,6 +1734,7 @@ export default function App() {
     runFit,
     runDeviation,
     runThickness,
+    openWork: () => openWorkOf({ confirmDraft: handleConfirmDraft, confirmSection: handleConfirmSection }),
   })
 
   const dragging = useDragDrop({ openFile, openNominal, openImage, openProject })
@@ -1991,6 +2016,8 @@ export default function App() {
         onOpenImage={openImage}
         onExportModel={() => { const cad = ribbonActions.export; if (cad) cad.run(); else handleExportStep() }}
         onExportMesh={handleExportMesh}
+        onExportElements={exportElementsStepAs}
+        onExportCloud={exportCloudAs}
         onImportCadFile={handleImportCad}
         savable={(fileName !== null && vertexCountLoaded) || elements.length > 0 || flatImageName !== null || runtimes.some((r) => r.canSave)}
       />
@@ -2010,11 +2037,14 @@ export default function App() {
         onAutoAlign={() => void session.alignment.proposeAutoAlign()}
         onFineAlign={() => setRegistration({ mode: 'fine', selectedVertices: sceneRef.current?.paintedVertices() })}
         onPointAlign={() => setRegistration({ mode: 'points' })}
+        onResetAlignment={() => void handleResetAlignment()}
         canRegister={references.length > 0}
         registrationOpen={Boolean(registration)}
         onExport={handleExportStep}
         onExportVisible={() => exportVisibleScan(sceneRef)}
-        pluginTools={active?.ribbon}
+        onExportElements={exportElementsStepAs}
+        onExportCloud={exportCloudAs}
+        onRestoreDraft={handleRestoreDraft}
         cadActions={ribbonActions}
         measureReady={runtimes.some((r) => r.measure?.modes.some((m) => !m.disabled) ?? false)}
         onSave={saveProject}

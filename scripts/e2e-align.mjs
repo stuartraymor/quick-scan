@@ -10,7 +10,7 @@
 // Prereqs: dev server running (npm run dev), Chrome installed.
 //   node scripts/e2e-align.mjs
 // Env: CHROME (chrome.exe path), APP_URL, STL (scan path), OUT_DIR (downloads).
-import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -18,17 +18,24 @@ import {
   check,
   click,
   downloadsTo,
+  exportVia,
   finish,
   fitBall,
   launchApp,
   loadScan,
+  panelClick,
   repoFile,
   rowTexts,
   selectByLabel,
   sleep,
+  startConstruct,
 } from './e2e-lib.mjs'
+import { ballPairScan } from './e2e-fixtures.mjs'
 
-const STL = process.env.STL ?? repoFile('ballbar.stl')
+// The real scan where it is at hand; else two balls at its measured distance
+// (only an 84-byte stub of ballbar.stl is kept, since 1.3.69).
+const REAL = repoFile('ballbar.stl')
+const STL = process.env.STL ?? (existsSync(REAL) && statSync(REAL).size > 1000 ? REAL : ballPairScan({ distance: 148.64 }))
 // Where the exported STEP file lands — a scratch dir, not the screenshot dir.
 const DOWNLOAD_DIR = process.env.OUT_DIR ?? mkdtempSync(join(tmpdir(), 'scanruler-step-'))
 
@@ -56,7 +63,8 @@ check(Boolean(posA), 'Sphere 1 fitted')
 check(Boolean(posB), 'Sphere 2 fitted')
 
 // Line through the two sphere centers — the datum the bar is aligned by.
-await click(page, '[data-test="fit-line"]')
+// Construct › Reference Line, through two points (the two centres).
+await startConstruct(page, 'line', 'line-two-points')
 await selectByLabel(page, '[data-test="draft-ref-0"]', 'Sphere 1')
 await selectByLabel(page, '[data-test="draft-ref-1"]', 'Sphere 2')
 await page.waitForSelector('[data-test="create-element"]:not([disabled])', { timeout: 10_000 })
@@ -64,17 +72,34 @@ await click(page, '[data-test="create-element"]')
 await sleep(200)
 console.log('elements:', JSON.stringify(await rowTexts(page)))
 
-// Align: Line 1 → +Z, origin at Sphere 1's center.
-await click(page, '[data-test="start-alignment"]')
+// Align: Line 1 → +Z, origin at Sphere 1's center. Align ▾ › Align by
+// Coordinate System; Create leaves the line's box in hand, so put it down.
+await click(page, '[data-test="cancel-draft"]').catch(() => {})
+const startAlignment = async () => {
+  await click(page, '[data-test="workspace-elements"]')
+  await click(page, '[data-test="align-menu"] > summary')
+  await click(page, '[data-test="ribbon-align-by-coordinate-system-"]')
+  await page.waitForSelector('[data-test="align-primary"]', { visible: true })
+}
+const beforeAlign = await page.evaluate(() => window.__scanruler.measure.getState().elements.filter((e) => e.kind === 'sphere').map((e) => e.fit.center))
+await startAlignment()
 await selectByLabel(page, '[data-test="align-primary"]', 'Line 1')
+// With a primary and no secondary, QUICKSURFACE ignores the third slot and the
+// part lands on the primary alone (alignModel.ts, checked against 8.0.128):
+// a secondary direction is what lets Sphere 1 set the zero point.
+await selectByLabel(page, '[data-test="align-secondary"]', 'X Axis')
 await selectByLabel(page, '[data-test="align-origin"]', 'Sphere 1')
 await page.waitForSelector('[data-test="apply-alignment"]:not([disabled])', { timeout: 10_000 })
 await click(page, '[data-test="apply-alignment"]')
 await awaitStatus('Part aligned', 'datum alignment applied')
 await sleep(300)
+// Apply keeps the box open with its choices, as QUICKSURFACE's dialog does;
+// Close puts it down.
+await click(page, '[data-test="cancel-alignment"]')
+await sleep(300)
 
-// Export the elements and read the STEP file back.
-await click(page, '[data-test="export-step"]')
+// Export the elements and read the STEP file back: Export ▾ › solids and faces.
+await exportVia(page, 'ribbon-elements-as-step-solids-and-faces')
 let stepFile = null
 for (let i = 0; i < 100 && !stepFile; i++) {
   await sleep(200)
@@ -89,16 +114,17 @@ if (stepFile) {
    *  under one of the hemisphere faces of a solid ball in the default form,
    *  under a trimmed surface in the construction-surface one. */
   const centerOf = (name) => {
-    const face = text.match(new RegExp(`ADVANCED_FACE\\('${name}',\\([^)]*\\),#(\\d+)`))?.[1]
+    const n = name.replace(/[()]/g, '\\$&')
+    const face = text.match(new RegExp(`ADVANCED_FACE\\('${n}',\\([^)]*\\),#(\\d+)`))?.[1]
     const surfId =
-      face ?? text.match(new RegExp(`RECTANGULAR_TRIMMED_SURFACE\\('${name}',#(\\d+)`))?.[1]
+      face ?? text.match(new RegExp(`RECTANGULAR_TRIMMED_SURFACE\\('${n}',#(\\d+)`))?.[1]
     const plId = entity(surfId)?.match(/#(\d+)/)?.[1]
     const ptId = entity(plId)?.match(/#(\d+)/)?.[1]
     const coords = entity(ptId)?.match(/\(([^()]*)\)/)?.[1]
     return coords?.split(',').map(Number)
   }
-  const s1 = centerOf('Sphere 1')
-  const s2 = centerOf('Sphere 2')
+  const s1 = centerOf('Sphere(1)')
+  const s2 = centerOf('Sphere(2)')
   console.log('sphere centers in STEP:', JSON.stringify({ s1, s2 }))
   check(s1 && Math.hypot(...s1) < 0.001, 'Sphere 1 center at the origin after alignment')
   check(
@@ -116,10 +142,18 @@ if (stepFile) {
   )
 }
 
-// Reset puts the part back where the scanner delivered it.
-await click(page, '[data-test="reset-alignment"]')
+// Reset puts the part back where the scanner delivered it: Align ▾ › Reset
+// alignment, the ribbon's key since 1.3.73.
+await click(page, '[data-test="workspace-elements"]')
+await click(page, '[data-test="align-menu"] > summary')
+const sphereCentres = () => page.evaluate(() => window.__scanruler.measure.getState().elements.filter((e) => e.kind === 'sphere').map((e) => e.fit.center))
+await click(page, '[data-test="ribbon-reset-alignment"]:not([disabled])')
 await awaitStatus('Alignment reset', 'alignment reset')
 await sleep(300)
+const back = await sphereCentres()
+console.log('sphere centres after reset:', JSON.stringify(back.map((c) => c.map((v) => +v.toFixed(4)))))
+check(back.length === 2 && back.every((c, i) => Math.hypot(...c.map((v, k) => v - beforeAlign[i][k])) < 1e-6), 'reset puts both balls back where the scan had them')
+check(await page.$eval('[data-test="ribbon-reset-alignment"]', (b) => b.disabled), 'and Reset alignment stands down again, with nothing left to reset')
 
 // Second pass, mix and match: level with 3 points picked straight on the
 // scan, zero on the existing Sphere 1 element. Opening the editor re-frames
@@ -157,10 +191,10 @@ const AROUND_BALL = [
   [0, 45], [45, 0], [-45, 0], [0, -45],
   [30, 30], [-30, 30], [30, -30], [-30, -30],
 ]
-await click(page, '[data-test="start-alignment"]')
+await startAlignment()
 await sleep(500)
-const ballA = await labelCenter('Sphere 1')
-const ballB = await labelCenter('Sphere 2')
+const ballA = await labelCenter('Sphere(1)')
+const ballB = await labelCenter('Sphere(2)')
 check(Boolean(ballA) && Boolean(ballB), 'both ball labels found on the re-framed stage')
 await page.select('[data-test="align-primary"]', '__pick__')
 await sleep(150)
@@ -181,8 +215,11 @@ await click(page, '[data-test="apply-alignment"]')
 await awaitStatus('Part aligned', 'picked-point alignment applied')
 await sleep(300)
 
-// Manual move / rotate: nudge the part 5 mm in X and 90° about Z.
-await click(page, '[data-test="start-manual"]')
+await click(page, '[data-test="cancel-alignment"]')
+await sleep(300)
+// Manual move / rotate: nudge the part 5 mm in X and 90° about Z. Move /
+// rotate by numbers is in the measuring panel, reached by its chip.
+await panelClick(page, '[data-test="start-manual"]')
 await page.type('[data-test="manual-mx"]', '5')
 await page.type('[data-test="manual-rz"]', '90')
 await page.waitForSelector('[data-test="apply-manual"]:not([disabled])', { timeout: 5_000 })

@@ -7,6 +7,7 @@ import type { EdgeInfo, FaceInfo } from '../core/build'
 import { findRegions } from '../core/regions'
 import { addRectangle, emptySketch } from '../core/sketch'
 import { useStore } from '../../../src/state/store'
+import { trimToleranceSource } from '../state/reDrafts'
 import { DEFAULT_FILLET_MM, DEFAULT_WALL_MM, editingFeatureId, featureDraftReady, featureOfDraft, historyEditOf, openFeatureEditor, reEditorOpen, snapFaceOf, snapPlanOf, trimToleranceFor, useReverse } from '../state/reStore'
 import { useFreeformEditor } from '../state/freeformEditorStore'
 
@@ -210,6 +211,10 @@ describe('the feature drafts', () => {
     expect(trimToleranceFor([{ kind: 'body', id: 5 }], { 5: { id: 5, status: 'ok', surface: { rms: 1, max: 2, net: { u: 3, v: 3 }, points: 50 } } })).toBe(0.5)
     expect(trimToleranceFor([], {}, { min: [-30, -80, 10], max: [12, 58.55, 61] })).toBe(0.7)
     expect(trimToleranceFor([], {}, { min: [0, 0, 0], max: [2, 1, 1] })).toBe(0.01)
+    // The note under Tolerance names the rule that set it (1.3.68).
+    expect(trimToleranceSource([], {}, { min: [-30, -80, 10], max: [12, 58.55, 61] })).toEqual({ kind: 'scan', span: 138.55 })
+    expect(trimToleranceSource([{ kind: 'body', id: 6 }], useReverse.getState().results, null)).toEqual({ kind: 'fits' })
+    expect(trimToleranceSource([{ kind: 'element', id: 9 }], {}, null)).toEqual({ kind: 'default' })
     const f = featureOfDraft(d, 7, 'Trim 1')
     expect(f?.kind === 'trim' && f.tools.length === 2 && f.overlap === 0.1).toBe(true)
     useReverse.getState().setFeatureDraft({ tools: [] })

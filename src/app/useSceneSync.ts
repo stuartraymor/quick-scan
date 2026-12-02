@@ -376,6 +376,8 @@ export function useSceneSync({
     ...(alignDraft ? [alignDraft.primary, alignDraft.secondary, alignDraft.origin] : []),
     sectionDraft?.ref ?? null,
     ...selectedRows.map((key) => { const row = /^element:(\d+)$/.exec(key); return row ? Number(row[1]) : null }),
+    // A dimension or tolerance row lights the elements it stands on (1.3.74).
+    ...selectedRows.flatMap((key) => { const row = /^dimension:(\d+)$/.exec(key); return row ? useStore.getState().dimensions.find((d) => d.id === Number(row[1]))?.refs ?? [] : [] }),
   ].filter((r): r is number => typeof r === 'number'))]
   const highlightKey = highlightIds.join(',')
   // What is open in an editor is drawn as the pending preview instead of as

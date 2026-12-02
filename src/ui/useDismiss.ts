@@ -29,9 +29,6 @@ if (typeof window !== 'undefined') {
   }, true)
 }
 
-/** Whether a menu or dialog that takes Escape is open. */
-export const escapeTaken = (): boolean => takers.length > 0
-
 /** Close on the ways out while `open`; `onClose` may change between renders. */
 export function useDismiss(open: boolean, onClose: () => void, options: DismissOptions = {}): void {
   const closeRef = useRef(onClose)

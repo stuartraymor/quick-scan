@@ -57,7 +57,9 @@ export function FlatPanel({
   const imageName = useFlat((s) => s.imageName)
   const imageWidth = useFlat((s) => s.imageWidth)
   const imageHeight = useFlat((s) => s.imageHeight)
-  const imageBusy = useFlat((s) => s.imageBusy)
+  // An image is read as every file is, under the session's busy flag
+  // (runImport), and its slot greys with the others' while it is.
+  const busy = useStore((s) => s.busy)
   const meta = useFlat((s) => s.metaPxPerMm)
   const pxPerMm = useFlat((s) => s.pxPerMm)
   const calSource = useFlat((s) => s.calSource)
@@ -186,7 +188,7 @@ export function FlatPanel({
             name={imageName}
             detail={`${imageWidth.toLocaleString('en-US')} × ${imageHeight.toLocaleString('en-US')} px`}
             dotColor="#8b9099"
-            busy={imageBusy}
+            busy={busy}
             accept={IMAGE_ACCEPT}
             formats={IMAGE_FORMATS}
             onOpen={onOpenImage}

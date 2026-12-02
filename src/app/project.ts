@@ -69,15 +69,16 @@ export function readAs(fileName: string, member: string): string {
   return extensionOf(fileName) === ext ? fileName : `${fileName.replace(/\.[^.]+$/, '')}.${ext}`
 }
 
+const sheetHasWork = (sheet: SheetState) =>
+  sheet.elements.length > 0 ||
+  sheet.dimensions.length > 0 ||
+  sheet.counts.length > 0 ||
+  sheet.notes.length > 0
+
 /** True when the session holds work worth a warning before it is replaced. */
 export function sessionIsDirty(): boolean {
   const s = useStore.getState()
   const f = useFlat.getState()
-  const sheetHasWork = (sheet: SheetState) =>
-    sheet.elements.length > 0 ||
-    sheet.dimensions.length > 0 ||
-    sheet.counts.length > 0 ||
-    sheet.notes.length > 0
   return (
     s.elements.length > 0 ||
     s.dimensions.length > 0 ||
@@ -141,6 +142,24 @@ export function watchUnsaved(probe: () => boolean): () => void {
 }
 
 export const projectUnsaved = (): boolean | null => (unsavedProbe ? unsavedProbe() : null)
+
+/** Whether replacing the session would lose work: work held (`held`, the
+ *  session's by default) that is not saved, as the unsaved watch says — or,
+ *  where nothing watches (headless), any work at all. Opening a scan, an
+ *  image or a project asks on this one test (1.3.74; a scan opened over
+ *  work was let go of without a word before). A scan alone is no work: it
+ *  can be opened again. */
+export function workAtRisk(held: () => boolean = sessionIsDirty): boolean {
+  return held() && (projectUnsaved() ?? true)
+}
+
+/** Measurements on the 2D image sheet: what opening another image lets go
+ *  of (flatStore.finishImageLoad). The other sheets stay. */
+export function imageSheetHoldsWork(): boolean {
+  const f = useFlat.getState()
+  const sheet = f.subject.kind === 'image' ? f : f.sheets.image
+  return sheet ? sheetHasWork(sheet) : false
+}
 
 /** True when there is anything to save as a project: a scan, an image, or
  *  a plugin's work — or a part kept from the project opened last. */

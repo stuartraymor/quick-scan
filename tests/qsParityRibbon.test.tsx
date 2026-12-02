@@ -59,7 +59,7 @@ describe('QUICKSURFACE ribbon parity', () => {
     const html = render('analysis')
     expect(groups(html)).toEqual(['Tools', 'Control', 'Inspection', 'Assistant'])
     const keys = [...html.matchAll(/class="ribbon-text-key[^"]*"[^>]*>(?:<[^>]+>)*([^<]+)</g)].map(m => m[1])
-    expect([...tools(html), ...keys]).toEqual(expect.arrayContaining(['Measure', 'Surface Area', 'Volume', 'Zebra Stripes', 'Environment Map', 'Draft', 'Snapshot', 'Compare', 'Compare to other meshes', 'Wall thickness', '2D Measure']))
+    expect([...tools(html), ...keys]).toEqual(expect.arrayContaining(['Measure', 'Surface Area', 'Volume', 'Zebra Stripes', 'Environment Map', 'Draft', 'Snapshot', 'Compare', 'Compare to other meshes', 'Section', 'Wall thickness', '2D Measure']))
   })
 
   it('Scan Data › Export Visible exports the scan mesh, not the elements STEP (audit W-01)', () => {
@@ -117,7 +117,10 @@ describe('QUICKSURFACE ribbon parity', () => {
     expect(groups(render('ai'))).toEqual(expect.arrayContaining(['Connection', 'Rebuild', 'Notes']))
     const html = render('main')
     const menu = html.match(/data-test="align-menu"[\s\S]*?<\/details>/)?.[0] ?? ''
-    expect((menu.match(/data-test="ribbon-/g) ?? []).length).toBe(5)
+    // QUICKSURFACE's five methods, then Quick Scan's Move / rotate by numbers
+    // (1.3.74; Reset alignment too where the host wires it).
+    expect((menu.match(/data-test="ribbon-/g) ?? []).length).toBe(6)
+    expect(menu).toContain('data-test="ribbon-move-rotate-by-numbers-"')
     expect(menu).toContain('data-test="ribbon-auto-align-"')
     expect(menu).toContain('Align Interactive')
   })

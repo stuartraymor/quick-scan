@@ -60,7 +60,13 @@ export function filletRingScan({ R = 25, r = 3, radial = 240, tube = 24 } = {}) 
  *  round, seen from the top, and create it. Returns whether the click gave a
  *  preview. Needs the app's development hook, window.__scanruler. */
 export async function fitFilletTorus(page, { R = 25, r = 3 } = {}, { click, previewReady, sleep }) {
-  await click(page, '[data-test=fit-torus]')
+  // The measuring panel's Torus key where it is on screen; else Construct ›
+  // Torus, the ribbon's key since 1.3.73 (the panel is closed at the start).
+  if (await page.$eval('[data-test=fit-torus]', (b) => b.getBoundingClientRect().width > 0).catch(() => false)) await click(page, '[data-test=fit-torus]')
+  else {
+    await click(page, '[data-test=ribbon-tab-construct]')
+    await click(page, '[data-test=ribbon-torus]')
+  }
   const rect = await page.$eval('.viewslot canvas', (el) => {
     const b = el.getBoundingClientRect()
     return { left: b.x, top: b.y, w: b.width, h: b.height }
@@ -242,6 +248,28 @@ export function noisyBoxScan({ seed = 7, noise: spread = 0.02, holes = false, he
     o += 2
   }
   return { bytes: buf, triangles: tris.length }
+}
+
+/** A closed hollow box: 40 × 30 × 20 mm outside, walls `wall` thick all
+ *  round, the cavity's faces wound inward — a part whose wall thickness is
+ *  known everywhere, for the Wall thickness checks where the real scan
+ *  (block-marius.stl) is not at hand. Gridded at about a millimetre. The
+ *  STL's path. */
+export function hollowBoxScan({ wall = 2 } = {}) {
+  const corners = []
+  const box = (w, d, h, at, inward) => {
+    const { positions, indices } = blockScan(w, d, h, { at: [at[0], at[1]] })
+    const p = (i) => [positions[3 * i], positions[3 * i + 1], positions[3 * i + 2] + at[2]]
+    for (let i = 0; i < indices.length; i += 3) {
+      const [a, b, c] = [p(indices[i]), p(indices[i + 1]), p(indices[i + 2])]
+      corners.push(...(inward ? [a, c, b] : [a, b, c]))
+    }
+  }
+  box(40, 30, 20, [0, 0, 0], false)
+  box(40 - 2 * wall, 30 - 2 * wall, 20 - 2 * wall, [wall, wall, wall], true)
+  const path = join(mkdtempSync(join(tmpdir(), 'scanruler-hollow-')), 'hollow-box.stl')
+  writeFileSync(path, stl('ScanRuler e2e hollow box', corners))
+  return path
 }
 
 /** A block 40 × 30 × 20 mm on the XY plane, notched as the label printer of

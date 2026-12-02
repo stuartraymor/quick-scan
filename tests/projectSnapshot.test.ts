@@ -23,11 +23,11 @@ describe('cached project snapshots', () => {
     const cache = new ProjectSnapshotCache(() => current)
     const savedSnapshot = cache.forWrite()
     const savedKey = cache.key(savedSnapshot)
-    current = { ...current, manifest: { ...current.manifest, workspace: 'flat' } }
+    current = { ...current, manifest: { ...current.manifest, name: 'renamed' } }
     cache.invalidate()
     expect(cache.inspect().signature).not.toBe(savedKey)
-    expect(cache.forWrite().manifest.workspace).toBe('flat')
-    expect(savedSnapshot.manifest.workspace).not.toBe('flat')
+    expect(cache.forWrite().manifest.name).toBe('renamed')
+    expect(savedSnapshot.manifest.name).not.toBe('renamed')
   })
 
   it('does not let an older completed write evict a newer pending snapshot', () => {
@@ -57,12 +57,23 @@ describe('cached project snapshots', () => {
     const original = structuredClone(current)
     const cache = new ProjectSnapshotCache(() => current)
     const saved = cache.inspect().signature
-    current = { ...current, manifest: { ...current.manifest, workspace: 'flat' } }
+    current = { ...current, manifest: { ...current.manifest, name: 'renamed' } }
     cache.invalidate()
     expect(cache.inspect().signature).not.toBe(saved)
     current = original
     cache.invalidate()
     expect(cache.inspect().signature).toBe(saved)
+  })
+
+  it('writes the tab and the camera, and does not count them as a change (1.3.70)', () => {
+    let current = project()
+    const cache = new ProjectSnapshotCache(() => current)
+    const saved = cache.inspect().signature
+    current = { ...current, manifest: { ...current.manifest, workspace: 'flat', viewport: { position: [1, 2, 3], target: [0, 0, 0], up: [0, 0, 1], zoom: 2 } as never } }
+    cache.invalidate()
+    expect(cache.inspect().signature).toBe(saved)
+    expect(cache.forWrite().manifest.workspace).toBe('flat')
+    expect(cache.forWrite().manifest.viewport).toBeDefined()
   })
 
   it('distinguishes replacement source bytes with the same name', () => {

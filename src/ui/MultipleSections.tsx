@@ -10,7 +10,6 @@ import { distToSegment2 } from '../core/flat/vec2'
 import { canCutAlong, sectionFrameAlong, sectionRefAxis, type SectionPlaneRef, type SectionRef } from '../core/section/frame'
 import { defaultMultipleSectionSettings as defaults, type MultipleSectionSettings } from '../core/section/multiple'
 import { useMark } from '../state/markStore'
-import { useShell } from '../state/shellStore'
 import { useStore } from '../state/store'
 import type { SceneManager } from '../viewer/SceneManager'
 import { MultipleSectionsOverlay } from '../viewer/multipleSectionsOverlay'
@@ -275,8 +274,4 @@ export function MultipleSections({ scene, guides, commit, onClose }: Props) {
         <button type="button" data-test="sections-close" onClick={onClose}>Close</button></footer>
     </div>
   </section>, document.body)
-}
-
-export function openMultipleSections(): void {
-  useShell.getState().setMultipleSectionsOpen(true)
 }

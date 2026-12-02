@@ -12,7 +12,7 @@
 // arbitrary (u, v) (Stam 1998) is not needed for either and is left out.
 
 import type { Vec3 } from '../../../../src/core/types'
-import { type Cage, type CageTopology, edgeKey, topology, vertexCount } from './cage'
+import { type Cage, type CageTopology, topology, vertexCount } from './cage'
 import { subdivided, vertexRule } from './subdivide'
 
 export interface LimitMesh {
@@ -130,11 +130,4 @@ export function cageVertexLimits(c: Cage): Vec3[] {
   const out: Vec3[] = []
   for (let v = 0; v < n; v++) out.push([lp[v * 3], lp[v * 3 + 1], lp[v * 3 + 2]])
   return out
-}
-
-/** The vertices of a limit mesh that lie on crease or boundary curves of
- *  the cage: the limit of a crease is the cubic B-spline through its
- *  control vertices. Keyed by the fine cage's edges. */
-export function creaseEdgeKeys(c: Cage): Set<string> {
-  return new Set(c.creases.map(([a, b]) => edgeKey(a, b)))
 }

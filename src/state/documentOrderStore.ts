@@ -301,9 +301,6 @@ function adoptOwnerRollback(): void {
 
 export const setDocumentHistoryBoundary = (at: number | null): boolean => applyDocumentHistoryBoundary(at)
 
-/** Index of a recipe in the History, or -1. */
-export const documentOrderIndex = (key: string): number => useDocumentOrder.getState().keys.indexOf(key)
-
 /** True when the recipe is below End of Model. */
 export function documentKeyRolled(key: string): boolean {
   const s = useDocumentOrder.getState()

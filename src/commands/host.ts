@@ -94,7 +94,6 @@ export function sessionBusy(): string | null {
   // by whatever set it off: a picture taken before it lands is bare.
   if (d.referenceStatus === 'running') return 'the deviation map on the reference is being measured'
   if (useThickness.getState().status === 'running') return 'the wall thickness is being measured'
-  if (useFlat.getState().imageBusy) return 'the image is being read'
   if (s.draft?.status === 'fitting' || s.elements.some((e) => e.status === 'fitting')) return 'an element is being fitted'
   return pluginBusy()
 }

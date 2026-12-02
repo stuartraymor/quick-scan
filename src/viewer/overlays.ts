@@ -13,6 +13,7 @@ import type { FitData, Vec3 } from '../core/types'
 import type { PickMarker } from './PickScene'
 import { DEFAULT_THEME, type ViewTheme } from './viewThemes'
 import { frameQuaternion } from './frameBasis'
+import { MaterialRetirement } from './retireMaterials'
 import { pinLabel, pinValue, type PinVerdict } from './pinLabel'
 export { pinLabel, type PinVerdict } from './pinLabel'
 
@@ -258,6 +259,9 @@ export class Overlays {
   private unitPlaneEdges = new THREE.EdgesGeometry(this.unitPlane)
   private unitCylinderEdges = new THREE.EdgesGeometry(this.unitCylinder)
   private probeGeometry = new THREE.SphereGeometry(1, 18, 12)
+  /** Materials replaced are disposed after the next render, so the
+   *  replacement reuses their compiled shader: see retireMaterials. */
+  private retired = new MaterialRetirement()
 
   constructor(private ctx: OverlaysContext) {
     ctx.partGroup.add(this.overlayGroup)
@@ -348,7 +352,7 @@ export class Overlays {
         this.shellMaterials.set(el.id, entry)
         this.applyHighlight(el.id, entry)
         this.overlayCleanup.push(() => {
-          shell.dispose()
+          this.retired.retire(shell)
           ownedGeometry(shape)?.dispose()
         })
       }
@@ -360,7 +364,7 @@ export class Overlays {
       marker.userData.elementId = el.id
       this.overlayGroup.add(marker)
       this.overlayPickables.push(marker)
-      this.overlayCleanup.push(() => dotMat.dispose())
+      this.overlayCleanup.push(() => this.retired.retire(dotMat))
 
       // The line a cylinder is measured along, and the direction a plane
       // faces, are results in their own right — both get drawn.
@@ -390,7 +394,7 @@ export class Overlays {
       this.overlayGroup.add(new THREE.Line(geo, mat))
       this.overlayCleanup.push(() => {
         geo.dispose()
-        mat.dispose()
+        this.retired.retire(mat)
       })
 
       const label = pinLabel('distance-label', p.title, p.value, undefined, p)
@@ -424,7 +428,7 @@ export class Overlays {
       opacity: 0.8,
     })
     this.calloutMaterials.push(mat)
-    this.overlayCleanup.push(() => mat.dispose())
+    this.overlayCleanup.push(() => this.retired.retire(mat))
 
     // Drawn out to 1 about the vertex, and scaled to its reach on the screen.
     const fan = new THREE.Group()
@@ -559,7 +563,7 @@ export class Overlays {
       this.selectionGroup.add(mesh)
       this.selectionCleanup.push(() => {
         geo.dispose()
-        mat.dispose()
+        this.retired.retire(mat)
       })
       return
     }
@@ -592,7 +596,7 @@ export class Overlays {
       this.selectionGroup.add(mesh)
       this.selectionCleanup.push(() => {
         geo.dispose()
-        mat.dispose()
+        this.retired.retire(mat)
       })
       return
     }
@@ -607,7 +611,7 @@ export class Overlays {
       this.selectionGroup.add(mesh)
       this.selectionCleanup.push(() => {
         geo.dispose()
-        mat.dispose()
+        this.retired.retire(mat)
       })
       return
     }
@@ -626,7 +630,7 @@ export class Overlays {
     }
     this.selectionGroup.add(mesh)
     this.selectionCleanup.push(() => {
-      mat.dispose()
+      this.retired.retire(mat)
       ownedGeometry(mesh)?.dispose()
     })
   }
@@ -809,7 +813,7 @@ export class Overlays {
     line.quaternion.copy(placed.quaternion)
     line.scale.copy(placed.scale)
     line.renderOrder = 3
-    return { line, dispose: () => material.dispose() }
+    return { line, dispose: () => this.retired.retire(material) }
   }
 
   /** How far off the element's centre its label should float.
@@ -889,7 +893,7 @@ export class Overlays {
       line: new THREE.Line(geo, mat),
       dispose: () => {
         geo.dispose()
-        mat.dispose()
+        this.retired.retire(mat)
       },
     }
   }
@@ -899,7 +903,7 @@ export class Overlays {
     this.ctx.invalidate()
     if (this.previewShape) {
       this.previewGroup.remove(this.previewShape)
-      ;(this.previewShape.material as THREE.Material).dispose()
+      this.retired.retire(this.previewShape.material as THREE.Material)
       ownedGeometry(this.previewShape)?.dispose()
       this.previewShape = null
     }
@@ -1011,7 +1015,7 @@ export class Overlays {
       rim.renderOrder = 5
       this.previewEnds.add(rim)
       this.previewEndCleanup.push(() => {
-        rimMat.dispose()
+        this.retired.retire(rimMat)
         rimShape.dispose()
       })
       if (!held) continue
@@ -1032,7 +1036,7 @@ export class Overlays {
       cap.scale.setScalar(r)
       cap.renderOrder = 4
       this.previewEnds.add(cap)
-      this.previewEndCleanup.push(() => capMat.dispose())
+      this.previewEndCleanup.push(() => this.retired.retire(capMat))
     }
   }
 
@@ -1058,7 +1062,7 @@ export class Overlays {
       this.probePins.push({ dot, label, point: new THREE.Vector3(...probe.point) })
 
       this.probeCleanup.push(() => {
-        material.dispose()
+        this.retired.retire(material)
         label.element.remove()
       })
     }
@@ -1176,7 +1180,7 @@ export class Overlays {
       this.pickMarkerGroup.add(label)
 
       this.pickMarkerCleanup.push(() => {
-        material.dispose()
+        this.retired.retire(material)
         label.element.remove()
       })
     }
@@ -1193,5 +1197,11 @@ export class Overlays {
     this.unitCylinder.dispose()
     this.unitPlane.dispose()
     this.unitDisc.dispose()
+    this.retired.flush()
+  }
+
+  /** After each render of the view: what the frame replaced can go now. */
+  afterRender(): void {
+    this.retired.flush()
   }
 }

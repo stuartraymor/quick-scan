@@ -186,7 +186,10 @@ export interface PluginRuntime {
   registrationTargets?: readonly RegistrationTarget[]
   /** The current modeless tool window; changing its key reveals the controls. */
   toolContext?: { title: string; key: string; active: boolean }
-  /** The workspace's grouped desktop ribbon actions. */
+  /** The workspace's grouped desktop ribbon actions. Kept for plugins that
+   *  provide one; the desktop ribbon lays out its tabs as QUICKSURFACE does and
+   *  reaches plugin verbs through `ribbonActions`, so it does not mount this
+   *  (1.3.74 removed the `pluginTools` prop that took it and never drew it). */
   ribbon?: ReactNode
   /** Named actions a shared workflow ribbon can present without importing a plugin. */
   ribbonActions?: Record<string, { run: () => void; disabled: boolean; title?: string }>

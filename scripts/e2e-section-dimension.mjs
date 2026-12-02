@@ -21,9 +21,16 @@ import {
   selectByLabel,
   shotPath,
   sleep,
+  startDimension,
+  startSection,
 } from './e2e-lib.mjs'
+import { existsSync } from 'node:fs'
+import { ballPairScan } from './e2e-fixtures.mjs'
 
-const STL = process.env.STL ?? repoFile('ballbar.stl')
+// The real ball bar where it is at hand; otherwise two generated balls the
+// same 148.64 mm apart, so the check runs in CI (as e2e-agent does).
+const REAL = repoFile('ballbar.stl')
+const STL = process.env.STL ?? (existsSync(REAL) ? REAL : ballPairScan())
 
 const { browser, page, consoleErrors } = await launchApp()
 await loadScan(page, STL)
@@ -36,7 +43,7 @@ if (!(await fitBall(page, rect, false, 1))) {
 }
 
 // ---- the section ------------------------------------------------------------
-await click(page, '[data-test="fit-section"]')
+await startSection(page)
 await selectByLabel(page, '[data-test="section-ref"]', 'XY plane')
 await page.waitForFunction(
   () =>
@@ -50,7 +57,7 @@ check((await page.$$('[data-test="section-row"]')).length === 1, 'the section is
 const color = await page.evaluate(async () => (await import('/src/state/store.ts')).useStore.getState().sections[0].color)
 
 // ---- the dimension ----------------------------------------------------------
-await click(page, '[data-test="new-dimension"]')
+await startDimension(page)
 await selectByLabel(page, '[data-test="dim-ref-0"]', 'Sphere 1')
 const optionTexts = await page.$$eval('[data-test="dim-ref-1"] option', (els) => els.map((e) => e.textContent))
 console.log('slot 2 offers:', JSON.stringify(optionTexts))
@@ -109,7 +116,7 @@ await click(page, '[data-test="add-dimension"]')
 await sleep(300)
 const rows = await page.$$eval('[data-test="dimension-row"]', (els) => els.map((e) => e.textContent.replace(/\s+/g, ' ').trim()))
 console.log('dimensions:', JSON.stringify(rows))
-check(rows.length === 1 && /Sphere 1 → Section 1/.test(rows[0]), 'the dimension is listed from the ball to the section')
+check(rows.length === 1 && /Sphere ?\(?1\)? → Section 1/.test(rows[0]), 'the dimension is listed from the ball to the section')
 
 // ---- the section removed ----------------------------------------------------
 await page.keyboard.press('Escape')

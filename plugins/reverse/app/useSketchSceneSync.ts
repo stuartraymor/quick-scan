@@ -34,7 +34,7 @@ import { useHeldDimension } from '../state/heldDimensionStore'
 import { fmtLen } from '../../../src/core/units'
 import { useRePrefs } from '../state/rePrefs'
 import { arcThrough, chainArcStart, dragHandleAt, sketchHoverAt, splineClosesAt, useReverse, type SketchHover } from '../state/reStore'
-import { sketchDragGuide, sketchDragSnap } from '../state/reSketchSlice'
+import { pointInHand, sketchDragGuide, sketchDragSnap } from '../state/reSketchSlice'
 import type { FlatScene, SketchDimensionItem } from '../../../src/viewer/FlatScene'
 import { SKETCH_DOT, SKETCH_LINE, sketchPalette } from '../viewer/sketchPalette'
 import { exactComb } from '../core/curvatureComb'
@@ -278,6 +278,23 @@ export function controlPolygonMarks(points: readonly Vec2[], unitsPerPixel: numb
     }
   }
   return result
+}
+
+/** A dashed guide from `a` to `b` only — the alignment a dragged end was
+ *  put on (QUICKSURFACE draws the run-on of a level line out to the end, or
+ *  the line come level or plumb along itself). */
+export function dragAlignMarks(a: Vec2, b: Vec2, radius: number): FlatFit[] {
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1])
+  if (!(length > 1e-9) || !(radius > 0) || !Number.isFinite(radius)) return []
+  const dir: Vec2 = [(b[0] - a[0]) / length, (b[1] - a[1]) / length]
+  const step = Math.max(radius * 0.8, length / 180)
+  const fits: FlatFit[] = []
+  for (let t = 0; t < length; t += step) {
+    const last = Math.min(length, t + step * 0.5)
+    const fit = lineFit([a[0] + dir[0] * t, a[1] + dir[1] * t], [a[0] + dir[0] * last, a[1] + dir[1] * last])
+    if (fit) fits.push(fit)
+  }
+  return fits
 }
 
 export function dragCarrierMarks(a: Vec2, b: Vec2, at: Vec2, radius: number): FlatFit[] {
@@ -591,6 +608,7 @@ export function useSketchSceneSync({
       const reach = Math.max(len2(sub2(guide.a, guide.b)), len2(sub2(guide.a, guide.at))) + guide.radius * 5
       for (const p of [guide.a, guide.b, ...guide.crossings.filter(p => len2(sub2(p, guide.a)) <= reach)])
         fits.push(...snapMark('entity', p, guide.radius * 0.22))
+      if (guide.align) fits.push(...dragAlignMarks(guide.align.from, guide.align.to, guide.radius))
     }
     // The handle in the hand, once it has caught something: ringed on a
     // point, boxed on a piece, as QUICKSURFACE marks it.
@@ -619,6 +637,10 @@ export function useSketchSceneSync({
     const lit = new Set([...(pick?.pieces ?? []), ...(boxed.current?.ids ?? []), ...(held ? constraintEntities(held) : []), ...(fixPointed !== null ? [fixPointed] : [])])
     const litPoints: Vec2[] = []
     if (pick?.point) litPoints.push(pick.point)
+    // An end point selected alone is lit as a picked point is.
+    const inHand = pointInHand(draft)
+    const handOwner = inHand ? entityOf(sketch, inHand.entity) : null
+    if (inHand && handOwner) litPoints.push(anchorPoint(handOwner, inHand.at))
     for (const a of held ? constraintAnchors(held) : []) {
       const e = entityOf(sketch, a.entity)
       if (e) litPoints.push(anchorPoint(e, a.at))

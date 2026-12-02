@@ -194,7 +194,7 @@ export function historyBlocked(): boolean {
   const s = useStore.getState(), f = useFlat.getState(), d = useDeviation.getState(), t = useThickness.getState()
   // A kind merely in hand — the empty draft Create leaves behind — blocks
   // nothing; a box with work in it does.
-  return useHistory.getState().restoring || paused > 0 || hooks.blocked() || s.busy || f.imageBusy ||
+  return useHistory.getState().restoring || paused > 0 || hooks.blocked() || s.busy ||
     d.nominalBusy || d.alignStatus === 'running' || d.mapStatus === 'running' || t.status === 'running' ||
     !!(draftHolds(s.draft) || dimHolds(s.dimDraft) || s.alignDraft || s.sectionDraft || flatDraftHolds(f.draft) || dimHolds(f.dimDraft) || f.tool.kind !== 'none') ||
     participants.some((p) => p.blocked?.())

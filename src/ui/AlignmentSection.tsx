@@ -12,6 +12,7 @@ import {
 import { rigidApply, rigidRotate, type Rigid } from '../core/deviation/rigid'
 import type { Vec3 } from '../core/types'
 import { useShell } from '../state/shellStore'
+import { useManualMove } from '../state/manualMoveStore'
 import type { RefRole } from '../core/elements/refs'
 import {
   alignCenterOf,
@@ -173,12 +174,13 @@ export function AlignmentSection({
   const undoAlignmentPick = useStore((s) => s.undoAlignmentPick)
 
   // The manual move / rotate box: six typed-in numbers, NaN while a field is
-  // empty. Purely local — it needs no viewport interaction.
+  // empty. Held in its own store (1.3.74) so the ribbon's Align ▾ opens it too.
   // Held as typed — the moves in the units shown — and turned into
   // millimetres when applied.
   const [scope,setScope]=useState({features:true,importedCad:false})
   useEffect(()=>{if(!preparing)setScope({features:true,importedCad:false})},[preparing])
-  const [manual, setManual] = useState<number[] | null>(null)
+  const manual = useManualMove((s) => s.values)
+  const setManual = useManualMove((s) => s.setValues)
   // Translate X / Y / Z, typed in the units shown, added after the alignment.
   const [shift, setShift] = useState(['0', '0', '0'])
   const draftOpen = alignDraft !== null
@@ -366,7 +368,7 @@ export function AlignmentSection({
             className="block"
             data-test="start-manual"
             disabled={!fileName || busy}
-            onClick={() => setManual([NaN, NaN, NaN, NaN, NaN, NaN])}
+            onClick={() => useManualMove.getState().open()}
           >
             Move / rotate by numbers
           </button>

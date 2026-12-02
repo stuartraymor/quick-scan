@@ -3,15 +3,17 @@
 // analytic STEP, and the scan itself as a mesh (STL or 3MF) or a point cloud
 // in the pose it is shown in.
 import type { RefObject } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { drawnFit } from '../core/elements/assumed'
-import type { StepSection } from '../core/exportStep'
+import type { StepSection, StepStyle } from '../core/exportStep'
 import { buildMeshFile, type MeshFormat } from '../core/exportMesh'
 import type { CloudFormat } from '../core/exportPointCloud'
 import { computeVertexNormals } from '../core/geometry/normals'
 import { liftFlatFit } from '../core/section/lift'
 import { shadowRegions } from '../core/section/shadow'
 import type { PrismInput } from '../core/stepBrep'
-import { fileSafe } from '../core/project/manifest'
+import { documentStem, fileSafe } from '../core/project/manifest'
+import { useDocument } from '../state/documentStore'
 import { isExtruded } from '../state/sectionModel'
 import { useStore, type Section } from '../state/store'
 import { useDeviation } from '../state/deviationStore'
@@ -34,12 +36,18 @@ export const saveFile = (name: string, blob: Blob) => {
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
-/** The stem every export is built on: the project's name, else the scan's
- *  without its extension, else `fallback`. */
+/** The stem every export is built on: the project's name, else the project
+ *  file it was opened from or saved to, else the scan's without its
+ *  extension, else `fallback`. Before 1.3.74 an unnamed project opened from
+ *  `part.scanruler` exported under its scan's name while its title bar read
+ *  "part". */
 export const exportStem = (fallback = 'scan'): string => {
   const s = useStore.getState()
   const named = s.projectName ? fileSafe(s.projectName) : ''
-  return named !== '' ? named : s.fileName ? s.fileName.replace(/\.[^.]+$/, '') : fallback
+  if (named !== '') return named
+  const file = documentStem(useDocument.getState().name)
+  if (file !== '') return file
+  return s.fileName ? s.fileName.replace(/\.[^.]+$/, '') : fallback
 }
 
 /** Lazy export modules can fail to load (for example after a deployment).
@@ -104,6 +112,29 @@ export const saveBuilt = (file: BuiltFile | null) => {
   useStore.getState().setStatus(file.status)
 }
 
+/** Whether the elements' STEP file would hold anything in that style: a
+ *  fitted element, something measured on a section's sheet in 2D Measure, or,
+ *  as solids, a section's extruded shadow. Every Export-elements key asks
+ *  this — the measuring panel's, the ribbon's and the app menu's — so they
+ *  agree on when there is nothing to write (1.3.72; before, only the panel had
+ *  the key). */
+export function elementsStepHasContent(
+  style: StepStyle,
+  { elements, sections }: { elements: readonly { fit?: unknown }[]; sections: readonly Section[] },
+  flat: Parameters<typeof sectionElementsOf>[0],
+): boolean {
+  if (elements.some((e) => e.fit)) return true
+  if (sections.some((sec) => sectionElementsOf(flat, sec.id).some((el) => el.fit))) return true
+  return style === 'solids' && sections.some((sec) => isExtruded(sec) && !!sec.cut?.shadow)
+}
+
+/** The same, live, for a key's disabled state. */
+export function useElementsStepReady(style: StepStyle): boolean {
+  const store = useStore(useShallow((s) => ({ elements: s.elements, sections: s.sections })))
+  const flat = useFlat(useShallow((f) => ({ subject: f.subject, elements: f.elements, sheets: f.sheets })))
+  return elementsStepHasContent(style, store, flat)
+}
+
 /** The created elements as analytic STEP geometry — and with them, in a
  *  group per section, what was measured on the sections. Null with nothing
  *  to export. */
@@ -149,6 +180,13 @@ export async function buildElementsStep(): Promise<BuiltFile | null> {
 
 /** Hand the created elements over as analytic STEP geometry. */
 export const exportElementsStep = () => runExport(async () => saveBuilt(await buildElementsStep()))
+
+/** The ribbon's and the app menu's Elements as STEP: the form is chosen with
+ *  the command, and remembered as the panel's STEP form is. */
+export const exportElementsStepAs = (style: StepStyle) => {
+  useStore.getState().setStepStyle(style)
+  return exportElementsStep()
+}
 
 /** The scan as a mesh file — an STL or a 3MF — in the pose it is being
  *  shown in. Null with no scan on the viewport.

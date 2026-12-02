@@ -359,6 +359,32 @@ export function evaluateTolerance(
   fits: readonly FitData[],
   opts: ToleranceOptions = {},
 ): DimensionValue {
+  return withHoldWarning(type, fits, evaluateToleranceFree(type, fits, opts))
+}
+
+/** A tolerance on a fit Extract primitives held (Auto Constrain, or a
+ *  constraint chosen) is read on the held shape, not the surface as found:
+ *  held parallel to its datum, a parallelism reads 0; held on its datum's
+ *  axis, a coaxiality does (audit roadmap 14, found by e2e-gdt in 1.3.71).
+ *  The value stands, with a warning that says so and what to do. */
+function withHoldWarning(type: string, fits: readonly FitData[], v: DimensionValue): DimensionValue {
+  if (v.invalid !== undefined) return v
+  const held = fits.filter((f) => f?.constraint)
+  if (held.length === 0) return v
+  const relative = type.startsWith('orient-') || type.startsWith('loc-')
+  const how = held.map((f) => f.constraint!.to).join('; ')
+  const by = held.some((f) => f.constraint!.auto) ? 'Auto Constrain' : 'a constraint'
+  const note = relative
+    ? `Read on a fit ${by} held (${how}): held to its datum, it can read 0 by construction. Untick Auto Constrain and create the feature again to measure it as found.`
+    : `Read on a fit ${by} held (${how}), not on the free fit of the surface. Untick Auto Constrain and create it again to measure the surface as found.`
+  return { ...v, warning: v.warning ? `${v.warning} ${note}` : note }
+}
+
+function evaluateToleranceFree(
+  type: string,
+  fits: readonly FitData[],
+  opts: ToleranceOptions,
+): DimensionValue {
   const units = opts.units ?? 'mm' // units-ok: the default units, an id
   switch (type) {
     case 'form-flatness':

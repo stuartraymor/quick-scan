@@ -102,6 +102,46 @@ export function snapLineDrag(original: SketchLine, at: 'a' | 'b', spot: Vec2, ra
   return len2(sub2(spot, foot)) <= radius * 0.65 ? { point: foot, kind: 'carrier' } : { point: spot, kind: null }
 }
 
+/** How near, in pick radii, a line's end in the hand comes to an alignment
+ *  before it is put on it (see snapDragAlign). */
+export const ALIGN_REACH = 0.8
+
+/** An alignment a line's end in the hand was put on: `point` where it went,
+ *  `from` where the dashed guide starts — the nearer end of the level or
+ *  plumb line it runs on from, or the line's own other end. */
+export interface DragAlign { kind: 'extension' | 'axis'; point: Vec2; from: Vec2 }
+
+/** QUICKSURFACE's alignment aids for a line's end dragged with nothing else
+ *  caught (QUICKSURFACE Pro 8.0.128, observed 2026-12-01): the end lands on
+ *  the run-on of a level or plumb line, which is drawn dashed out to it; and
+ *  failing that, the line comes level or plumb about its other end (`other`,
+ *  when `axisFree`), drawn dashed along itself. Both within about 0.8 pick
+ *  radii (QUICKSURFACE took 2 and 3 screen px, not 5 and 6). The run-on of a
+ *  slanted line, and an end merely level with another point, are not aids
+ *  there. Neither is kept as a relation: the drag only puts the end there. */
+export function snapDragAlign(sketch: Sketch, other: Vec2, spot: Vec2, radius: number, skip: ReadonlySet<number>, axisFree: boolean): DragAlign | null {
+  if (!(radius > 0) || !Number.isFinite(radius)) return null
+  const reach = radius * ALIGN_REACH
+  let best: DragAlign | null = null
+  let bestD = reach
+  for (const e of sketch.entities) {
+    if (e.kind !== 'line' || skip.has(e.id)) continue
+    const dx = e.b[0] - e.a[0], dy = e.b[1] - e.a[1], length = Math.hypot(dx, dy)
+    if (!(length > 1e-9) || (Math.abs(dy) > length * 1e-6 && Math.abs(dx) > length * 1e-6)) continue
+    const t = ((spot[0] - e.a[0]) * dx + (spot[1] - e.a[1]) * dy) / (length * length)
+    // On the line itself it is the line's own snap, not a run-on.
+    if (t >= 0 && t <= 1) continue
+    const foot: Vec2 = [e.a[0] + t * dx, e.a[1] + t * dy]
+    const d = len2(sub2(spot, foot))
+    if (d <= bestD) { bestD = d; best = { kind: 'extension', point: foot, from: t < 0 ? e.a : e.b } }
+  }
+  if (best || !axisFree) return best
+  const v = sub2(spot, other)
+  if (Math.abs(v[1]) <= reach && Math.abs(v[0]) > reach) return { kind: 'axis', point: [spot[0], other[1]], from: other }
+  if (Math.abs(v[0]) <= reach && Math.abs(v[1]) > reach) return { kind: 'axis', point: [other[0], spot[1]], from: other }
+  return null
+}
+
 /** Virtual crossings of the original carrier and other line carriers.
  * They are positional aids, not permanent relations to nonexistent endpoints. */
 export function lineDragCrossings(original: SketchLine, sketch: Sketch): Vec2[] {

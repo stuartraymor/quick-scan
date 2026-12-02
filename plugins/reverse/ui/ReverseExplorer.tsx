@@ -5,6 +5,7 @@
 // sketches, features and bodies behave as measured elements do.
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
 import { Icon } from '../../../src/ui/icons'
 import { useShell } from '../../../src/state/shellStore'
 import { useMeasureTool } from '../../../src/state/measureToolStore'
@@ -88,8 +89,12 @@ function sketchOf(feature: Feature | undefined): number | null {
 }
 
 /** Public document-browser contribution, with the plugin owning its masks. */
+// The two hooks below run in the host's render (the plugin runtime), so each
+// subscribes to the fields it reads, not the whole store: a whole-store hook
+// re-rendered the application on every CAD-store write (1.3.75).
 export function useReverseExplorerVisibility(): NonNullable<PluginRuntime['explorerVisibility']> {
-  const { state, access } = useExplorerAccess()
+  const state = useReverse(useShallow((s) => ({ features: s.features, bodies: s.bodies, bodiesHidden: s.bodiesHidden })))
+  const access = usePanelAccess()
   const sketches = state.features.filter(f => f.kind === 'sketch')
   return {
     values: [...sketches.map(f => f.visible), ...state.bodies.map(body => body.visible && !state.bodiesHidden)],
@@ -489,7 +494,11 @@ function coreParents(feature: Feature): string[] {
 }
 
 export function useReverseExplorerHistoryEntries(): NonNullable<PluginRuntime['explorerHistoryEntries']> {
-  const { state, access } = useExplorerAccess()
+  const state = useReverse(useShallow((s) => ({
+    features: s.features, rolledBack: s.rolledBack, results: s.results, bodies: s.bodies, bodiesHidden: s.bodiesHidden,
+    sketching: s.sketchDraft !== null, sketchModelShown: s.sketchModelShown,
+  })))
+  const access = usePanelAccess()
   const all = [...state.features, ...state.rolledBack]
   const labels = new Map(all.map(f => [featureKey(f.id), f.name]))
   const labelOf = (key: string) => labels.get(key) ?? useStore.getState().elements.find(e => `core:element:${e.id}` === key)?.name ?? useStore.getState().sections.find(s => `core:section:${s.id}` === key)?.name ?? 'Unavailable reference'
@@ -502,7 +511,7 @@ export function useReverseExplorerHistoryEntries(): NonNullable<PluginRuntime['e
     const sketch = feature.kind === 'sketch'
     return {
       key: featureKey(feature.id), label: feature.name, parents,
-      node: <FeatureTreeRow feature={feature} access={access} rolled={index >= state.features.length} location="history" outputs={bodies.map(body => body.id)} outputValues={bodies.map(body => body.visible && !state.bodiesHidden && (!state.sketchDraft || state.sketchModelShown))} parents={parents} labelOf={labelOf} />,
+      node: <FeatureTreeRow feature={feature} access={access} rolled={index >= state.features.length} location="history" outputs={bodies.map(body => body.id)} outputValues={bodies.map(body => body.visible && !state.bodiesHidden && (!state.sketching || state.sketchModelShown))} parents={parents} labelOf={labelOf} />,
       // Dependents go first (the browser removes in reverse order), so the
       // store's own "built on by a later feature" refusal never fires here.
       remove: () => { if ([...useReverse.getState().features, ...useReverse.getState().rolledBack].some(f => f.id === feature.id)) useReverse.getState().removeFeature(feature.id) },

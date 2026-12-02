@@ -165,13 +165,23 @@ export function snapDraftOf(d: FeatureDraft): Omit<DraftFeature, 'id' | 'name'> 
  * millimetre. Keep sub-tenth tolerances positive for the CAD kernel.
  * Without a scan extent, continue to use the available fit residuals. */
 export function trimToleranceFor(tools: readonly TrimTool[], results: Record<number, FeatureResult>, bounds = useStore.getState().modelBounds): number {
-  if (bounds) {
-    const span = Math.max(...bounds.max.map((value, axis) => value - bounds.min[axis]))
-    if (Number.isFinite(span) && span > 0) return Math.round(span / 20) / 10 || span / 200
-  }
+  const source = trimToleranceSource(tools, results, bounds)
+  if (source.kind === 'scan') return Math.round(source.span / 20) / 10 || source.span / 200
   const sigmas = tools.map((t) => (t.kind === 'body' ? results[t.id]?.surface?.rms : undefined)).filter((s): s is number => s !== undefined && Number.isFinite(s) && s > 0).sort((a, b) => a - b)
   if (sigmas.length === 0) return DEFAULT_SPLIT_TOLERANCE_MM
   return Math.round(Math.min(0.5, Math.max(0.05, 3 * sigmas[sigmas.length >> 1])) * 1000) / 1000
+}
+
+/** Where trimToleranceFor's value comes from, for the note under the Trim
+ *  box's Tolerance: the scan's longest side when a scan is loaded, else the
+ *  fitted surfaces in the set, else the starting default. Before 1.3.68 the
+ *  note said "three times the median σ" while the scan's side set it. */
+export function trimToleranceSource(tools: readonly TrimTool[], results: Record<number, FeatureResult>, bounds = useStore.getState().modelBounds): { kind: 'scan'; span: number } | { kind: 'fits' } | { kind: 'default' } {
+  if (bounds) {
+    const span = Math.max(...bounds.max.map((value, axis) => value - bounds.min[axis]))
+    if (Number.isFinite(span) && span > 0) return { kind: 'scan', span }
+  }
+  return tools.some((t) => t.kind === 'body' && results[t.id]?.surface) ? { kind: 'fits' } : { kind: 'default' }
 }
 
 /** The middle of the bodies a Move takes, by their boxes as built — the

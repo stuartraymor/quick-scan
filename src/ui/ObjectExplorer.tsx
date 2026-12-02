@@ -8,17 +8,18 @@
 import { duplicateCoreElement, elementProperties, flipCoreElement, lockCoreElement, objectDeleteKey, recolorCoreObject, renameCoreObject, sectionProperties } from '../app/objectActions'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { useStore } from '../state/store'
+import { draftHolds, useStore } from '../state/store'
 import { useShell } from '../state/shellStore'
 import { REFERENCE_PLANES, referencePlaneShown, useNavigationView, type ReferencePlane } from '../state/navigationViewStore'
-import { historyAction } from '../state/historyStore'
+import { dimHolds, historyAction } from '../state/historyStore'
+import { dimensionTypeInfo, type Dimension } from '../core/dimensions'
 import type { ExplorerCoreItem, ExplorerHistoryEntry } from '../plugins/api'
 import { ExplorerCheckbox, ExplorerGroup } from './ExplorerVisibility'
 import { canDisableAllNext, documentHistoryStep, documentHistoryToEnd, endOfModelAfter, placeEndOfModelAtStart, setDocumentHistoryBoundary, useDocumentOrder } from '../state/documentOrderStore'
 import { panelAllows, panelRefusal, usePanelAccess, type PanelOperation } from '../state/panelAccess'
 import { useUnits } from '../app/useUnits'
 import { sectionRefElement } from '../core/section/frame'
-import { dependencyCard, dependencyCascade, historyTree } from '../core/explorerDependencies'
+import { dependencyCard, dependencyCascade, dimensionsOn, historyTree } from '../core/explorerDependencies'
 import { publishExplorerEntries, registerExplorerIsolate, useExplorer } from '../state/explorerStore'
 import { ExplorerDeleteConfirm, ExplorerMenu, ExplorerProperties, explorerMenuAt, pickColor, type ExplorerMenuAt, type ExplorerMenuItem, type PropertyRow } from './ExplorerMenu'
 import './object-explorer.css'
@@ -111,6 +112,10 @@ export function ObjectExplorer({ pluginObjects, pluginHistoryEntries = [], plugi
   const count = cloud ? `${vertices.toLocaleString()} points` : `${triangles.toLocaleString()} triangles`
   const elements = useStore(s => s.elements)
   const sections = useStore(s => s.sections)
+  // Dimensions and GD&T tolerances, listed as QUICKSURFACE lists its objects
+  // (1.3.74): before, they were seen only as pins in the view.
+  const dimensions = useStore(s => s.dimensions)
+  const editingDimension = useStore(s => s.dimDraft?.editId ?? null)
   const scanHidden = useStore(s => s.scanHidden)
   const elementsHidden = useStore(s => s.elementsHidden)
   const planeEyes = useNavigationView(s => s.referencePlanes)
@@ -146,6 +151,9 @@ export function ObjectExplorer({ pluginObjects, pluginHistoryEntries = [], plugi
     if (!reference) return
     const state=useStore.getState()
     if (state.alignDraft && key.startsWith('element:')) state.selectAlignmentElement(Number(key.slice(8)))
+    // An open Dimension or Tolerance box takes the element too, as a click on
+    // it in the view does (the 1.3.71 rule, for core boxes from 1.3.74).
+    else if (state.dimDraft && key.startsWith('element:')) state.selectDimensionElement(Number(key.slice(8)))
     else if (!add) onPickReference?.(docKey(key))
   }
   const displayBlocked = () => !panelAllows('display')
@@ -296,6 +304,56 @@ export function ObjectExplorer({ pluginObjects, pluginHistoryEntries = [], plugi
       {renaming === key && location === 'object' ? renameInput(key, sec.name) : <button type="button" className="explorer-item" data-test={`explorer-${location === 'history' ? 'history-' : ''}section-${sec.id}`} aria-pressed={isSelected(key)} onClick={(ev) => pick(key, ev.ctrlKey || ev.metaKey)} onDoubleClick={() => editSection(sec.id)} title={rollbackAt !== null ? 'Restore End of Model before editing.' : 'Right-click for actions, double-click to edit section, F2 to rename'}><TreeMark kind="plane" /><span>{sec.name}</span>{editingSection === sec.id && <small className="explorer-editing">editing</small>}</button>}
     </div>
   }
+  // ---- Dimensions and GD&T -------------------------------------------------
+  const dimensionKey = (id: number) => `dimension:${id}`
+  const isTolerance = (d: Dimension) => dimensionTypeInfo(d.type).family === 'tolerance'
+  const pickDimension = (id: number, add: boolean) => {
+    const key = dimensionKey(id)
+    const now = useShell.getState().selection
+    useShell.getState().setSelection(add ? (now.includes(key) ? now.filter(k => k !== key) : [...now, key]) : [key])
+    useExplorer.getState().setFocus(null)
+  }
+  const toggleDimension = (id: number) => {
+    if (refuses('display')) return
+    historyAction('show / hide dimension', () => useStore.getState().toggleDimensionVisible(id))
+  }
+  const setDimensionsVisible = (family: 'dimension' | 'tolerance', shown: boolean) => {
+    if (displayBlocked()) return
+    historyAction(`${shown ? 'show' : 'hide'} ${family === 'tolerance' ? 'tolerances' : 'dimensions'}`, () => useStore.getState().setAllDimensionsVisible(shown, family))
+  }
+  /** Double-click: open its box, as its row's Edit key does. A box with work
+   *  in it is not thrown away for it. */
+  const editDimensionRow = (id: number) => {
+    setMenu(null)
+    if (rolledNow() || refuses('structure')) return
+    const s = useStore.getState()
+    if (draftHolds(s.draft) || dimHolds(s.dimDraft) || s.alignDraft || s.sectionDraft) { s.setStatus('Finish or cancel the open box first.'); return }
+    useShell.getState().setWorkspace('elements')
+    useShell.getState().setExtractOpen(false)
+    useShell.getState().setInspectorOpen(true)
+    if (s.draft) s.cancelDraft()
+    s.editDimension(id)
+  }
+  /** Delete: the selected dimensions and tolerances, one undo step. */
+  const deleteDimensions = (ids: readonly number[]) => {
+    if (ids.length === 0 || rolledNow() || refuses('structure')) return
+    const names = ids.map(id => useStore.getState().dimensions.find(d => d.id === id)?.name).filter(Boolean)
+    historyAction(names.length === 1 ? `Delete ${names[0]}` : `Delete ${names.length} measurements`, () => {
+      for (const id of ids) useStore.getState().removeDimension(id)
+    })
+    useShell.getState().setSelection(useShell.getState().selection.filter(k => !ids.includes(Number(k.slice('dimension:'.length))) || !k.startsWith('dimension:')))
+  }
+  const dimensionRow = (d: Dimension) => {
+    const key = dimensionKey(d.id)
+    const tolerance = isTolerance(d)
+    const on = elements.filter(el => d.refs.includes(el.id)).map(el => el.name).join(', ')
+    return <div key={d.id} data-test={`explorer-dimension-row-${d.id}`} className={`explorer-row${isSelected(key) ? ' selected' : ''}${editingDimension === d.id ? ' is-editing' : ''}`}>
+      <ExplorerCheckbox values={[d.visible !== false]} label={`${d.name} visibility`} disabled={displayOff} onSet={() => toggleDimension(d.id)} testId={`explorer-dimension-eye-${d.id}`} />
+      <button type="button" className="explorer-item" data-test={`explorer-dimension-${d.id}`} aria-pressed={isSelected(key)} onClick={(ev) => pickDimension(d.id, ev.ctrlKey || ev.metaKey)} onDoubleClick={() => editDimensionRow(d.id)} title={rollbackAt !== null ? 'Restore End of Model before editing.' : `${tolerance ? 'GD&T tolerance' : 'Dimension'}${on ? ` on ${on}` : ''} · double-click to edit, Delete to remove`}><TreeMark /><span>{d.name}</span>{editingDimension === d.id && <small className="explorer-editing">editing</small>}</button>
+    </div>
+  }
+  const measuredDimensions = dimensions.filter(d => !isTolerance(d))
+  const tolerances = dimensions.filter(isTolerance)
   const scanRow = (location: 'object' | 'history') => <div className={`explorer-row${isSelected('scan') ? ' selected' : ''}`} data-test={`explorer-${location}-scan-row`} onContextMenu={event => { event.preventDefault(); pick('scan', false, false); setMenu({ kind: 'scan', at: explorerMenuAt(event, 11), location }) }}>
     <ExplorerCheckbox values={[scanShown]} label={`${fileName} visibility`} disabled={scanDisabled} onSet={setScanVisible} title={scanWhy} />
     <button type="button" className="explorer-item" data-test={`explorer-${location}-scan`} aria-pressed={isSelected('scan')} onClick={(ev) => pick('scan', ev.ctrlKey || ev.metaKey)} onDoubleClick={() => { if (scanActions?.edit && !refuses('structure')) scanActions.edit() }} title={`${fileName} · ${count} · right-click for actions`}><TreeMark kind="mesh" /><span>{fileName?.replace(/\.[^.]+$/, '')}{location === 'object' && ` (${cloud ? 'P' : 'T'}: ${(cloud ? vertices : triangles).toLocaleString()})`}</span></button>
@@ -526,6 +584,8 @@ export function ObjectExplorer({ pluginObjects, pluginHistoryEntries = [], plugi
       // panels': they never go on to the open tool, which would take Delete
       // for what is selected in the drawing.
       if(event.key==='Delete' || event.key==='Backspace' || event.key==='F2') event.stopPropagation()
+      const dims=useShell.getState().selection.filter(key=>key.startsWith('dimension:')).map(key=>Number(key.slice('dimension:'.length)))
+      if(dims.length>0 && keys.length===0 && objectDeleteKey(event.key,editable,event.ctrlKey||event.altKey||event.metaKey||event.shiftKey,event.repeat)) { event.preventDefault();deleteDimensions(dims);return }
       if(event.key==='F2' && !event.ctrlKey && !event.altKey && keys.length===1) {
         event.preventDefault();startRename(keys[0]);return
       }
@@ -560,6 +620,12 @@ export function ObjectExplorer({ pluginObjects, pluginHistoryEntries = [], plugi
       <ExplorerGroup label="Sections" values={sections.map(sec => sec.visible && coreMask)} disabled={displayOff} onSet={shown => setCoreVisible('section', sections.map(sec => sec.id), shown)} testId="explorer-sections" onContextMenu={groupMenu('Sections', 'section', sections.map(sec => sec.id))}>
         {sections.map(sec => sectionRow(sec, 'object'))}
       </ExplorerGroup>
+      <ExplorerGroup label="Dimensions" values={measuredDimensions.map(d => d.visible !== false)} disabled={displayOff} onSet={shown => setDimensionsVisible('dimension', shown)} testId="explorer-dimensions">
+        {measuredDimensions.map(dimensionRow)}
+      </ExplorerGroup>
+      <ExplorerGroup label="GD&T" values={tolerances.map(d => d.visible !== false)} disabled={displayOff} onSet={shown => setDimensionsVisible('tolerance', shown)} testId="explorer-tolerances">
+        {tolerances.map(dimensionRow)}
+      </ExplorerGroup>
       </div>
     </section>
     <section className="explorer-history-panel" aria-labelledby="explorer-history-heading">
@@ -582,7 +648,7 @@ export function ObjectExplorer({ pluginObjects, pluginHistoryEntries = [], plugi
     </section>
     <div className="explorer-footer">{fileName ? count : 'No scan loaded'}<span>{units}</span></div>
     {menuNode}
-    {deleting && <ExplorerDeleteConfirm asked={deleting.map(labelOf)} also={cascade.filter(key => !deleting.includes(key)).map(labelOf)} blocked={deleteBlocked} onYes={confirmDelete} onNo={() => useExplorer.getState().cancelDelete()} />}
+    {deleting && <ExplorerDeleteConfirm asked={deleting.map(labelOf)} also={[...cascade.filter(key => !deleting.includes(key)).map(labelOf), ...dimensionsOn(cascade, dimensions)]} blocked={deleteBlocked} onYes={confirmDelete} onNo={() => useExplorer.getState().cancelDelete()} />}
     {properties && <ExplorerProperties title={properties.title} rows={properties.rows} onClose={() => setProperties(null)} />}
     {card && (card.parents.length > 0 || card.children.length > 0) && cardBox && createPortal(<div className="explorer-dependency-card" data-test="explorer-dependency-card" style={{ left: cardBox.left, top: cardBox.top }}>
       <div className="dep-title">{card.label}</div>

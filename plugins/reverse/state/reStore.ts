@@ -437,6 +437,12 @@ export interface ReState {
    *  step of a drag — the one that is a step to undo. */
   moveDimension: (id: number, p: Vec2, begin: boolean) => void
   toggleFixedSelected: () => void
+  /** Fix position on the end point selected alone: a Fixed point stood on
+   *  it, or taken off again. */
+  toggleFixedPoint: () => void
+  /** Make Tangent at the end point selected alone, between the two pieces
+   *  that meet there. */
+  tangentAtPoint: () => void
   toggleConstructionSelected: () => void
   clearSelection: () => void
   /** Open the Pattern box on the pieces selected: three in a row, a step

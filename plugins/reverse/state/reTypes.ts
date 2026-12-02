@@ -243,6 +243,10 @@ export interface SketchDraft {
   /** The pieces selected, for a relation or a dimension. */
   selection: number[]
   selectedConstraint: number | null
+  /** An end point taken on its own by a click right on it (QUICKSURFACE's
+   *  point selection): good only while nothing else is selected — see
+   *  pointInHand. Not saved. */
+  selectedPoint?: Anchor | null
   /** The clicks a drawing tool has collected so far, sheet millimetres. */
   pending: Vec2[]
   /** What each of those clicks snapped to — the end of another piece, or

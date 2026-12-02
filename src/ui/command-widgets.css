@@ -46,7 +46,7 @@
 .tool-inspector :is(.draftbox,.dro) { background: transparent; border-radius: 0; box-shadow: none; }
 .tool-inspector .draftbox { border: 0; padding: 0; }
 .tool-inspector .toolrow { gap: 5px; }
-.tool-inspector :is(.core-command-draft,.core-command-section,.core-command-dimension,.cad-command-content):empty { display: none; }
+.tool-inspector :is(.core-command-draft,.core-command-section,.core-command-dimension,.core-command-tolerance,.cad-command-content):empty { display: none; }
 .tool-inspector .featurekeys button { border-radius: 0; font-size: 11px; }
 
 /* Keep the active widget at the top, without unmounting other editors. */
@@ -54,6 +54,7 @@
 .tool-inspector .panel[data-core-command='section'] > :not(.core-command-section),
 .tool-inspector .panel[data-core-command='align'] > :not(.core-command-align),
 .tool-inspector .panel[data-core-command='dimension'] > :not(.core-command-dimension),
+.tool-inspector .panel[data-core-command='tolerance'] > :not(.core-command-tolerance),
 .tool-inspector .panel[data-cad-command='true'] > :not(.cad-command-content),
 .tool-inspector .panel:has(> .core-command-align .draftbox):not([data-core-command]) > :not(.core-command-align) { display: none; }
 .tool-inspector .panel[data-mesh-widget='loaded'] > .group:first-child { display: none; }

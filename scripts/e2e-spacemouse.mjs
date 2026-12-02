@@ -10,7 +10,7 @@
 // camera through the development hook, window.__scanruler.
 //   node scripts/e2e-spacemouse.mjs
 // Env: CHROME (chrome.exe path), APP_URL, STL (scan path), SHOT_DIR.
-import { writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   canvasRect,
@@ -23,10 +23,15 @@ import {
   pixelDiff,
   repoFile,
   sleep,
+  openFlat,
 } from './e2e-lib.mjs'
+import { ballPairScan } from './e2e-fixtures.mjs'
 import { buildPng } from './e2e-flat-fixture.mjs'
 
-const STL = process.env.STL ?? repoFile('ballbar.stl')
+// The real ball bar where it is at hand; otherwise two generated balls the
+// same 148.64 mm apart, so the check runs in CI (as e2e-agent does).
+const REAL = repoFile('ballbar.stl')
+const STL = process.env.STL ?? (existsSync(REAL) ? REAL : ballPairScan())
 
 const { browser, page, consoleErrors } = await launchApp()
 
@@ -106,7 +111,9 @@ await sleep(250)
 check(dist((await camera()).pos, start.pos) < 1e-9, 'a puck the browser has not reported is not read')
 
 const puckSettings = async () => {
-  await click(page, '[data-test="open-settings"]')
+  // Since the ribbon redesign Settings opens from the Settings tab's Options key.
+  await click(page, '[data-test="ribbon-tab-settings"]')
+  await click(page, '[data-test="ribbon-options"]')
   await page.waitForSelector('[data-test="settings-modal"]')
   const shown = await page.evaluate(() => {
     const el = document.querySelector('[data-test="spacemouse-status"]')
@@ -212,7 +219,7 @@ await click(page, '[data-test="spacemouse-reverse-tx"]')
 await closeSettings()
 
 // ---- the 2D workspace takes the puck, and gives it back ---------------------
-await click(page, '[data-test=workspace-flat]')
+await openFlat(page)
 await sleep(600)
 await click(page, '[data-test=support-card] .sc-x').catch(() => {})
 // A flatbed scan on the sheet, so a pan shows.

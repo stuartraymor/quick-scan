@@ -524,10 +524,14 @@ try {
       await clickSel(`[data-test=${key}]`)
       await page.waitForSelector(`[data-test=${test}]`, { timeout: 15000 })
       await sleep(600)
-      record(await page.$eval(`[data-test=${test}]`, (e) => getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)'), `${expected}: the window is not dimmed under the dialog`)
+      // A dialog is either a clear full-window layer holding a .modal box, or
+      // (Extend Surface, 1.3.59) a docked box that is the dialog itself.
+      const docked = await page.$eval(`[data-test=${test}]`, (e) => e.classList.contains('docked'))
+      const boxSel = docked ? `[data-test=${test}]` : `[data-test=${test}] .modal`
+      record(await page.$eval(`[data-test=${test}]`, (e, docked) => docked ? e.getBoundingClientRect().width < innerWidth / 2 && e.getBoundingClientRect().height < innerHeight : getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)', docked), `${expected}: the window is not dimmed under the dialog`)
       const reach = await page.$eval('[data-test="explorer-all-visible"]', (e) => { e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === e })
       record(reach, `${expected}: the mouse reaches the Objects panel, not the dialog's backdrop`)
-      const box = await page.$eval(`[data-test=${test}] .modal`, (e) => e.getBoundingClientRect().left)
+      const box = await page.$eval(boxSel, (e) => e.getBoundingClientRect().left)
       const panel = await page.$eval('.object-explorer', (e) => e.getBoundingClientRect().right)
       record(box >= panel, `${expected}: the dialog stands clear of the panels (dialog at ${Math.round(box)}, panels end at ${Math.round(panel)})`)
       await exercise(expected, expected)

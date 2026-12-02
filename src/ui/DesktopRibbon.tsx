@@ -2,7 +2,7 @@
 import { nativeTip } from './nativeTips'
 import { useMeasureTool } from '../state/measureToolStore'
 import { useEffect, useState, type ReactNode } from 'react'
-import { useStore } from '../state/store'
+import { draftHolds, useStore } from '../state/store'
 import { useDocumentOrder } from '../state/documentOrderStore'
 import { useNavigationView } from '../state/navigationViewStore'
 import { useShell } from '../state/shellStore'
@@ -10,10 +10,16 @@ import { usePrefs } from '../state/prefsStore'
 import { useDeviation } from '../state/deviationStore'
 import { useMark } from '../state/markStore'
 import {useInteractiveAlign} from '../state/interactiveAlignStore'
+import { useManualMove } from '../state/manualMoveStore'
 import { plugins } from '../plugins/registry'
 import type { ElementKind } from '../core/types'
 import type { PluginRuntime } from '../plugins/api'
 import { startConstruction } from '../app/startConstruction'
+import { useElementsStepReady } from '../app/exports'
+import type { StepStyle } from '../core/exportStep'
+import type { CloudFormat } from '../core/exportPointCloud'
+import { dimensionRefsOf } from '../state/sectionModel'
+import { dimHolds } from '../state/historyStore'
 import { CREATION_METHODS } from '../core/elements/construct'
 import { Icon, type IconName } from './icons'
 import { AiWizard } from './AiWizard'
@@ -28,17 +34,26 @@ import type { StandardView } from '../viewer/orthoViewport'
 
 type Props = {
   onFit: (kind: ElementKind) => void
-  /** A single cross section — the stage's Section key opens it now; Multiple sections has its own dialog. */
+  /** A single section — a cut or a shadow, kept for the 2D sheet, DXF and
+   *  STEP: the Analysis tab's Section key (Inspection group). The view bar's Section key is the
+   *  look-inside view, and Multiple sections has its own dialog. */
   onSection?: () => void
   onAlign: () => void
   onAutoAlign: () => void
   onFineAlign: () => void
   onPointAlign: () => void
+  /** Align › Reset alignment: the part back in the coordinates the scanner
+   *  delivered it in. Before 1.3.73 only the measuring panel had the key. */
+  onResetAlignment?: () => void
   canRegister: boolean
   registrationOpen: boolean
   onExport: () => void
   /** Scan Data › Export Visible: the scan as shown, hidden triangles left out, as a mesh. Not the elements STEP (`onExport`). */
   onExportVisible?: () => void
+  /** Export Model › Export ▾: the fitted elements as STEP, in the form chosen there. */
+  onExportElements?: (style: StepStyle) => void
+  /** Export Model › Export ▾: the scan as a point cloud, in the format chosen there. */
+  onExportCloud?: (format: CloudFormat) => void
   onExample?: (id: string) => void
   exampleBusy?: boolean
   onOpen: () => void
@@ -58,7 +73,8 @@ type Props = {
   onFitView?: () => void
   currentPlane?: () => number[]
   savable: boolean
-  pluginTools?: ReactNode
+  /** Bring back the marking a closed box left behind (the panel's Restore). */
+  onRestoreDraft?: () => void
   cadActions?: PluginRuntime['ribbonActions']
   /** A plugin offers a way to measure that needs no scan (a sketch). */
   measureReady?: boolean
@@ -68,7 +84,7 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Familiar command positions, backed by the existing session and plugin verbs. */
-export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPointAlign, canRegister, registrationOpen, onExport, onExportVisible, onOpen, onExample, exampleBusy = false, onSave, onSaveAs, onDeselect, onSnapshot, onSurfaceArea, onVolume, onHideSelected, onIsolate, onShowHidden, onInvertHidden, onAutoColorize, onDefaultColor, onView, onFitView, currentPlane, savable, cadActions, measureReady = false }: Props) {
+export function DesktopRibbon({ onFit, onSection, onAlign, onAutoAlign, onFineAlign, onPointAlign, onResetAlignment, onRestoreDraft, canRegister, registrationOpen, onExport, onExportVisible, onExportElements, onExportCloud, onOpen, onExample, exampleBusy = false, onSave, onSaveAs, onDeselect, onSnapshot, onSurfaceArea, onVolume, onHideSelected, onIsolate, onShowHidden, onInvertHidden, onAutoColorize, onDefaultColor, onView, onFitView, currentPlane, savable, cadActions, measureReady = false }: Props) {
   const file = useStore(s => s.fileName)
   const busy = useStore(s => s.busy)
   const interactive = useInteractiveAlign(s => s.open)
@@ -93,6 +109,36 @@ export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPoin
   const locked = busy || picking || drafting || modelRolled || registrationOpen
   const cloud = useStore(s => s.vertexCount > 0 && s.triangleCount === 0)
   const needsScan = locked || !file || cloud
+  const aligned = useStore(s => s.appliedAlignment !== null)
+  // Circle and Torus stand down as the panel's kind keys do: not for the empty
+  // box Create leaves in hand for the next one, which they may replace (the
+  // test Save and Undo use), but for a box with work in it or another tool.
+  const holdsWork = useStore(s => draftHolds(s.draft) || Boolean(s.sectionDraft || s.alignDraft) || dimHolds(s.dimDraft)) || interactive || busy || picking || modelRolled || registrationOpen
+  const kindLocked = holdsWork || !file || cloud
+  // From 1.3.74 the other keys that start a tool give way to that empty box
+  // too — Extract primitives, the Construct items, Align ▾ — as the panel's
+  // own keys always have: they close it and start theirs. A box with work
+  // in it still holds them down.
+  const dropEmptyBox = () => {
+    const s = useStore.getState()
+    if (s.draft && !draftHolds(s.draft)) s.cancelDraft()
+    if (s.dimDraft && !dimHolds(s.dimDraft)) s.cancelDimension()
+  }
+  const alignLocked = holdsWork || !file || cloud
+  // The marking a closed box left behind, kept until the next element is
+  // started (the panel's Discarded group).
+  const discardedPoints = useStore(s => s.discarded?.selection?.length ?? 0)
+  const boxOpen = useStore(s => Boolean(s.draft || s.alignDraft || s.sectionDraft) || dimHolds(s.dimDraft))
+  const markingLocked = discardedPoints === 0 || boxOpen || interactive || busy || picking || modelRolled || registrationOpen
+  // What a dimension or a tolerance can stand on: the side panel's own keys
+  // ask the same (DimensionSection, ToleranceSection).
+  const dimensionable = useStore(s => dimensionRefsOf(s.elements, s.sections).some(e => e.fit))
+  const tolerable = useStore(s => s.elements.some(e => e.fit))
+  // Add leaves an empty box of its kind in hand for the next one. It holds
+  // nothing, so Dimension or Tolerance may replace it — a diameter after a
+  // flatness without a Cancel first. A box with something in it, or any other
+  // tool open, still holds both keys down.
+  const dimensionLocked = useStore(s => Boolean(s.draft || s.sectionDraft || s.alignDraft) || dimHolds(s.dimDraft)) || interactive || busy || picking || modelRolled || registrationOpen
   const go = (id: string) => useShell.getState().setWorkspace(id)
   const mesh = plugins().find(p => p.id === 'mesh-tools')?.workspace
   useEffect(() => {
@@ -110,13 +156,13 @@ export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPoin
         if (key === 'o') { event.preventDefault(); if (!busy && !picking && !registrationOpen) onOpen() }
         return
       }
-      if (editingText || event.ctrlKey || event.metaKey || event.shiftKey || needsScan || useShell.getState().workspace !== 'elements') return
+      if (editingText || event.ctrlKey || event.metaKey || event.shiftKey || kindLocked || useShell.getState().workspace !== 'elements') return
       const kind = ({ p: 'plane', c: 'cylinder', o: 'cone', e: 'sphere' } as Record<string, ElementKind>)[key]
       if (kind) { event.preventDefault(); onFit(kind) }
     }
     window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
-  }, [busy, picking, registrationOpen, savable, needsScan, onFit, onSave, onSaveAs, onOpen])
+  }, [busy, picking, registrationOpen, savable, kindLocked, onFit, onSave, onSaveAs, onOpen])
   // `small` is QUICKSURFACE's compact key: just the icon, three to a column. The
   // label stays in the DOM for assistive technology and for the title tooltip.
   const tool = (label: string, icon: IconName, action: () => void, disabled = false, hint = label, small = false, tipKey = label, openInspector = true) => (
@@ -204,7 +250,7 @@ export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPoin
   }
   // A plain button, as in QUICKSURFACE: it opens the Extract primitives dialog
   // (select the area, then click the primitive type).
-  const primitives = tool('Extract primitives', 'extract', () => { go('elements'); useShell.getState().setExtractOpen(true) }, needsScan, 'Select an area of the scan, then click the primitive type to fit')
+  const primitives = tool('Extract primitives', 'extract', () => { dropEmptyBox(); go('elements'); useShell.getState().setExtractOpen(true) }, kindLocked, 'Select an area of the scan, then click the primitive type to fit')
   const used = new Set<string>()
   const method = (id: string) => {
     const m = CREATION_METHODS.find((x) => x.id === id)
@@ -213,12 +259,12 @@ export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPoin
     return () => { go('elements'); onFit(m.kind); useStore.getState().setDraftMethod(m.id) }
   }
   const localConstruct = (kind: ElementKind, id: string, title: string, params?: () => number[], scan = false) => ({
-    title, disabled: locked || (scan && !file), run: () => startConstruction(kind, id, { params: params?.() }),
+    title, disabled: holdsWork || (scan && !file), ownLock: true as const, run: () => { dropEmptyBox(); startConstruction(kind, id, { params: params?.() }) },
   })
   const construction = {
     plane: localConstruct('plane', 'plane-typed', 'Construct a plane'),
     middle: localConstruct('plane', 'plane-midplane', 'Construct a plane between two planes'),
-    view: { ...localConstruct('plane', 'plane-from-view', 'Create a plane parallel to the current view', currentPlane), disabled: locked || !currentPlane },
+    view: { ...localConstruct('plane', 'plane-from-view', 'Create a plane parallel to the current view', currentPlane), disabled: holdsWork || !currentPlane },
     path: cadActions?.planeAlongPath,
     linePlane: cadActions?.planeThroughSketchLine,
     sketch: cadActions?.planeFromSketch,
@@ -231,6 +277,12 @@ export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPoin
     sphere: localConstruct('sphere', 'sphere-typed', 'Construct a sphere'),
     line: localConstruct('line', 'line-primitives', 'Construct a reference line'),
     point: localConstruct('point', 'point-typed', 'Construct a reference point'),
+    // Quick Scan's own element kinds, which Extract primitives (QUICKSURFACE's
+    // five shapes) does not offer: before 1.3.73 their only keys were in the
+    // measuring panel, out of sight once Extract primitives closes it. The box
+    // they open offers each kind's other methods.
+    circle: { title: 'Fit a circle: through points picked around a hole rim or a boss edge, or where a plane crosses a cylinder or a sphere', disabled: kindLocked, ownLock: true, run: () => { go('elements'); onFit('circle') } },
+    torus: { title: 'Fit a torus to a round on the scan: a fillet, a bend, an O-ring seat', disabled: kindLocked, ownLock: true, run: () => { go('elements'); onFit('torus') } },
   }
   const constructionIcons = {
     plane: 'constructPlane',
@@ -248,10 +300,12 @@ export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPoin
     sphere: 'constructSphere',
     line: 'constructLine',
     point: 'constructPoint',
+    circle: 'elCircle',
+    torus: 'elTorus',
   } as const satisfies Record<keyof typeof construction, IconName>
   type ConstructAction = (typeof construction)[keyof typeof construction]
   const constructItem = (label: string, action: ConstructAction, icon?: IconName) => (
-    <button key={label} disabled={locked || !action || action.disabled} title={action?.title}
+    <button key={label} disabled={(!(action && 'ownLock' in action) && locked) || !action || action.disabled} title={action?.title}
       data-test={`construct-menu-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-$/, '')}`}
       onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); action?.run() }}>{icon && <Icon name={icon} size={16} />}<span>{label}</span></button>
   )
@@ -279,19 +333,25 @@ export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPoin
     <hr />
     {moreMethods.map(m => {
       const run = method(m.id)
-      return constructItem(m.label, run ? { run, disabled: needsScan, title: m.hint } : undefined)
+      return constructItem(m.label, run ? { run, disabled: kindLocked, title: m.hint, ownLock: true as const } : undefined)
     })}
+    <hr />
+    {constructItem('Circle …', construction.circle, constructionIcons.circle)}
+    {constructItem('Torus …', construction.torus, constructionIcons.torus)}
   </div></details>
   const editScan = () => { if (mesh) useShell.getState().openEditScan() }
   const alignCoordinates = () => { go('elements'); onAlign() }
   const alignMenu = <details className="ribbon-dropdown" data-test="align-menu"><summary className="desktop-ribbon-tool" title="Choose an alignment method"><Icon name="coordinateSystem" size={25}/><span>Align ▾</span></summary><div className="ribbon-menu">
-    {tool('Align by Coordinate System …', 'coordinateSystem', alignCoordinates, needsScan, 'Pick primary, secondary and tertiary features, preview, then Apply')}
-    {tool('Align Interactive…', 'navigate', () => { go('elements'); useShell.getState().setExtractOpen(false); useMark.getState().setGesture(null); useInteractiveAlign.getState().start(useStore.getState().modelCenter) }, needsScan, 'Drag a colored axis arrow or rotation arc to position the scan; OK applies and Cancel restores the original pose')}
-    {tool('Auto Align …', 'coordinateSystem', () => { go('elements'); onAutoAlign() }, needsScan, 'Find the scan’s axes and preview its alignment to the coordinate system')}
+    {tool('Align by Coordinate System …', 'coordinateSystem', alignCoordinates, alignLocked, 'Pick primary, secondary and tertiary features, preview, then Apply')}
+    {tool('Align Interactive…', 'navigate', () => { dropEmptyBox(); go('elements'); useShell.getState().setExtractOpen(false); useMark.getState().setGesture(null); useInteractiveAlign.getState().start(useStore.getState().modelCenter) }, alignLocked, 'Drag a colored axis arrow or rotation arc to position the scan; OK applies and Cancel restores the original pose')}
+    {tool('Auto Align …', 'coordinateSystem', () => { dropEmptyBox(); go('elements'); onAutoAlign() }, alignLocked, 'Find the scan’s axes and preview its alignment to the coordinate system')}
     {tool('By N points …', 'pickPoints', onPointAlign, needsScan || !canRegister, 'Match corresponding points on the scan and reference')}
     {tool('Fine-align reference mesh …', 'compare', onFineAlign, needsScan || !canRegister, 'Refine the scan against a CAD body or all other visible meshes')}
     {cadActions?.addRegistrationMesh && tool('Add reference mesh …', 'load', cadActions.addRegistrationMesh.run,
       needsScan || cadActions.addRegistrationMesh.disabled, 'Load one or more stationary scan meshes into this project')}
+    <hr />
+    {tool('Move / rotate by numbers …', 'rotateCcw', () => { dropEmptyBox(); go('elements'); useShell.getState().setExtractOpen(false); useManualMove.getState().open() }, alignLocked, 'Move and turn the part by distances and angles you already know, along the global axes', false, 'Move / rotate by numbers')}
+    {onResetAlignment && tool('Reset alignment', 'rotateCw', onResetAlignment, holdsWork || !file || !aligned, aligned ? 'Put the part back in the coordinates the scanner delivered it in. Elements and dimensions move with it' : 'Nothing to reset: the part has not been aligned or moved', false, 'Reset alignment', false)}
   </div></details>
   const surfacingMenu = <details className="ribbon-dropdown"><summary className="desktop-ribbon-tool" title="Surface creation and editing"><Icon name="loft" size={25}/><span>Surfacing ▾</span></summary><div className="ribbon-menu">
     {/* QUICKSURFACE 8.0.128's Main → Surfacing ▾, in its order (recorded live, 2026-11-03); Fit Surface, From 2D sketch and Thicken are on the Surfacing tab. */}{cad('network','3D Sketch …','sketch3',true)}{cad('thread','Helix …','rotateCw')}{cad('surfaceLoft','Loft …','loft')}{cad('sweep','Sweep …','spline')}{cad('pipe','Pipe …','elCylinder')}{tool('Fill Surface …', 'fillHoles', () => {}, true, 'Fill Surface is not built in Quick Scan yet')}{cad('extendSurface', 'Extend Surface …', 'extendSurface')}{cad('flatten', 'Flatten …', 'sheet')}
@@ -340,7 +400,25 @@ export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPoin
   </details>
   const fileGroup = <Group label="File">{tool('Open', 'load', onOpen, busy || picking || registrationOpen, 'Open a scan or project')}{tool('Save', 'save', onSave, busy || registrationOpen || !savable, 'Save the entire Quick Scan project')}</Group>
   const analysis = <Group label="Analysis">{cad('compareCad', 'Compare', 'compare', true)}</Group>
-  const exportGroup = <Group label="Export Model">{cadActions ? cad('export', 'Export', 'exportStep', false, false, 'Export Model') : tool('Export', 'exportStep', onExport, needsScan, 'Export', false, 'Export Model')}</Group>
+  // Export ▸ the CAD model is the big key. Its arrow (a split key, kept narrow
+  // so Main grows by no more than the arrow) holds the exports that were only in the measuring panel, out of sight once Extract
+  // primitives closes it (audit roadmap 15, 1.3.72): the fitted elements as
+  // STEP in either form, and the scan as a point cloud.
+  const solidsReady = useElementsStepReady('solids')
+  const surfacesReady = useElementsStepReady('surfaces')
+  const nothingToWrite = 'Fit an element, measure on a section in 2D Measure, or extrude a section’s shadow first: there is nothing to write yet'
+  const elementsKey = (label: string, style: StepStyle, ready: boolean, hint: string) =>
+    tool(label, 'exportStep', () => onExportElements?.(style), holdsWork || !onExportElements || !ready, ready ? hint : nothingToWrite, false, label, false)
+  const cloudKey = (label: string, format: CloudFormat, hint: string) =>
+    tool(label, 'scan', () => onExportCloud?.(format), holdsWork || !file || !onExportCloud, file ? hint : 'Open a scan first: there is no scan to export', false, label, false)
+  const moreExports = (onExportElements || onExportCloud) && <details className="ribbon-dropdown ribbon-split" data-test="export-menu"><summary className="desktop-ribbon-tool" aria-label="More exports" title="More exports: the fitted elements as STEP, or the scan as a point cloud"><span aria-hidden="true">▾</span></summary><div className="ribbon-menu">
+    {elementsKey('Elements as STEP: solids and faces', 'solids', solidsReady, 'The fitted elements, what was measured on the sections and the extruded shadows as STEP bodies CAD can build on: bounded faces and closed solids')}
+    {elementsKey('Elements as STEP: construction surfaces', 'surfaces', surfacesReady, 'The fitted elements and what was measured on the sections as STEP reference geometry: trimmed surfaces and curves with no topology')}
+    <hr />
+    {cloudKey('Scan as point cloud: PLY', 'ply', 'Every vertex of the scan with its normal, in a binary PLY, where the scan now stands')}
+    {cloudKey('Scan as point cloud: XYZ', 'xyz', 'Every vertex of the scan with its normal, as x y z nx ny nz text, where the scan now stands')}
+  </div></details>
+  const exportGroup = <Group label="Export Model">{cadActions ? cad('export', 'Export', 'exportStep', false, false, 'Export Model') : tool('Export', 'exportStep', onExport, needsScan, 'Export', false, 'Export Model')}{moreExports}</Group>
   const scanGroup = <Group label="Scan Data">{tool('Prepare Scan', 'prepareScan', () => { if (mesh) useShell.getState().openEditScan(true) }, needsScan, 'Prepare Scan: a four-step guide — mesh quality, symmetry, alignment primitives, alignment')}{tool('Edit Scan', 'wsMesh', editScan, locked || !file || !mesh, 'Open scan selection and editing')}{tool('Deselect All', 'select', onDeselect, locked || !file || marked === 0, 'Clear the painted scan selection')}</Group>
   // QUICKSURFACE's small key with a visible label: a 16 px icon and the name,
   // three to a column (Scan Data's Tools, Align and Colors groups).
@@ -351,7 +429,7 @@ export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPoin
   )
   const constructButton = (label: string, icon: IconName, action: ConstructAction, compact = false) => {
     const run = () => action?.run()
-    const disabled = locked || !action || action.disabled
+    const disabled = (!(action && 'ownLock' in action) && locked) || !action || action.disabled
     return compact ? smallText(label, icon, run, disabled, action?.title) : tool(label, icon, run, disabled, action?.title)
   }
   // A CAD-plugin action as a small labelled key, as QUICKSURFACE draws most of
@@ -370,9 +448,13 @@ export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPoin
   const sectionsAction = cadActions?.multipleSections
   const multiSectionsButton = tool('Multiple sections', 'multipleSections', () => sectionsAction?.run(),
     locked || !file || !sectionsAction || sectionsAction.disabled, 'Create multiple slices on the scan data using starting plane, axis or guide curve', false, 'Multiple sections', false)
+  const markingKeys = onRestoreDraft && <div className="ribbon-text-stack" data-test="ribbon-marking">
+    {smallText('Restore marking', 'undo', onRestoreDraft, markingLocked, discardedPoints ? `Bring back the box closed unfinished, with the ${discardedPoints.toLocaleString('en-US')} points marked for it` : 'No marking to restore: a box closed unfinished keeps its marked surface until the next element is started')}
+    {smallText('Forget marking', 'bin', () => useStore.getState().forgetDiscarded(), markingLocked, discardedPoints ? 'Let go of the kept marking' : 'No kept marking to forget')}
+  </div>
   const main = <>
     {fileGroup}{scanGroup}
-    <Group label="Primitives">{primitives}{construct}</Group>
+    <Group label="Primitives">{primitives}{construct}{markingKeys}</Group>
     <Group label="Align">{alignMenu}</Group>
     <Group label="Cross sections">{cad('sketch', '2D Sketch', 'sketch')}{multiSectionsButton}</Group>
     <Group label="Surfacing">{cad('surface', 'Fit Surface', 'surface', true)}{surfacingMenu}</Group>
@@ -415,8 +497,8 @@ export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPoin
       </div>
     </Group>
     <Group label="Align">
-      {tool('Align by Coordinate System', 'coordinateSystem', alignCoordinates, needsScan, 'Pick primary, secondary and tertiary features, preview, then Apply')}
-      {tool('Align Interactive', 'navigate', () => { go('elements'); useShell.getState().setExtractOpen(false); useMark.getState().setGesture(null); useInteractiveAlign.getState().start(useStore.getState().modelCenter) }, needsScan, 'Drag a colored axis arrow or rotation arc to position the scan; OK applies and Cancel restores the original pose')}
+      {tool('Align by Coordinate System', 'coordinateSystem', alignCoordinates, alignLocked, 'Pick primary, secondary and tertiary features, preview, then Apply')}
+      {tool('Align Interactive', 'navigate', () => { dropEmptyBox(); go('elements'); useShell.getState().setExtractOpen(false); useMark.getState().setGesture(null); useInteractiveAlign.getState().start(useStore.getState().modelCenter) }, alignLocked, 'Drag a colored axis arrow or rotation arc to position the scan; OK applies and Cancel restores the original pose')}
       <div className="ribbon-text-stack">
         {smallText('By N points', 'pickPoints', onPointAlign, needsScan || !canRegister, 'Match corresponding points on the scan and reference')}
         {smallText('Fine-align', 'compare', onFineAlign, needsScan || !canRegister, 'Refine the scan against a CAD body or all other visible meshes')}
@@ -457,6 +539,7 @@ export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPoin
       <div className="ribbon-text-stack">{cadText('shell', 'Shell', 'shell')}{cadText('draft', 'Draft', 'draft', false, 'CAD:Draft')}{cadText('deleteFace', 'Delete faces', 'deleteSurface')}</div>
       <div className="ribbon-text-stack">{cadText('moveBody', 'Move body', 'navigate')}{cadText('moveFace', 'Move face', 'moveFace')}{soonText('Separate bodies', 'islands')}</div>
       <div className="ribbon-text-stack">{cadText('scaleBody', 'Scale body', 'dimLength')}{cadText('split', 'Split solid', 'split')}</div>
+      <div className="ribbon-text-stack">{cadText('extract', 'Extract', 'extract')}{cadText('hole', 'Hole', 'hole')}{cadText('cutPlane', 'Cut by plane', 'cutPlane')}</div>
     </Group>
     <Group label="Edges">{cad('fillet', 'Fillet / Chamfer', 'fillet')}</Group>
     <Group label="Patterns"><div className="ribbon-text-stack">{cadText('patternCircular', 'Circular pattern', 'rotateCcw')}{cadText('patternLinear', 'Linear pattern', 'pattern')}{cadText('mirror', 'Mirror', 'mirror', false, 'CAD:Mirror')}</div></Group>
@@ -473,7 +556,15 @@ export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPoin
       {tool('Snapshot', 'splitView', onSnapshot, !file, 'Snapshot to clipboard — copy the view as a picture')}
     </Group>
     <Group label="Control">{cad('compareCad', 'Compare', 'compare', true)}{tool('Compare to other meshes', 'compare', () => go('deviation'), locked, 'Compare the scan with a second mesh in Surface Deviation')}</Group>
-    <Group label="Inspection">{tool('Wall thickness', 'wsThickness', () => go('thickness'), locked, 'Map the wall thickness of the part itself — no reference needed')}{tool('2D Measure', 'wsFlat', () => go('flat'), locked, 'Measure a flatbed scan the way a measuring microscope would')}</Group></>
+    {/* Section is Quick Scan's own: one cut or shadow kept as a section, for
+        2D Measure beside it. The side panel's Section key was its only way
+        in, and the desktop layout does not show that panel, so from the
+        ribbon redesign until 1.3.68 only an AI app (section_cut) could make
+        one. Construct stays QUICKSURFACE's own groups. Dimension and
+        Tolerance came the same way in 1.3.71: before, their only keys were
+        in that panel too, which closes with Extract primitives and comes
+        back only through its chip. */}
+    <Group label="Inspection">{tool('Section', 'section', () => { go('elements'); onSection?.() }, needsScan || !onSection, 'Cut the scan with a plane, or take its shadow on the plane, and keep it as a section for 2D Measure, DXF and STEP')}{tool('Dimension', 'dimDistance', () => { go('elements'); useStore.getState().startDimension('dist-point-point') }, dimensionLocked || !dimensionable, dimensionable ? 'Measure a distance, angle or diameter between fitted elements and keep it as a dimension' : 'Fit an element first: a dimension is measured between fitted elements and sections')}{tool('Tolerance', 'note', () => { go('elements'); useStore.getState().startDimension('form-flatness') }, dimensionLocked || !tolerable, tolerable ? 'Check a fitted element against a GD&T tolerance: form, orientation, location or runout' : 'Fit an element first: a tolerance is read off a fitted element')}{tool('Wall thickness', 'wsThickness', () => go('thickness'), locked, 'Map the wall thickness of the part itself — no reference needed')}{tool('2D Measure', 'wsFlat', () => go('flat'), locked, 'Measure a flatbed scan the way a measuring microscope would')}</Group></>
   return <div className="desktop-ribbon" data-ai-theme={tab === 'ai' ? '' : undefined} aria-label="Workspace tools" inert={rolledTools || undefined} aria-disabled={rolledTools || undefined} title={rolledTools ? 'Restore End of Model in History before creating or editing geometry.' : undefined} style={rolledTools ? { opacity: .55 } : undefined}>
     {tab === 'main' ? main : tab === 'view' ? <>
       <Group label="Edit"><div className="ribbon-text-stack"><UndoRedo ribbon text />{cadText('rebuild', 'Rebuild', 'rotateCw')}</div></Group>
@@ -494,7 +585,7 @@ export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPoin
       <Group label="Display">{tool(wireframe ? 'Solid view' : 'Wireframe', 'mesh', () => useStore.getState().setWireframe(!wireframe), !file || cloud)}{tool(translucent ? 'Opaque' : 'Transparent', 'transparent', () => useStore.getState().setTranslucent(!translucent), !file || cloud)}{tool('Show scan', 'eye', () => useStore.getState().setScanHidden(false), !file)}{tool('Hide scan', 'eyeOff', () => useStore.getState().setScanHidden(true), !file)}</Group>
     </> : tab === 'scan' ? scanDataTab
       : tab === 'construct' ? <>
-        <Group label="From scan data">{primitives}</Group>
+        <Group label="From scan data">{primitives}{markingKeys}</Group>
         <Group label="Primitives">
           {constructButton('Plane', constructionIcons.plane, construction.plane)}
           <div className="ribbon-text-stack">
@@ -518,6 +609,11 @@ export function DesktopRibbon({ onFit, onAlign, onAutoAlign, onFineAlign, onPoin
             {constructButton('Plane from CAD', constructionIcons.planeCad, construction.planeCad, true)}
             {constructButton('Cylinder from CAD', constructionIcons.cylinderCad, construction.cylinderCad, true)}
             {constructButton('Cone from CAD', constructionIcons.coneCad, construction.coneCad, true)}
+          </div>
+          <span className="ribbon-construction-divider" aria-hidden="true" />
+          <div className="ribbon-text-stack">
+            {constructButton('Circle', constructionIcons.circle, construction.circle, true)}
+            {constructButton('Torus', constructionIcons.torus, construction.torus, true)}
           </div>
         </Group>
       </>

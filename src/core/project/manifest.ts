@@ -291,14 +291,22 @@ export function validateManifest(raw: unknown): ProjectManifest {
   return m as ProjectManifest
 }
 
-/** The file stem a project is saved under: its name, else the scan's,
- *  else the image's. A name is kept whole — a dot in it is no extension —
- *  but for what a file name cannot hold. */
-export function projectStem(projectName: string | null, scanName: string | null, imageName: string | null): string {
+/** The file stem a project is saved under: its name, else the file it was
+ *  opened from or last saved to (`documentName`, from 1.3.74), else the
+ *  scan's, else the image's. A name is kept whole — a dot in it is no
+ *  extension — but for what a file name cannot hold. */
+export function projectStem(projectName: string | null, scanName: string | null, imageName: string | null, documentName: string | null = null): string {
   const named = projectName === null ? '' : fileSafe(projectName)
   if (named !== '') return named
+  const file = documentStem(documentName)
+  if (file !== '') return file
   const base = scanName ?? imageName ?? 'project'
   return base.replace(/\.[^.]+$/, '')
+}
+
+/** A project file's name without its extension, as a file stem; '' for none. */
+export function documentStem(documentName: string | null): string {
+  return documentName ? fileSafe(documentName.replace(/\.[^.]+$/, '')) : ''
 }
 
 /** A name as a file can carry it: what Windows, macOS or Linux refuse in a

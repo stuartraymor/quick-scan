@@ -46,6 +46,7 @@ try {
   await page.waitForSelector('[data-test="recovery-bar"]')
   await page.screenshot({ path: shotPath('recovery.png') })
   check(await page.$eval('[data-test="recovery-bar"]', (el) => el.textContent.includes('recovery.obj')), 'reload offers the previous checkpoint without loading it automatically')
+  const restoredId = await page.$eval('[data-test="recovery-bar"] select', (el) => el.value)
   await page.click('[data-test="restore-checkpoint"]')
   await page.waitForFunction(async () => {
     const { useStore } = await import('/src/state/store.ts')
@@ -58,11 +59,25 @@ try {
   }), 'recovery restores original geometry and the latest project settings')
   await waitStatus('Unsaved changes')
   check(true, 'restored work stays dirty until explicitly downloaded')
+  // 1.3.74: the checkpoint a restore came from is let go of once it is back.
+  await page.waitForFunction(async (id) => {
+    const { RecoveryStorage } = await import('/src/app/recoveryStorage.ts')
+    const db = new RecoveryStorage()
+    try { return !(await db.list()).some((row) => row.id === id) } finally { db.close() }
+  }, {}, restoredId)
+  check(true, 'a restored checkpoint is not kept to be offered again')
 
   await page.evaluate(() => { HTMLAnchorElement.prototype.click = function () {} })
   await page.click('[data-test="save-project"]')
   await waitStatus('No unsaved changes')
   check(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), 'successful Save Project clears the leave-page warning')
+  // 1.3.74: and the checkpoint with it — the file holds it all.
+  await page.waitForFunction(async () => {
+    const { RecoveryStorage } = await import('/src/app/recoveryStorage.ts')
+    const db = new RecoveryStorage()
+    try { return (await db.list()).length === 0 } finally { db.close() }
+  })
+  check(true, 'Save Project clears the local checkpoint')
   await page.evaluate(async () => {
     const { useStore } = await import('/src/state/store.ts')
     useStore.setState({ statusText: 'transient progress', hoveredId: null })
@@ -206,8 +221,22 @@ try {
   })
   for (const [ok, name] of results) check(ok, name)
 
+  // A saved session leaves nothing to offer on the next start (1.3.74);
+  // before, the checkpoint written just ahead of the save was offered.
+  await page.reload({ waitUntil: 'networkidle0' })
+  await page.waitForSelector('[data-test="project-save-status"]')
+  await new Promise((resolve) => setTimeout(resolve, 800))
+  check(!(await page.$('[data-test="recovery-bar"]')), 'a saved session leaves no checkpoint offered after a reload')
+  // Work not saved still does.
+  await page.evaluate(async () => {
+    const dataTransfer = new DataTransfer()
+    dataTransfer.items.add(new File(['v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'], 'recovery-again.obj'))
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
+  })
+  await waitStatus('Local checkpoint saved')
   await page.reload({ waitUntil: 'networkidle0' })
   await page.waitForSelector('[data-test="recovery-bar"]')
+  check(await page.$eval('[data-test="recovery-bar"]', (el) => el.textContent.includes('recovery-again.obj')), 'unsaved work is still offered after a reload')
   const before = await page.$$eval('[data-test="recovery-bar"] option', (options) => options.length)
   await page.click('[data-test="discard-checkpoint"]')
   await page.waitForFunction((count) => document.querySelectorAll('[data-test="recovery-bar"] option').length === count - 1, {}, before)

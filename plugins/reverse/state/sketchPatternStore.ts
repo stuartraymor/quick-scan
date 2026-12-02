@@ -4,7 +4,7 @@
 // previewed live, and Accept adds them as one undo step (Cancel or Esc
 // changes nothing).
 import { create } from 'zustand'
-import { applyPattern, defaultPattern, selectionCentre, type PatternMode, type PatternSpec } from '../core/sketchPatterns'
+import { applyPattern, defaultPattern, type PatternMode, type PatternSpec } from '../core/sketchPatterns'
 import { entityOf, sketchBounds, type Sketch } from '../core/sketch'
 import type { SketchEditResult } from '../core/sketchEdits'
 import { useReverse } from './reStore'
@@ -121,6 +121,3 @@ export const useSketchPattern = create<SketchPatternState>()((set, get) => {
     cancel: () => set({ open: false, ids: [], picking: null, preview: null, message: null }),
   }
 })
-
-/** The selection's centre, for the panel's read-outs. */
-export const patternSelectionCentre = (ids: readonly number[]) => { const s = sketchNow(); return s ? selectionCentre(s, ids) : null }

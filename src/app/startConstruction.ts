@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { ElementKind } from '../core/types'
 import { useShell } from '../state/shellStore'
-import { useStore, type Draft } from '../state/store'
+import { draftHolds, useStore, type Draft } from '../state/store'
 
 export function startConstruction(
   kind: ElementKind,
@@ -9,7 +9,9 @@ export function startConstruction(
   options: { params?: number[]; choices?: Draft['sourceChoices']; note?: string } = {},
 ) {
   const store = useStore.getState()
-  if (store.draft || store.busy) return
+  // The empty box Create leaves in hand gives way, as to the panel's kind
+  // keys (1.3.74); one with work in it does not.
+  if (draftHolds(store.draft) || store.busy) return
   const shell = useShell.getState()
   shell.setWorkspace('elements')
   shell.setExtractOpen(false)

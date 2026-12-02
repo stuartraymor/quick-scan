@@ -225,7 +225,6 @@ interface AppState {
     modelCenter: Vec3,
     modelBounds?: Extent | null,
   ) => void
-  loadFailed: (message: string) => void
   resolveFit: (id: number, r: FitOutput) => void
   failFit: (id: number, message: string) => void
   removeElement: (id: number) => void
@@ -628,9 +627,6 @@ export const useStore = create<AppState>()((set, get) => ({
   // holds it for both workspaces.
   finishLoad: (vertexCount, triangleCount, modelSize, modelCenter, modelBounds = null) =>
     set({ busy: false, vertexCount, triangleCount, modelSize, modelCenter, modelBounds }),
-
-  loadFailed: (message) =>
-    set({ busy: false, fileName: null, statusText: '', errorText: message }),
 
   resolveFit: (id, r) =>
     set((s) => ({

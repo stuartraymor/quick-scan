@@ -29,6 +29,12 @@ export interface RestoreContext {
   members: ReadonlyMap<string, Uint8Array>
 }
 
+/** Work open in an editor that a project file does not hold as it stands. */
+export interface OpenWork {
+  name: string
+  finish?: () => boolean
+}
+
 export interface ProjectSection<J = unknown> {
   /** The manifest key the section's part is kept under. Unique, and stable:
    *  files already saved carry it. */
@@ -66,6 +72,10 @@ export interface ProjectSection<J = unknown> {
   /** Unfinished work in the section's editors, which is not saved but is
    *  worth a warning before the page is left. */
   hasDraft?(): boolean
+  /** That unfinished work by name — "the Fillet box" — each with how to
+   *  finish it as its OK key does (true when it was), where it can be:
+   *  Save asks before leaving it out of the file. */
+  openWork?(): OpenWork[]
   /** Call `changed` whenever what `collect` reads changes, and `draft`
    *  whenever what `hasDraft` reads does; the returned function stops it. */
   watch?(changed: () => void, draft: () => void): () => void

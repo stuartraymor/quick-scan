@@ -21,12 +21,15 @@ import { Icon, type IconName } from './icons'
 import { IMAGE_ACCEPT, SCAN_ACCEPT, isImageFile, isModelFile, isTextureFile } from '../core/formats'
 import { bundleFiles } from '../app/scanFiles'
 import { PROJECT_EXTENSION, projectStem } from '../core/project/manifest'
+import { useDocument } from '../state/documentStore'
 import { isProjectFile } from '../app/useProject'
 import { foreignProjectAccept } from '../app/projectReaders'
 import { APP_VERSION } from '../version'
 import { AppMenu, OPEN_FILE_EVENT } from './AppMenu'
 import { SaveWarning } from './SaveWarning'
 import type { MeshFormat } from '../core/exportMesh'
+import type { StepStyle } from '../core/exportStep'
+import type { CloudFormat } from '../core/exportPointCloud'
 import type { RecoveryStatus } from '../app/useRecovery'
 
 const GITHUB_URL = 'https://github.com/CNCKitchen/scanruler'
@@ -56,8 +59,9 @@ const APP_TITLE = `Quick Scan v${APP_VERSION}`
 
 /** The project's name, typed in place — what Save Project saves it under,
  *  every export is named on and the browser tab reads. Unnamed, those go by
- *  the scan's name, or the image's. Enter or leaving the field takes what
- *  was typed; Escape puts it back. */
+ *  the project file it was opened from or saved to, else the scan's name,
+ *  or the image's. Enter or leaving the field takes what was typed; Escape
+ *  puts it back. */
 function ProjectName() {
   const name = useStore((s) => s.projectName)
   const fileName = useStore((s) => s.fileName)
@@ -65,12 +69,18 @@ function ProjectName() {
   /** The text while it is being typed, or null. */
   const [typed, setTyped] = useState<string | null>(null)
   const dropped = useRef(false)
+  // A project opened from a file, or saved to one, goes by that file until
+  // it is given a name of its own, as a document does in QUICKSURFACE's title
+  // bar. Before 1.3.72 it read "Untitled project" while Save wrote to the file.
+  const documentFile = useDocument((s) => s.name)
+  const fileStem = documentFile ? documentFile.replace(/\.[^.]+$/, '') : null
+  const known = name ?? fileStem
   useEffect(() => {
-    document.title = name ? `${name} — Quick Scan v${APP_VERSION}` : APP_TITLE
-  }, [name])
+    document.title = known ? `${known} — Quick Scan v${APP_VERSION}` : APP_TITLE
+  }, [known])
   const shown = typed ?? name ?? ''
   const fallback = projectStem(null, fileName, imageName)
-  const placeholder = 'Untitled project'
+  const placeholder = fileStem ?? 'Untitled project'
   return (
     <input
       className="projectname"
@@ -80,7 +90,7 @@ function ProjectName() {
       value={shown}
       placeholder={placeholder}
       size={Math.max(14, Math.min(32, (shown || placeholder).length + 1))}
-      title={`The project's name — what Save Project saves it under and every export is named on.${name ? '' : ` Unnamed, they go by ${fallback === 'project' ? 'the scan or the image it holds' : `“${fallback}”`}.`}`}
+      title={`The project's name — what Save Project saves it under and every export is named on.${name ? '' : documentFile ? ` Its file: ${documentFile}. Unnamed, they go by the file: “${fileStem}”.` : ` Unnamed, they go by ${fallback === 'project' ? 'the scan or the image it holds' : `“${fallback}”`}.`}`}
       onFocus={() => setTyped(name ?? '')}
       onChange={(e) => setTyped(e.target.value)}
       onBlur={() => {
@@ -162,6 +172,8 @@ export function TopBar({
   onOpenImage,
   onExportModel,
   onExportMesh,
+  onExportElements,
+  onExportCloud,
   onImportCadFile,
   savable,
   recovery,
@@ -174,6 +186,10 @@ export function TopBar({
   onOpenImage: (file: File) => void
   onExportModel: () => void
   onExportMesh: (format: MeshFormat) => void
+  /** The fitted elements as STEP, in the form given. */
+  onExportElements: (style: StepStyle) => void
+  /** The scan as a point cloud, in the format given. */
+  onExportCloud: (format: CloudFormat) => void
   /** A STEP picked with Import CAD — imported as CAD bodies, not as a scan. */
   onImportCadFile?: (file: File) => void
   savable: boolean
@@ -277,7 +293,7 @@ export function TopBar({
         </button>
       )}
       <span className="project-save-status" data-test="project-save-status"
-        title={`${recovery.status || 'Checkpoints are stored only in this browser.'} Checkpoints and project files include completed work; finish active drawings before leaving. Save writes a portable project file.`}>
+        title={`${recovery.status || 'Checkpoints are stored only in this browser.'} Checkpoints and project files include an open sketch, extrude or revolve as it stands; Save asks to finish any other box left open. Save writes a portable project file.`}>
         {recovery.dirty ? 'Unsaved changes' : 'No unsaved changes'}
         {recovery.status && <small role="status">{recovery.status}</small>}
       </span>
@@ -368,6 +384,8 @@ export function TopBar({
       onImportCad={() => cadRef.current?.click()}
       onExportModel={onExportModel}
       onExportMesh={onExportMesh}
+      onExportElements={onExportElements}
+      onExportCloud={onExportCloud}
       onOpenFile={(file) => onLoad(file, true)}
     />
           <div className="modeswitch desktop-workspaces" role="tablist" aria-label="Workspaces">

@@ -8,7 +8,7 @@
 // cubic Béziers.
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { check, click, drag, finish, launchApp, OUT_DIR, repoFile, sheetToScreen, shotPath, sleep } from './e2e-lib.mjs'
+import { check, click, drag, finish, launchApp, OUT_DIR, repoFile, sheetToScreen, shotPath, sleep, openFlat } from './e2e-lib.mjs'
 import { buildPng, DISC, H, PPM, W } from './e2e-flat-fixture.mjs'
 
 const fixture = join(OUT_DIR, 'flat-fixture.png')
@@ -38,7 +38,7 @@ await cdp.send('Browser.setDownloadBehavior', {
   eventsEnabled: true,
 })
 
-await click(page, '[data-test=workspace-flat]')
+await openFlat(page)
 await click(page, '[data-test=support-card] .sc-x').catch(() => {})
 const input = await page.$('input[type=file][accept*=".png"]')
 await input.uploadFile(fixture)

@@ -548,7 +548,11 @@ export class SceneManager {
         // attribute, and before the frame that uploads it.
         this.syncCopies()
       },
-      onAfterRender: (w, h) => this.drawGizmo(w, h),
+      onAfterRender: (w, h) => {
+        this.overlays.afterRender()
+        this.grips.afterRender()
+        this.drawGizmo(w, h)
+      },
     })
     this.container = container
     this.gizmo = new AxisGizmo()
@@ -720,6 +724,17 @@ export class SceneManager {
         else this.viewFrom(({ '+x': 'right', '-x': 'left', '+y': 'rear', '-y': 'front', '+z': 'top', '-z': 'bottom' } as const)[axis as Exclude<GizmoTarget, GizmoAxis>])
         return true
       }
+    }
+    // What is under the press decides what takes it, not what the last
+    // frame's hover pass found there. A pointer that arrives and presses
+    // before the next frame, or a pen or finger that has no hover at all,
+    // would otherwise hand the press to the grip lit at the previous spot:
+    // a click on the part across the view started a drag of the section's
+    // ring left lit where the plane had been clicked.
+    if (this.hoverDirty || this.hoverAt?.x !== e.clientX || this.hoverAt?.y !== e.clientY) {
+      this.hoverAt = { x: e.clientX, y: e.clientY }
+      this.hoverDirty = false
+      this.hoverUnder(this.hoverAt)
     }
     if (this.marking.pointerGesture() !== null) return this.marking.handlePointerDown(e)
     if (this.grips.handlePointerDown(e)) return true

@@ -24,10 +24,11 @@ import {
   loadScan,
   rowTexts,
   selectByLabel,
+  setUnits,
   shotPath,
   sleep,
+  startDimension,
   withSettings,
-  setUnits,
 } from './e2e-lib.mjs'
 
 const R = 20
@@ -141,7 +142,7 @@ check(Math.abs(rowDia - (2 * R) / IN) < 0.002, `the row reads the diameter in in
 check(!saysMm(fitted), 'and says mm nowhere')
 
 // ---- a diameter dimension: preview and pin in inches, a nominal held in mm --------
-await click(page, '[data-test="new-dimension"]')
+await startDimension(page)
 await page.select('[data-test="dim-type"]', 'size-diameter')
 await sleep(150)
 await selectByLabel(page, '[data-test="dim-ref-0"]', name)

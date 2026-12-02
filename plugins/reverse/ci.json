@@ -4,6 +4,8 @@
     "scripts/e2e-agent-reverse.mjs",
     "scripts/e2e-reverse-import-move.mjs",
     "scripts/e2e-reverse-body-tree.mjs",
+    "scripts/e2e-cad-shader-reuse.mjs",
+    "scripts/e2e-reverse-sample.mjs",
     "scripts/e2e-reverse-notes.mjs",
     "scripts/e2e-note-from-file.mjs",
     "scripts/e2e-patch-network.mjs",
@@ -61,6 +63,7 @@
     "scripts/e2e-sketch-curvature.mjs",
     "scripts/e2e-sketch-spline-edit.mjs",
     "scripts/e2e-sketch-audit.mjs",
-    "scripts/e2e-agent-sketch.mjs"
+    "scripts/e2e-agent-sketch.mjs",
+    "scripts/e2e-save-open-work.mjs"
   ]
 }

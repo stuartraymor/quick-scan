@@ -79,8 +79,11 @@ function createInstallOnQuit({ spawn, quit, delayMs = 300, schedule = setTimeout
 
 // Every version keeps its own profile, so an update used to start with
 // default preferences. A new version's first launch copies the preferences
-// (Local Storage) of the newest older version; never a newer one, never
-// checkpoints, and never over a profile that already exists.
+// (Local Storage) of the newest older version; never a newer one, and never
+// over a profile that already exists. From 1.3.74 its recovery checkpoints
+// (IndexedDB) come too, so work left unsaved when the update closed the old
+// version is offered in the new one; a failed checkpoint copy leaves the
+// preferences copied.
 const PROFILE = /^QuickScan-v(\d+)\.(\d+)\.(\d+)$/;
 const versionKey = name => { const m = PROFILE.exec(name); return m ? m.slice(1).map(Number) : null; };
 const older = (a, b) => { for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
@@ -97,13 +100,19 @@ function seedProfile({ appData, version, fs, path }) {
   } catch { return null; }
   if (!best) return null;
   const to = path.join(target, 'Local Storage');
+  const unlocked = { recursive: true, filter: src => !/(^|[\\/])LOCK$/.test(src) };
   try {
     fs.mkdirSync(target, { recursive: true });
-    fs.cpSync(path.join(appData, best.name, 'Local Storage'), to, { recursive: true, filter: src => !/(^|[\\/])LOCK$/.test(src) });
-    return best.name;
+    fs.cpSync(path.join(appData, best.name, 'Local Storage'), to, unlocked);
   } catch {
     try { fs.rmSync(to, { recursive: true, force: true }); } catch { /* fall back to defaults */ }
     return null;
   }
+  const checkpoints = path.join(appData, best.name, 'IndexedDB'), into = path.join(target, 'IndexedDB');
+  if (fs.existsSync(checkpoints)) {
+    try { fs.cpSync(checkpoints, into, unlocked); }
+    catch { try { fs.rmSync(into, { recursive: true, force: true }); } catch { /* no checkpoints carried */ } }
+  }
+  return best.name;
 }
 module.exports = { createStartupGuard, createUnloadPrompt, createInstallOnQuit, seedProfile };

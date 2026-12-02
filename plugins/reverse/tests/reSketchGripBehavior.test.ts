@@ -16,14 +16,19 @@ beforeEach(() => {
     {kind:'line',a:[50,60],b:[70,80]},
   ])
 })
-it('reshapes an arc by its endpoint while preserving the other two defining points', () => {
+// QUICKSURFACE Pro 8.0.128 (observed 2026-12-01; supersedes the SOLIDWORKS
+// B3 keep-radius rule): a free arc's end dragged keeps the other end and the
+// point it was drawn through. An arc with a radius dimension keeps its
+// radius instead (reQuickSurfaceDrag.test.ts).
+it('drags a free arc by its endpoint keeping the other end and its through point', () => {
   const before=structuredClone(d().sketch), other=anchorPoint(arc(),'a'), through=anchorPoint(arc(),'p0')
   expect(s().sketchDragStart(anchorPoint(arc(),'b'),.1)).toBe(true)
-  s().sketchDrag([5,30],.1,{off:true})
-  s().sketchDrag([3,28],.1,{off:true})
+  s().sketchDrag([14,31],.1,{off:true})
+  s().sketchDrag([12,30],.1,{off:true})
   s().sketchDragEnd()
-  for (const [actual,expected] of [[anchorPoint(arc(),'a'),other],[anchorPoint(arc(),'b'),[3,28]],[anchorPoint(arc(),'p0'),through]])
-    actual.forEach((v,i)=>expect(v).toBeCloseTo(expected[i],9))
+  for (const [actual,expected] of [[anchorPoint(arc(),'a'),other],[anchorPoint(arc(),'b'),[12,30]],[anchorPoint(arc(),'p0'),through]])
+    actual.forEach((v,i)=>expect(v).toBeCloseTo(expected[i],6))
+  expect(arc().r).not.toBeCloseTo(10,3)
   expect(d().sketch.entities[1]).toEqual(before.entities[1])
   expect(d().history).toHaveLength(1)
   const after=structuredClone(d().sketch)

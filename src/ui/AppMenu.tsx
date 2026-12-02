@@ -14,6 +14,9 @@ import { useShell } from '../state/shellStore'
 import { useStore } from '../state/store'
 import { PROJECT_EXTENSION } from '../core/project/manifest'
 import type { MeshFormat } from '../core/exportMesh'
+import type { StepStyle } from '../core/exportStep'
+import type { CloudFormat } from '../core/exportPointCloud'
+import { useElementsStepReady } from '../app/exports'
 
 export interface RecentDocument {
   path: string
@@ -51,6 +54,8 @@ export function AppMenu({
   onImportCad,
   onExportModel,
   onExportMesh,
+  onExportElements,
+  onExportCloud,
   onOpenFile,
   savable,
 }: {
@@ -62,6 +67,10 @@ export function AppMenu({
   onImportCad: () => void
   onExportModel: () => void
   onExportMesh: (format: MeshFormat) => void
+  /** The fitted elements as STEP, in the form given. */
+  onExportElements: (style: StepStyle) => void
+  /** The scan as a point cloud, in the format given. */
+  onExportCloud: (format: CloudFormat) => void
   onOpenFile: (file: File) => void
   savable: boolean
 }) {
@@ -69,6 +78,11 @@ export function AppMenu({
   const setOpen = useShell((s) => s.setAppMenuOpen)
   const busy = useStore((s) => s.busy)
   const hasScan = useStore((s) => s.fileName !== null)
+  // Export Elements and Export Point Cloud write in the form last chosen, on
+  // the ribbon's Export Model › Export ▾ or in the measuring panel, and say which.
+  const stepStyle = useStore((s) => s.stepStyle)
+  const cloudFormat = useStore((s) => s.cloudFormat)
+  const stepReady = useElementsStepReady(stepStyle)
   const updater = useUpdater()
   const files = filesBridge()
   const [settings, setSettings] = useState(false)
@@ -134,7 +148,9 @@ export function AppMenu({
         {item('Save', 'save', onSave, { test: 'menu-save', disabled: busy || !savable, hint: 'Ctrl+S' })}
         {item('Save As ...', 'saveAs', onSaveAs, { test: 'menu-save-as', disabled: busy || !savable, hint: 'Ctrl+Shift+S', title: 'Choose a name and location for a copy of the project' })}
         <hr />
-        {item('Export Model ...', 'exportStep', onExportModel, { test: 'menu-export-model', disabled: busy, title: 'Export the CAD model and fitted geometry as STEP' })}
+        {item('Export Model ...', 'exportStep', onExportModel, { test: 'menu-export-model', disabled: busy, title: 'Export the CAD model (the Reverse workspace’s visible bodies) as STEP. With no CAD tools loaded, the fitted elements.' })}
+        {item(`Export Elements (${stepStyle === 'solids' ? 'solids' : 'surfaces'}) ...`, 'exportStep', () => onExportElements(stepStyle), { test: 'menu-export-elements', disabled: busy || !stepReady, title: stepReady ? `The fitted elements, and what was measured on the sections, as STEP ${stepStyle === 'solids' ? 'solids and faces' : 'construction surfaces'}. The other form is on the ribbon: Export Model › Export ▾.` : 'Fit an element, measure on a section in 2D Measure, or extrude a section’s shadow first: there is nothing to write yet' })}
+        {item(`Export Point Cloud (${cloudFormat.toUpperCase()}) ...`, 'scan', () => onExportCloud(cloudFormat), { test: 'menu-export-cloud', disabled: busy || !hasScan, title: `Every vertex of the scan with its normal, as ${cloudFormat === 'ply' ? 'a binary PLY' : 'XYZ text'}, where the scan now stands. The other format is on the ribbon: Export Model › Export ▾.` })}
         <div className="appmenu-export" role="none">
           <Icon name="scan" size={18} />
           <ExportMeshButton

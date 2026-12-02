@@ -14,6 +14,7 @@ import { CYLINDER_SIDES, PLANE_SIDES, type ExtendSide } from '../core/elements/e
 import type { SectionFrame } from '../core/section/frame'
 import type { FitData, Vec3 } from '../core/types'
 import { lengthDecimals } from '../core/units'
+import { MaterialRetirement } from './retireMaterials'
 
 /** A plugin grip's side: a name of the plugin's own, none of the app's. */
 export type PluginGripSide = string & {}
@@ -169,6 +170,9 @@ export class ExtendGrips {
    *  per-frame allocation for an array that only changes when the grips do. */
   private handleMeshes: THREE.Mesh[] = []
   private handleCleanup: (() => void)[] = []
+  /** A grip's material is disposed after the next render, so the grips
+   *  built again for a refit reuse its compiled shader: see retireMaterials. */
+  private retired = new MaterialRetirement()
   private handleColor = '#ffffff'
   /** What the grips are currently built for: the element being extended,
    *  and/or the section plane being offset. Kept so either can be changed
@@ -787,7 +791,7 @@ export class ExtendGrips {
     this.fitToScreen(grip)
     this.handles.push(grip)
     this.handleMeshes.push(mesh)
-    this.handleCleanup.push(() => material.dispose())
+    this.handleCleanup.push(() => this.retired.retire(material))
   }
 
   /** One ring: a torus about `about` through `centre`, whose drag turns the
@@ -817,7 +821,7 @@ export class ExtendGrips {
     this.fitToScreen(grip)
     this.handles.push(grip)
     this.handleMeshes.push(mesh)
-    this.handleCleanup.push(() => material.dispose())
+    this.handleCleanup.push(() => this.retired.retire(material))
   }
 
   /** The grip under the cursor, if the cursor is on one. Grips are tested
@@ -1054,6 +1058,11 @@ export class ExtendGrips {
     this.ctx.requestHover()
   }
 
+  /** After each render of the view: what the frame replaced can go now. */
+  afterRender(): void {
+    this.retired.flush()
+  }
+
   dispose(): void {
     document.removeEventListener('pointermove', this.onHandleMove)
     document.removeEventListener('pointerup', this.onHandleUp)
@@ -1063,6 +1072,7 @@ export class ExtendGrips {
     this.alignment = []
     this.dropField()
     this.setHandles(null, '#ffffff')
+    this.retired.flush()
     this.unitCone.dispose()
     this.unitPlaneArrow.dispose()
     this.unitSlimCone.dispose()

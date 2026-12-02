@@ -7,6 +7,7 @@ import {useInteractiveAlign} from '../state/interactiveAlignStore'
 import type { PluginRuntime } from '../plugins/api'
 import { Icon } from './icons'
 import { constructTitle } from './ConstructEditor'
+import { dimensionTypeInfo } from '../core/dimensions'
 import './tool-inspector.css'
 import './command-widgets.css'
 
@@ -30,7 +31,12 @@ export function ToolInspector({ context, children, scanFooter, onScanStep }: { s
   const align = useStore(s => s.alignDraft)
   const dimension = useStore(s => s.dimDraft)
   const interactive = useInteractiveAlign(s => s.open)
-  const coreTitle = interactive ? 'Align Interactive' : draft ? constructTitle(draft.kind, draft.method) : section ? 'Cross section' : align ? 'Align by coordinate system' : dimension ? 'Dimension' : null
+  // The core's boxes live in the measuring panel, which the Analysis
+  // workspaces replace with their own. A box left open there is not on
+  // screen, so it does not name the inspector: before 1.3.71 a click on the
+  // Analysis tab with a dimension box open showed Compare titled "Dimension".
+  const corePanel = !['deviation', 'thickness', 'flat'].includes(workspace)
+  const coreTitle = !corePanel ? null : interactive ? 'Align Interactive' : draft ? constructTitle(draft.kind, draft.method) : section ? 'Cross section' : align ? 'Align by coordinate system' : dimension ? (dimensionTypeInfo(dimension.type).family === 'tolerance' ? 'GD&T tolerance' : 'Dimension') : null
   const step = useShell(s => s.prepareStep)
   const edit = useShell(s => s.editScanOpen)
   const file = useStore(s => s.fileName)

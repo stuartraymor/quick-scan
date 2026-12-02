@@ -20,13 +20,13 @@ import { creaseSetting } from '../core/geometry/crease'
 import { useDeviation } from '../state/deviationStore'
 import { useThickness } from '../state/thicknessStore'
 import { useFlat } from '../state/flatStore'
-import { saveTarget, useDocument } from '../state/documentStore'
+import { saveTarget, useDocument, type DocumentOrigin } from '../state/documentStore'
 import { forgetKeptParts, keepUnownedParts, projectSections } from './projectSections'
 import type { ArchiveMember, UnpackedProject } from '../core/project/archive'
 import { PROJECT_EXTENSION, projectStem, rigidFromJson, type ProjectManifest } from '../core/project/manifest'
 import { recentProjectTargets, type ProjectWriter } from './projectWriter'
 import { saveFile } from './exports'
-import { blankManifest, prepareProjectState, collectProject, projectHasContent, readAs, sessionIsDirty, type SourceFiles } from './project'
+import { blankManifest, prepareProjectState, collectProject, projectHasContent, projectUnsaved, readAs, sessionIsDirty, workAtRisk, type SourceFiles } from './project'
 import { APP_VERSION } from '../version'
 import type { PackedProject } from '../commands/host'
 import type { ImportQueue } from './importQueue'
@@ -34,6 +34,8 @@ import { prepareScan, prepareNominal, prepareImage, runImport, type PreparedScan
 import { bundleFiles } from './scanFiles'
 import type { ProjectSnapshot } from './projectSnapshot'
 import { projectReaderFor } from './projectReaders'
+import { openWorkQuestion } from './openWork'
+import type { OpenWork } from './projectSections'
 
 /** Packing and reading the archive — the worker in the app, the functions headless. */
 export interface ProjectArchive {
@@ -70,6 +72,9 @@ export interface ProjectIoDeps {
   download?: (name: string, bytes: Uint8Array) => void
   /** Asks before work is lost; headless there is nobody to ask, so it answers no. */
   confirm: (message: string) => boolean
+  /** Work open in an editor that the file would leave out (app/openWork):
+   *  Save and Save As ask to finish it first. Absent headless. */
+  openWork?: () => OpenWork[]
 }
 
 export const noSavedWatch: SavedWatch = { markSaved() {}, restored() {}, dirty: () => sessionIsDirty() }
@@ -88,7 +93,25 @@ export function createProjectIo(deps: ProjectIoDeps) {
    *  Save Project downloads and project.save hands back. project.save
    *  returns bytes to the AI host; desktop UI saves also wait for the
    *  native write, keeping the captured snapshot dirty on cancellation. */
-  const pack = (destination: 'host' | 'save' | 'saveAs') => imports.run(async (): Promise<PackedProject> => {
+  const pack = (destination: 'host' | 'save' | 'saveAs'): Promise<PackedProject> => {
+    // A box left open holds work the file does not: ask to finish it as
+    // its OK key does, rather than save without it and say nothing. Before
+    // the save's job is queued: while a job runs the history and the
+    // document order stand still (useProjectHistory), and what OK makes
+    // must be an undo step and a row like any other.
+    const leftOut: string[] = []
+    const open = destination === 'host' || imports.busy || !projectHasContent(sources.current) ? [] : (deps.openWork?.() ?? [])
+    if (open.length > 0) {
+      if (!deps.confirm(openWorkQuestion(open))) {
+        useStore.setState({ statusText: 'Save canceled — finish or cancel what is open, then save.' })
+        return Promise.resolve({ error: 'Save canceled.' })
+      }
+      for (const w of open) if (!w.finish?.()) leftOut.push(w.name)
+    }
+    return imports.run(() => packJob(destination, leftOut))
+  }
+
+  const packJob = async (destination: 'host' | 'save' | 'saveAs', leftOut: readonly string[]): Promise<PackedProject> => {
     const store = useStore.getState()
     if (!projectHasContent(sources.current)) return { error: 'There is nothing to save yet — no scan, image or work.' }
     store.setError(null)
@@ -97,7 +120,7 @@ export function createProjectIo(deps: ProjectIoDeps) {
       const snapshot = capture()
       const { manifest, members } = snapshot
       const bytes = await archive.pack(manifest, members)
-      const stem = projectStem(store.projectName, store.fileName, useFlat.getState().imageName)
+      const stem = projectStem(store.projectName, store.fileName, useFlat.getState().imageName, useDocument.getState().name)
       const name = `${stem}.${PROJECT_EXTENSION}`
       if (destination !== 'host') {
         const writer = deps.writer?.()
@@ -111,13 +134,13 @@ export function createProjectIo(deps: ProjectIoDeps) {
             useStore.setState({ busy: false, statusText: 'Save canceled.' })
             return { error: 'Save canceled.' }
           }
-          useDocument.getState().savedTo(result.token)
+          useDocument.getState().savedTo(result.token, result.name)
         } else {
           download(name, bytes)
         }
       }
       saved.markSaved(snapshot)
-      useStore.setState({ busy: false, statusText: `Project saved — ${(bytes.byteLength / 1e6).toFixed(1)} MB.` })
+      useStore.setState({ busy: false, statusText: `Project saved — ${(bytes.byteLength / 1e6).toFixed(1)} MB.${leftOut.length > 0 ? ` Not in it, still open: ${leftOut.join(', ')}.` : ''}` })
       return { name, bytes }
     } catch (e) {
       archive.failed?.()
@@ -126,11 +149,17 @@ export function createProjectIo(deps: ProjectIoDeps) {
       store.setError(error)
       return { error }
     }
-  })
+  }
 
   /** Open a project in place of the session — after asking, when there is
    *  work to lose, unless the caller has settled that (`settled`). */
-  const openProject = (file: File, recovered = false, settled = false) => runImport(imports, 'Reading project…', async () => {
+  const openProjectRun = async (file: File, recovered = false, settled = false, puttingBack = false): Promise<boolean> => {
+    // What there was before, for a project that fails after it has begun to
+    // replace it (a section's restore, a member's measure): put back rather
+    // than left half-open (1.3.74). Not while putting back itself.
+    let before: { snapshot: ProjectSnapshot | null; document: { origin: DocumentOrigin; file: File | null; token: string | null; name: string | null }; saved: boolean } | null = null
+    let failedAfterCommit = false
+    const ok = await runImport(imports, 'Reading project…', async () => {
     const meshClient = clientRef.current!
     let scan: PreparedScan | null = null
     let nominal: PreparedNominal | null = null
@@ -167,6 +196,14 @@ export function createProjectIo(deps: ProjectIoDeps) {
       if (nominalFile) nominal = await prepareNominal(meshClient, sceneRef.current, nominalFile, meshUnitsOf(ref?.units) ?? 'mm') // units-ok: the file's own units, an id
       if (imageFile) image = await prepareImage(imageFile)
 
+      if (!puttingBack) {
+        const doc = useDocument.getState()
+        before = {
+          snapshot: projectHasContent(sources.current) ? capture() : null,
+          document: { origin: doc.origin, file: doc.file, token: doc.token, name: doc.name },
+          saved: projectUnsaved() === false,
+        }
+      }
       await meshClient.commitImport({ scan: scan?.id ?? null, nominal: nominal?.id ?? null })
       deps.commitScan(scan)
       deps.commitNominal(nominal)
@@ -236,6 +273,7 @@ export function createProjectIo(deps: ProjectIoDeps) {
       }
     } catch (e) {
       archive.failed?.()
+      failedAfterCommit = committed
       throw e
     } finally {
       scan?.view.dispose()
@@ -243,7 +281,35 @@ export function createProjectIo(deps: ProjectIoDeps) {
       if (!committed) image?.bitmap.close()
       await meshClient.discardImport([scan?.id, nominal?.id].filter((id): id is number => id !== undefined))
     }
-  }, () => settled || !sessionIsDirty() || deps.confirm('Opening a project replaces the measurements in this session. Continue?'))
+  }, () => settled || !workAtRisk() || deps.confirm('Opening a project replaces the measurements in this session, which are not saved. Continue?'))
+    if (!ok && failedAfterCommit && before) await putBack(before, file.name)
+    return ok
+  }
+
+  /** The session as it was before an open that failed part-way: reopened
+   *  from what was captured, under the document it was, saved or not as it
+   *  was; a new project when it held nothing, or when that too fails. The
+   *  failure stays on the error line, and the status says what was done. */
+  const putBack = async (before: { snapshot: ProjectSnapshot | null; document: { origin: DocumentOrigin; file: File | null; token: string | null; name: string | null }; saved: boolean }, name: string) => {
+    const error = useStore.getState().errorText
+    let back = false
+    if (before.snapshot) {
+      try {
+        const bytes = await archive.pack(before.snapshot.manifest, before.snapshot.members)
+        back = await openProjectRun(new File([bytes as BlobPart], `before.${PROJECT_EXTENSION}`), true, true, true)
+      } catch { back = false }
+    }
+    if (back) {
+      useDocument.setState((s) => ({ ...before.document, generation: s.generation + 1 }))
+      if (before.saved) saved.markSaved(capture())
+    } else await newProject(true)
+    useStore.setState({
+      errorText: error,
+      statusText: back
+        ? `${name} could not be opened. The session as it was before is back.`
+        : `${name} could not be opened, and the session before it could not be put back: a new project is open.`,
+    })
+  }
 
   /** Start a new project in place of the session: the scan, the reference
    *  and the image closed, every measurement and every workspace's work let
@@ -273,8 +339,11 @@ export function createProjectIo(deps: ProjectIoDeps) {
     packProject: () => pack('host'),
     saveProject: () => pack('save'),
     saveProjectAs: () => pack('saveAs'),
-    openProject,
-    newProject,
+    openProject: (file: File, recovered = false, settled = false): Promise<void> => openProjectRun(file, recovered, settled).then(() => undefined),
+    /** A checkpoint reopened: true when it went through, so the one it came
+     *  from can be let go of (useRecovery). */
+    openRecovered: (file: File): Promise<boolean> => openProjectRun(file, true),
+    newProject: (settled = false): Promise<void> => newProject(settled).then(() => undefined),
   }
 }
 

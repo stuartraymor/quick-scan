@@ -26,7 +26,7 @@ import { snapFitKind } from '../core/snapFace'
 import { symmetryPlaneRef } from '../core/symmetryPlane'
 import { chamferRadius, faceAgainstThread, maxThreadOffset, minorDiameter, sizeForFace, sizeOf, THREAD_STANDARDS, threadDepth, threadDesignation, threadName, threadProblem, threadSizes, threadsPerInch, type ThreadStandard } from '../core/thread'
 import { describeEdgeIn, describeFaceIn } from '../core/topo'
-import { DEFAULT_SPLIT_TOLERANCE_MM, manualTrimCanCommit } from '../state/reDrafts'
+import { DEFAULT_SPLIT_TOLERANCE_MM, manualTrimCanCommit, trimToleranceSource } from '../state/reDrafts'
 import { DEFAULT_WALL_MM, type FeatureDraft, type FeatureDraftKind, featureDraftReady, filletModeSwitch, historyEditOf, snapDraftOf, snapPlanOf, trimToleranceFor, useReverse } from '../state/reStore'
 import { AnalysisRow, ClearPicks, Num, OpFields, PreviewLine, StepFileKey, XyzField } from './featureFields'
 import { fileSize } from './featureReading'
@@ -1224,7 +1224,11 @@ export function FeatureEditor() {
             <legend>Automatic Trimming</legend>
             <Num label="Tolerance (±)" testId="trim-tolerance" slot="tolerance" value={d.tolerance} onCommit={(v) => set({ tolerance: Math.abs(v), toleranceTyped: true })} hint="How far a face's sampled point may lie from the scan and still count as on it; the default uses the scan's longest dimension" />
           <p className="hint" data-test="trim-tolerance-source">
-            {d.toleranceTyped ? 'Tolerance as typed.' : d.tools.some((t) => t.kind === 'body' && results[t.id]?.surface) ? 'Three times the median σ of the fitted surfaces in the set.' : `No fitted surface in the set — ${mm(DEFAULT_SPLIT_TOLERANCE_MM)} to start.`}
+            {d.toleranceTyped ? 'Tolerance as typed.' : (() => {
+              const source = trimToleranceSource(d.tools, results)
+              return source.kind === 'scan' ? `0.5 % of the scan’s longest side (${mm(source.span)}), to a tenth of a millimetre.`
+                : source.kind === 'fits' ? 'Three times the median σ of the fitted surfaces in the set.' : `No fitted surface in the set — ${mm(DEFAULT_SPLIT_TOLERANCE_MM)} to start.`
+            })()}
           </p>
           <Num label="Overlap" unit="%" testId="trim-overlap" slot="overlap" value={Math.round(d.overlap * 100)} onCommit={(v) => set({ overlap: Math.min(1, Math.abs(v) / 100) })} hint="The share of a face's samples that must lie on the scan for the face to be kept" />
             <input type="range" aria-label="Overlap with reference mesh" min="0" max="100" step="10" value={Math.round(d.overlap * 100)} onChange={e => set({ overlap: Number(e.target.value) / 100 })} />

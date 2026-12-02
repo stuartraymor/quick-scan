@@ -25,6 +25,9 @@ export interface DocumentState {
   file: File | null
   /** The desktop's token for a file saved to or opened from Recent, else null. */
   token: string | null
+  /** The name of the file the document was opened from or last saved to, for
+   *  the title bar when the project has no name of its own; else null. */
+  name: string | null
   /** Counts every start of a document, for anything that keys off "a new one". */
   generation: number
   /** A document begins: nothing to write back to. */
@@ -32,17 +35,18 @@ export interface DocumentState {
   /** A project file was opened: Save writes it back. */
   openedProject: (file: File | null, token: string | null) => void
   /** The desktop wrote the document to a file it now holds a token for. */
-  savedTo: (token: string | null) => void
+  savedTo: (token: string | null, name?: string | null) => void
 }
 
 export const useDocument = create<DocumentState>((set) => ({
   origin: 'new',
   file: null,
   token: null,
+  name: null,
   generation: 0,
-  startNew: (origin) => set((s) => ({ origin, file: null, token: null, generation: s.generation + 1 })),
-  openedProject: (file, token) => set((s) => ({ origin: 'project', file, token, generation: s.generation + 1 })),
-  savedTo: (token) => set({ origin: 'project', file: null, token }),
+  startNew: (origin) => set((s) => ({ origin, file: null, token: null, name: null, generation: s.generation + 1 })),
+  openedProject: (file, token) => set((s) => ({ origin: 'project', file, token, name: file?.name ?? null, generation: s.generation + 1 })),
+  savedTo: (token, name) => set((s) => ({ origin: 'project', file: null, token, name: name ?? s.name })),
 }))
 
 /** What Save hands the desktop to write back to — nothing when it must ask. */

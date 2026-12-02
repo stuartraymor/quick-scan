@@ -12,6 +12,7 @@ import type { LoadedScan, MeshWorkerClient } from '../core/workerClient'
 import { isStepFile } from '../core/formats'
 import { useDeviation } from '../state/deviationStore'
 import { clearHistory } from '../state/historyStore'
+import { useManualMove } from '../state/manualMoveStore'
 import { useMark } from '../state/markStore'
 import { useStore } from '../state/store'
 import { useThickness } from '../state/thicknessStore'
@@ -20,7 +21,7 @@ import type { ScanMaps } from '../plugins/api'
 import type { SceneManager } from '../viewer/SceneManager'
 import type { ImportQueue } from './importQueue'
 import { prepareScan, runImport, type PreparedScan } from './imports'
-import type { SourceFiles } from './project'
+import { workAtRisk, type SourceFiles } from './project'
 import { scanLoaded } from './scanEvents'
 import { forgetAllSurfaces } from './surfaces'
 import { usePrefs } from '../state/prefsStore'
@@ -74,14 +75,21 @@ export interface ScanImportDeps {
   imports: ImportQueue
   maps: ScanMaps
   clearPreview: () => void
+  /** Asks before unsaved work is let go of; the browser's own OK/Cancel by
+   *  default, yes where there is none (a test). */
+  confirm?: (message: string) => boolean
 }
 
-export function scanImport({ clientRef, sceneRef, sources, imports, maps, clearPreview }: ScanImportDeps) {
+const browserConfirm = (message: string) => typeof window !== 'undefined' && typeof window.confirm === 'function' ? window.confirm(message) : true
+
+export function scanImport({ clientRef, sceneRef, sources, imports, maps, clearPreview, confirm = browserConfirm }: ScanImportDeps) {
   /** Put a prepared scan in place of the one there was — or none, for a
    *  project without one. */
   const commitScan = (prepared: PreparedScan | null) => {
     const store = useStore.getState()
     clearPreview()
+    // A move typed for the part there was is no move for this one.
+    useManualMove.getState().close()
     // A different scan invalidates the alignment and the map measured under
     // it, and its wall thickness along with them; the reference geometry
     // itself is still perfectly good — but for one the app made from the
@@ -141,8 +149,15 @@ export function scanImport({ clientRef, sceneRef, sources, imports, maps, clearP
 
   /** An STL is asked about first — what units it is in — unless `units` is
    *  given: a file the instrument wrote itself, in millimetres like
-   *  everything it holds. A question dismissed leaves the file unopened. */
-  const openScan = async (file: File, units?: MeshUnits): Promise<void> => {
+   *  everything it holds. A question dismissed leaves the file unopened.
+   *  Over work not saved it asks first, as opening a project does, unless
+   *  the caller has settled that (`settled`: the agent's scan.open, which
+   *  refuses without discard: true). */
+  const openScan = async (file: File, units?: MeshUnits, settled = false): Promise<void> => {
+    if (!settled && workAtRisk() && !confirm('Opening a scan replaces the measurements in this session, which are not saved. Continue?')) {
+      useStore.getState().setStatus(`${file.name} not opened — the session is as it was. Save Project first to keep its work.`)
+      return
+    }
     const read = units ?? (await meshUnitsFor(file.name))
     if (!read) return
     await runImport(imports, isStepFile(file.name) ? 'Reading STEP file — tessellating the CAD surfaces…' : 'Reading file…', async () => {

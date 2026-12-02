@@ -39,21 +39,25 @@ export interface PreparedImage {
 }
 
 /** Busy/error reporting belongs to the whole import, not its individual
- *  members. Failures preserve the session and its previous status message. */
+ *  members. Failures preserve the session and its previous status message.
+ *  True when the job ran through; false when it was not started or failed
+ *  (1.3.74: a recovery checkpoint is let go once its restore went through). */
 export function runImport(
   queue: ImportQueue,
   statusText: string,
   job: () => Promise<void>,
   shouldStart: () => boolean = () => true,
-): Promise<void> {
+): Promise<boolean> {
   return queue.run(async () => {
-    if (!shouldStart()) return
+    if (!shouldStart()) return false
     const previousStatus = useStore.getState().statusText
     useStore.setState({ busy: true, errorText: null, statusText })
     try {
       await job()
+      return true
     } catch (e) {
       useStore.setState({ statusText: previousStatus, errorText: e instanceof Error ? e.message : String(e) })
+      return false
     } finally {
       useStore.setState({ busy: false })
     }

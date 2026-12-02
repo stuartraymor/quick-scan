@@ -18,6 +18,7 @@ import type { ImportQueue } from './importQueue'
 import type { PreparedScan, PreparedNominal, PreparedImage } from './imports'
 import { createProjectIo, type ProjectIo, type SavedWatch } from './projectIo'
 import { projectReaderFor } from './projectReaders'
+import type { OpenWork } from './projectSections'
 
 export const isProjectFile = (name: string) =>
   name.toLowerCase().endsWith(`.${PROJECT_EXTENSION}`) || projectReaderFor(name) !== undefined
@@ -35,6 +36,7 @@ export function useProject(deps: {
   runFit: (id: number, kind: ElementKind, seeds: number[], selection?: Uint32Array, regionsOnly?: boolean) => Promise<void>
   runDeviation: () => Promise<void>
   runThickness: () => Promise<void>
+  openWork?: () => OpenWork[]
 }) {
   const projectClient = useRef<ProjectClient | null>(null)
   const client = () => (projectClient.current ??= new ProjectClient())
@@ -46,6 +48,9 @@ export function useProject(deps: {
     restored: () => recoveryRef.current?.restored(),
     dirty: () => recoveryRef.current?.dirty ?? false,
   }
+  // The io is made once; the open-work finishers are this render's.
+  const openWork = useRef(deps.openWork)
+  openWork.current = deps.openWork
   const [io] = useState<ProjectIo>(() => createProjectIo({
     ...deps,
     archive: {
@@ -56,8 +61,9 @@ export function useProject(deps: {
     saved,
     writer: desktopProjectWriter,
     confirm: (message) => window.confirm(message),
+    openWork: () => openWork.current?.() ?? [],
   }))
-  const recovery = useRecovery(io.capture, () => deps.imports.busy || useStore.getState().busy, (file) => io.openProject(file, true))
+  const recovery = useRecovery(io.capture, () => deps.imports.busy || useStore.getState().busy, (file) => io.openRecovered(file))
   recoveryRef.current = recovery
   useEffect(() => () => projectClient.current?.dispose(), [])
 

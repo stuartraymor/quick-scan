@@ -87,6 +87,11 @@ export class ReScene {
   private finishingMesh: KernelMesh | null = null
   private finishingFaces: readonly number[] = []
   bodyPreview: THREE.Mesh | null = null
+  /** The ghost's material while no preview is shown (1.3.76): kept, not
+   *  disposed, so its shader program outlives a cleared preview as well as
+   *  one preview replacing another (below) — clearing a pick and picking
+   *  again compiled it each time. */
+  private spareGhostMaterial: THREE.MeshStandardMaterial | null = null
   cagePreview: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial> | LineSegments2 | null = null
   /** The sketches drawn on the part, and their regions as click targets. */
   readonly sketches: SketchOverlay
@@ -585,6 +590,8 @@ export class ReScene {
     this.stackHandles.dispose()
     this.stackLowerArrow.dispose()
     this.setSketchImage(null)
+    this.spareGhostMaterial?.dispose()
+    this.spareGhostMaterial = null
     this.removeLayers.forEach((remove) => remove())
     this.removeLayers = []
   }
@@ -853,7 +860,10 @@ export class ReScene {
       kept.geometry.dispose()
       this.bodyGroup.remove(kept)
       this.bodyPreview = null
-      if (!mesh) (kept.material as THREE.Material).dispose()
+      if (!mesh) {
+        this.spareGhostMaterial?.dispose()
+        this.spareGhostMaterial = kept.material as THREE.MeshStandardMaterial
+      }
     }
     if (mesh) {
       const geometry = new THREE.BufferGeometry()
@@ -863,7 +873,10 @@ export class ReScene {
       geometry.computeBoundingBox()
       geometry.computeBoundingSphere()
       const solid = Boolean(options.fitSurface) || replaces.length > 0 || Boolean(options.cage || options.edgeSegments)
-      const material = kept ? (kept.material as THREE.MeshStandardMaterial) : new THREE.MeshStandardMaterial({
+      const spare = this.spareGhostMaterial
+      this.spareGhostMaterial = null
+      if (kept) spare?.dispose()
+      const material = kept ? (kept.material as THREE.MeshStandardMaterial) : spare ?? new THREE.MeshStandardMaterial({
         side: THREE.DoubleSide,
         // Behind its own edges, as the bodies are.
         polygonOffset: true,

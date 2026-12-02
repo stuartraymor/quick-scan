@@ -87,7 +87,6 @@ interface FlatState extends SheetState {
   /** Pixel dimensions of the loaded image. */
   imageWidth: number
   imageHeight: number
-  imageBusy: boolean
   /** Bumped when a fresh bitmap has landed in App's ref. */
   imageVersion: number
   /** Pixels per mm as declared by the file's metadata, or null when the file
@@ -218,7 +217,6 @@ interface FlatState extends SheetState {
   /** Show or hide every element and count at once. */
   setAllElementsVisible: (visible: boolean) => void
 
-  beginImageLoad: (name: string) => void
   finishImageLoad: (name: string, width: number, height: number, meta: PixelsPerMm | null) => void
   imageFailed: () => void
 
@@ -315,7 +313,6 @@ export const useFlat = create<FlatState>()((set, get) => ({
   imageName: null,
   imageWidth: 0,
   imageHeight: 0,
-  imageBusy: false,
   imageVersion: 0,
   metaPxPerMm: null,
 
@@ -1006,8 +1003,6 @@ export const useFlat = create<FlatState>()((set, get) => ({
       notes: s.notes.map((n) => ({ ...n, visible })),
     })),
 
-  beginImageLoad: (imageName) => set({ imageBusy: true, imageName }),
-
   // A new image adopts its own metadata scale — unless a measured calibration
   // is in force, which describes the scanner rather than the file and is
   // exactly the thing that should survive an image swap. The image goes on
@@ -1028,7 +1023,6 @@ export const useFlat = create<FlatState>()((set, get) => ({
       // on, so nothing measured later can be mistaken for something gone.
       const kept = onImage ? s : image ?? freshSheet(null, 'none')
       return {
-        imageBusy: false,
         imageName,
         imageWidth,
         imageHeight,
@@ -1047,7 +1041,7 @@ export const useFlat = create<FlatState>()((set, get) => ({
     }),
 
   imageFailed: () =>
-    set({ imageBusy: false, imageName: null, imageWidth: 0, imageHeight: 0, metaPxPerMm: null }),
+    set({ imageName: null, imageWidth: 0, imageHeight: 0, metaPxPerMm: null }),
 
   beginEdges: () => set({ edgeStatus: 'running' }),
   resolveEdges: (edgeCount) =>

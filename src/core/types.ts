@@ -155,6 +155,19 @@ export interface FitBase {
    *  caliper-style distance range are read from. Absent with `formError`. */
   residualMin?: number
   residualMax?: number
+  /** How Extract primitives held the fit, when it did (1.3.74): what it was
+   *  held to, as the status line said it ("parallel to Plane(1), on the axis of
+   *  Cylinder(1)"), whether Auto Constrain chose it, and whether it was also
+   *  moved onto that feature (coincident, on its axis, at its centre). A
+   *  tolerance read on a held fit is read on the held shape: an orientation or
+   *  location one can come out 0 by construction. A refit is free again. */
+  constraint?: FitHold
+}
+
+export interface FitHold {
+  to: string
+  auto: boolean
+  coincident: boolean
 }
 
 /** A reference point: picked on the scan surface or constructed. */

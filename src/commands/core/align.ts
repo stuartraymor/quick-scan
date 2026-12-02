@@ -4,7 +4,7 @@
 // back. Each is set up in the panel's alignment box and confirmed, as a
 // person does it — the elements, dimensions and sections move with the part.
 
-import { ALIGN_PICK_COUNT, axisIndex, fitFromAlignPicks, parallelFaceNear, type AxisDir } from '../../core/alignment'
+import { ALIGN_PICK_COUNT, axisIndex, fitFromAlignPicks, manualRigid, parallelFaceNear, type AxisDir } from '../../core/alignment'
 import type { AutoAlignLevel, AutoAlignTilts } from '../../core/autoAlign'
 import { rigidApply, type Rigid } from '../../core/deviation/rigid'
 import { roundTo } from '../../core/round'
@@ -323,4 +323,30 @@ const clear: Command<{ detail?: Detail }> = {
   },
 }
 
-export const alignCommands = [datum, auto, symmetry, clear]
+/** Move / rotate by numbers (the panel's box, and Align ▾ from 1.3.74). */
+const manual: Command<{ move?: Vec3; rotate?: Vec3; detail?: Detail }> = {
+  name: 'manual',
+  title: 'Move or turn the part by numbers',
+  description: 'Move / rotate by numbers: turn the part about the global zero point — about X, then Y, then Z — then move it along the global axes, as the Move / rotate box does. For a transform already known; align.datum or align.auto read one off the part. Elements, dimensions and sections move with it. Returns the transform and how many elements moved. One undo step.',
+  input: obj({
+    move: vec3('How far to move the part along X, Y and Z, mm. Default [0, 0, 0].'),
+    rotate: vec3('How far to turn it about X, then Y, then Z, degrees. Default [0, 0, 0].'),
+    detail: detailIn,
+  }),
+  label: () => 'move / rotate part',
+  run: async ({ move = [0, 0, 0], rotate = [0, 0, 0], detail }) => {
+    requireScan()
+    requireMeasureFree()
+    const all = [...move, ...rotate]
+    if (all.some((v) => !Number.isFinite(v))) throw new CommandError('invalid_input', 'move and rotate take three finite numbers each.')
+    if (all.every((v) => v === 0)) throw new CommandError('invalid_input', 'Nothing to do: give a move, a turn, or both.')
+    showWorkspace('elements')
+    const m = manualRigid(move, rotate)
+    if (!(await commandHost().session.alignment.applyManual(m))) {
+      throw new CommandError('failed', lastError('The part could not be moved.'))
+    }
+    return applied(m, detail)
+  },
+}
+
+export const alignCommands = [datum, auto, symmetry, clear, manual]

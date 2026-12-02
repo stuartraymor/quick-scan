@@ -30,12 +30,15 @@ import {
   fail,
   finish,
   launchApp,
+  exportVia,
   loadScan,
+  panelClick,
   previewReady,
   rowTexts,
   selectByLabel,
   shotPath,
   sleep,
+  startFit,
 } from './e2e-lib.mjs'
 
 const SIZE = 20
@@ -105,7 +108,8 @@ const zoomAt = async ({ x, y }, notches) => {
 }
 
 // ---- a circle from coordinates: the exact numbers must come back ------------
-await click(page, '[data-test=fit-circle]')
+// Construct › Circle, the ribbon's key since 1.3.73.
+await startFit(page, 'circle')
 await page.waitForSelector('[data-test=draft-method]')
 await selectByLabel(page, '[data-test=draft-method]', 'From coordinates')
 const setParam = async (key, value) => {
@@ -158,10 +162,12 @@ await click(page, '[data-test=create-element]')
 await sleep(400)
 let rows = await rowTexts(page)
 console.log('rows:', JSON.stringify(rows))
-check(rows.length === 1 && /Circle 1.*Ø 12\.000 mm/.test(rows[0]), 'a Ø 12 coordinate circle reads back as Ø 12.000')
+check(rows.length === 1 && /Circle\(1\).*Ø 12\.000 mm/.test(rows[0]), 'a Ø 12 coordinate circle reads back as Ø 12.000')
 
 // ---- a circle through picked points ------------------------------------------
-await click(page, '[data-test=fit-circle]')
+// The kind stays in hand after Create, its box empty: Circle again starts it
+// over on the default method (1.3.73: the ribbon key replaces an empty box).
+await startFit(page, 'circle')
 await page.waitForSelector('[data-test=draft-status]')
 // The default method is the picked-points one; the first two picks must show
 // progress rather than a result.
@@ -209,7 +215,7 @@ await click(page, '[data-test=create-element]')
 await sleep(400)
 rows = await rowTexts(page)
 console.log('rows:', JSON.stringify(rows))
-check(rows.length === 2 && /Circle 2.*Ø/.test(rows[1]), 'the picked circle is created')
+check(rows.length === 2 && /Circle\(2\).*Ø/.test(rows[1]), 'the picked circle is created')
 check(
   (await pickPins()).length === 0,
   'the markers belong to the making of it — the finished circle carries its own pin instead',
@@ -220,7 +226,7 @@ const cdp = await page.createCDPSession()
 const exportStep = async (label) => {
   const dir = mkdtempSync(join(tmpdir(), `scanruler-circle-${label}-`))
   await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir })
-  await click(page, '[data-test=export-step]')
+  await exportVia(page, 'ribbon-elements-as-step-solids-and-faces')
   const f = await awaitDownload(dir, '.step')
   return f ? readFileSync(join(dir, f), 'utf8') : null
 }
@@ -228,10 +234,10 @@ const exportStep = async (label) => {
 const stepText = await exportStep('elements')
 check(Boolean(stepText), 'the STEP file downloaded')
 check(
-  Boolean(stepText) && /CIRCLE\('Circle 1',#\d+,6\.25\)/.test(stepText),
+  Boolean(stepText) && /CIRCLE\('Circle\(1\)',#\d+,6\.25\)/.test(stepText),
   'the export writes Circle 1 at the assumed Ø 12.5',
 )
-const circle2 = stepText && /CIRCLE\('Circle 2',#\d+,([\d.]+)\)/.exec(stepText)
+const circle2 = stepText && /CIRCLE\('Circle\(2\)',#\d+,([\d.]+)\)/.exec(stepText)
 console.log('Circle 2 exported radius:', circle2 && circle2[1])
 check(
   Boolean(circle2) && Math.abs(Number(circle2[1]) - 6.25) > 0.01,
@@ -239,8 +245,11 @@ check(
 )
 
 // ---- the plane the deviation section will measure against -------------------
+// Put down the circle still in hand, so the panel shows its kind keys again.
+if (await page.$eval('[data-test=cancel-draft]', (b) => b.getBoundingClientRect().width > 0).catch(() => false)) await click(page, '[data-test=cancel-draft]')
+await sleep(300)
 const fitPlaneAt = async (spots) => {
-  await click(page, '[data-test=fit-plane]')
+  await panelClick(page, '[data-test=fit-plane]')
   let clicks = 0
   for (const [fx, fy] of spots) {
     await page.mouse.click(...at(fx, fy))
@@ -248,7 +257,14 @@ const fitPlaneAt = async (spots) => {
     if (await previewReady(page)) {
       // A fit is grown from a click, and the click is the one thing about it
       // that would otherwise leave no trace of itself.
-      const marked = (await pickPins()).map((p) => p.text)
+      // The labels are drawn on the next label pass, which can trail the
+      // preview by a frame or two on a loaded machine.
+      let marked = []
+      for (let t = 0; t < 15; t++) {
+        marked = (await pickPins()).map((p) => p.text)
+        if (marked.length === clicks) break
+        await sleep(100)
+      }
       check(
         marked.length === clicks,
         `the ${clicks} point(s) the plane was grown from are marked on it (${marked.join()})`,
@@ -266,8 +282,13 @@ if (!planePicks) fail('could not fit a plane on the top face')
 // Re-opening it puts the same marks back: where a fit was measured from is part
 // of what the element remembers, and it is what tells the operator whether to
 // add a point or start over.
-const editButtons = await page.$$('[data-test=edit-element]')
-await editButtons[editButtons.length - 1].click()
+// The desktop layout re-opens an element by a double-click on its row in the
+// Objects tree, with the box in hand put down first (a tree click while a box
+// is open fills its slot).
+await click(page, '[data-test=cancel-draft]')
+await sleep(300)
+const planeId = await page.evaluate(() => window.__scanruler.measure.getState().elements.at(-1).id)
+await page.click(`button.explorer-item[data-test="explorer-element-${planeId}"]`, { count: 2 })
 await sleep(700)
 const reopened = (await pickPins()).map((p) => p.text)
 console.log('pins on the re-opened plane:', JSON.stringify(reopened))

@@ -67,7 +67,7 @@ const open: Command<{ bytes: Uint8Array; name: string; units?: MeshUnits; discar
     const { session } = commandHost()
     const before = session.clientRef.current!.scanVersion
     const reference = useDeviation.getState().nominalName
-    await session.scan.openScan(fileOf(data, name), units ?? 'mm')
+    await session.scan.openScan(fileOf(data, name), units ?? 'mm', true)
     if (session.clientRef.current!.scanVersion === before) {
       throw new CommandError('failed', lastError(`${name} could not be opened.`))
     }
