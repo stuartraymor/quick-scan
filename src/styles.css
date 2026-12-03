@@ -3056,6 +3056,46 @@ body:has(.modalback.tool-backdrop):not(:has(.modalback:not(.tool-backdrop))) .ob
   line-height: 1.45;
 }
 
+.modal.exportmodel {
+  width: 520px;
+}
+
+.modal.exportmodel.notice {
+  width: 340px;
+}
+
+.modal.exportmodel .setting {
+  grid-template-columns: 92px minmax(0, 1fr);
+}
+
+.modal.exportmodel .setting > select,
+.modal.exportmodel .setting > input[type='text'] {
+  max-width: none;
+}
+
+.modal.exportmodel .setting > small {
+  color: var(--dim);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.modal.exportmodel .exportmodel-tolerance {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+}
+
+.modal.exportmodel .exportmodel-tolerance input {
+  width: 110px;
+}
+
+.modal.exportmodel .modalfoot .dim {
+  margin-right: auto;
+  font-size: 12px;
+}
+
+.modal.exportmodel .modalfoot,
 .modal.units .modalfoot,
 .modal.agentdata .modalfoot {
   display: flex;

@@ -12,7 +12,7 @@ import { rigidApplyToPoints, rigidInvert, type Rigid } from '../../../src/core/d
 import { deviationSampler } from './freeform/previewDeviation'
 import type { NominalSurface } from '../../../src/core/deviation/surface'
 import { computeVertexNormals } from '../../../src/core/geometry/normals'
-import type { KernelMesh, ReKernel, StepCheck, StepLabel, StepMend } from './kernel'
+import type { KernelMesh, ReKernel, StepCheck, StepExtra, StepLabel, StepMend, StepSchema } from './kernel'
 import type { ManifoldToplevel } from 'manifold-3d'
 import { isTrap } from './kernelOps'
 import { trapEdgesText } from './trapEdges'
@@ -53,7 +53,7 @@ export type ReWorkerRequest =
   | { type: 'stage'; requestId: number; stepId: number; bodyId: number }
   | { type: 'extend-boundary'; requestId: number; bodyId: number }
   /** One STEP file of the given bodies from the last build. */
-  | { type: 'export-step'; requestId: number; bodyIds: number[]; labels?: StepLabel[]; verify?: boolean }
+  | { type: 'export-step'; requestId: number; bodyIds: number[]; labels?: StepLabel[]; verify?: boolean; schema?: StepSchema; matrix?: number[]; extras?: StepExtra[] }
   | { type: 'section-cut'; requestId: number; bodyIds: number[]; origin: Vec3; normal: Vec3; deflection: number }
   | { type: 'clearance'; requestId: number; a: number; b: number }
   /** Where the given bodies of the last build run into each other — see
@@ -83,7 +83,7 @@ export type ReWorkerRequest =
   /** The given solid bodies of the last build meshed to a chord, for the
    *  Deviation workspace to measure against — see compare.ts. With
    *  `sheets`, the sheets among them too. */
-  | { type: 'reference'; requestId: number; bodyIds: number[]; chord: number; sheets?: boolean; analysisGrid?: boolean }
+  | { type: 'reference'; requestId: number; bodyIds: number[]; chord: number; sheets?: boolean; analysisGrid?: boolean; extras?: StepExtra[] }
   /** A freeform cage's patches made a body and written as STEP, nothing
    *  kept — see freeform/convert.ts. */
   | { type: 'freeform-convert'; requestId: number; patches: PatchSet; name: string; step: boolean; op?: FreeformOp }
@@ -444,6 +444,8 @@ export function createReService(loadKernel: () => Promise<ReKernel>, loadManifol
         // A sheet is meshed as a solid is when it is asked for: meshes()
         // leaves sheets out of a reference, which has an inside.
         const meshes = msg.sheets ? msg.bodyIds.flatMap((id) => b.meshById(id, msg.chord, msg.analysisGrid)?.mesh ?? []) : b.meshes(msg.bodyIds, msg.chord)
+        // What is written with the bodies and is none of them, after them.
+        if (msg.extras?.length) meshes.push(...b.extraMeshes(msg.extras, msg.chord))
         const transfer: Transferable[] = []
         for (const m of meshes) {
           transfer.push(m.positions.buffer, m.normals.buffer, m.indices.buffer)
@@ -491,7 +493,8 @@ export function createReService(loadKernel: () => Promise<ReKernel>, loadManifol
         return answer({ type: 'section-cut-ok', requestId: msg.requestId, bodies }, bodies.flatMap((x) => x.polylines.map((p) => p.buffer)))
       }
       // A file mended has been checked: that check stands.
-      const { text, mended, check } = b.exportStepMended(msg.bodyIds, msg.labels)
+      if (msg.schema && msg.schema !== 'AP214') await b.kernel.prepareStepProtocols()
+      const { text, mended, check } = b.exportStepMended(msg.bodyIds, msg.labels, msg.schema, msg.matrix, msg.extras)
       return answer({ type: 'step-ok', requestId: msg.requestId, text, ...(msg.verify ? { check: check ?? b.verifyStep(msg.bodyIds, text) } : {}), ...(mended.length > 0 ? { mended } : {}) })
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)

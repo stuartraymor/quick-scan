@@ -277,11 +277,11 @@ export interface ProjectManifest {
 export function validateManifest(raw: unknown): ProjectManifest {
   const m = raw as Partial<ProjectManifest> | null
   if (!m || typeof m !== 'object' || m.app !== PROJECT_APP || typeof m.schemaVersion !== 'number') {
-    throw new Error('Not a ScanRuler project file.')
+    throw new Error('Not a Quick Scan project file.')
   }
   if (!Number.isInteger(m.schemaVersion) || m.schemaVersion < 1) throw new Error('Unsupported project schema version.')
   if (m.schemaVersion > PROJECT_SCHEMA) {
-    throw new Error('This project was saved by a newer version of ScanRuler — please reload the app to open it.')
+    throw new Error('This project was saved by a newer version of Quick Scan — please reload the app to open it.')
   }
   if (m.scan !== null && (typeof m.scan !== 'object' || typeof m.scan.fileName !== 'string')) {
     throw new Error('Malformed project: scan entry.')

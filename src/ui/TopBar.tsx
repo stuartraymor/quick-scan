@@ -18,7 +18,7 @@ import { plugins } from '../plugins/registry'
 import { UndoRedo } from './UndoRedo'
 import { useAgentLink } from '../commands/agentLink'
 import { Icon, type IconName } from './icons'
-import { IMAGE_ACCEPT, SCAN_ACCEPT, isImageFile, isModelFile, isTextureFile } from '../core/formats'
+import { CAD_IMPORT_ACCEPT, IMAGE_ACCEPT, SCAN_ACCEPT, isIgesFile, isImageFile, isModelFile, isTextureFile } from '../core/formats'
 import { bundleFiles } from '../app/scanFiles'
 import { PROJECT_EXTENSION, projectStem } from '../core/project/manifest'
 import { useDocument } from '../state/documentStore'
@@ -190,7 +190,7 @@ export function TopBar({
   onExportElements: (style: StepStyle) => void
   /** The scan as a point cloud, in the format given. */
   onExportCloud: (format: CloudFormat) => void
-  /** A STEP picked with Import CAD — imported as CAD bodies, not as a scan. */
+  /** A STEP or IGES file picked with Import CAD — imported as CAD bodies, not as a scan. */
   onImportCadFile?: (file: File) => void
   savable: boolean
   recovery: RecoveryStatus
@@ -230,13 +230,14 @@ export function TopBar({
       else if (isImageFile(file.name)) {
         onOpenImage(file)
       } else if (isModelFile(file.name)) onOpenScan(file)
+      else if (isIgesFile(file.name) && onImportCadFile) onImportCadFile(file)
       else
         useStore
           .getState()
           .setError(
             isTextureFile(file.name)
               ? `${file.name} is part of a textured scan — open it together with its OBJ (select the OBJ, the .mtl and the image at once).`
-              : `Unsupported file type — use a .${PROJECT_EXTENSION} project, STL, PLY, OBJ, 3MF, STEP, ASC, PNG or JPEG.`,
+              : `Unsupported file type — use a .${PROJECT_EXTENSION} project, STL, PLY, OBJ, 3MF, STEP, IGES, ASC, XYZ, PNG or JPEG.`,
           )
     }
     // Allow re-picking the same file.
@@ -294,21 +295,21 @@ export function TopBar({
       )}
       <span className="project-save-status" data-test="project-save-status"
         title={`${recovery.status || 'Checkpoints are stored only in this browser.'} Checkpoints and project files include an open sketch, extrude or revolve as it stands; Save asks to finish any other box left open. Save writes a portable project file.`}>
-        {recovery.dirty ? 'Unsaved changes' : 'No unsaved changes'}
+        {recovery.dirty ? 'Unsaved changes' : recovery.downloaded ? 'Downloaded, not confirmed saved' : 'No unsaved changes'}
         {recovery.status && <small role="status">{recovery.status}</small>}
       </span>
       <UndoRedo />
       <input
         ref={openRef}
         type="file"
-        accept={`.${PROJECT_EXTENSION},${foreignProjectAccept()},${SCAN_ACCEPT},${IMAGE_ACCEPT}`}
+        accept={`.${PROJECT_EXTENSION},${foreignProjectAccept()},${SCAN_ACCEPT},.iges,.igs,${IMAGE_ACCEPT}`}
         multiple
         hidden
         data-test="project-input"
         onChange={(e) => onLoad(bundleFiles(Array.from(e.target.files ?? [])) ?? undefined)}
       />
       <input ref={scanRef} type="file" accept={SCAN_ACCEPT} multiple hidden data-test="import-scan-input" onChange={(e) => onLoad(bundleFiles(Array.from(e.target.files ?? [])) ?? undefined)} />
-      <input ref={cadRef} type="file" accept=".step,.stp" hidden data-test="import-cad-input" onChange={(e) => { const f = e.target.files?.[0]; if (f && onImportCadFile) { void (window as unknown as { quickScanFiles?: { remember(f: File): Promise<unknown> } }).quickScanFiles?.remember(f); onImportCadFile(f) } else onLoad(f); e.target.value = '' }} />
+      <input ref={cadRef} type="file" accept={CAD_IMPORT_ACCEPT} hidden data-test="import-cad-input" onChange={(e) => { const f = e.target.files?.[0]; if (f && onImportCadFile) { void (window as unknown as { quickScanFiles?: { remember(f: File): Promise<unknown> } }).quickScanFiles?.remember(f); onImportCadFile(f) } else onLoad(f); e.target.value = '' }} />
       <button
         className="ghost withicon"
         data-test="new-project"

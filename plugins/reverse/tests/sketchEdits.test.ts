@@ -6,7 +6,10 @@ import { findRegions } from '../core/regions'
 import { solveSketch } from '../core/solver'
 
 describe('independent sketch edits', () => {
-  it('mirrors copies about a construction line without linking them to originals', () => {
+  // Since 1.3.86, as QUICKSURFACE 8.0.128: the copy is held to its
+  // original by Symmetric relations about the line; the dimension is not
+  // copied.
+  it('mirrors copies about a construction line, held to the originals by Symmetric', () => {
     const s = emptySketch(), axis = addEntity(s, { kind: 'line', a: [0, 0], b: [0, 10], construction: true })
     const line = addEntity(s, { kind: 'line', a: [2, 1], b: [4, 1] })
     addConstraint(s, { kind: 'length', entity: line, value: 2 })
@@ -15,8 +18,7 @@ describe('independent sketch edits', () => {
     expect(r.ok).toBe(true); if (!r.ok) return
     const copy = entityOf(r.sketch, r.ids[0]) as SketchLine
     expect(copy.a[0]).toBeCloseTo(-2); expect(copy.b[0]).toBeCloseTo(-4)
-    expect(r.sketch.constraints).toHaveLength(2)
-    expect(r.sketch.constraints.some(c => c.kind === 'symmetric')).toBe(false)
+    expect(r.sketch.constraints.map(c => c.kind)).toEqual(['length', 'symmetric', 'symmetric'])
     expect(solveSketch(r.sketch).ok).toBe(true)
   })
   it('rebinds mirrored arc endpoints so copied coincidence survives solving', () => {
@@ -36,7 +38,7 @@ describe('independent sketch edits', () => {
     const line = addEntity(s, { kind: 'line', a: [2, 0], b: [4, 0] })
     addConstraint(s, { kind: 'horizontal', entity: line })
     const r = mirrorSelected(s, [axis, line]); expect(r.ok).toBe(true); if (!r.ok) return
-    expect(r.sketch.constraints).toHaveLength(1)
+    expect(r.sketch.constraints.map(c => c.kind)).toEqual(['horizontal', 'symmetric', 'symmetric'])
     expect(solveSketch(r.sketch).ok).toBe(true)
   })
   it('rejects ambiguous mirror axes atomically', () => {

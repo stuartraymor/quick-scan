@@ -9,6 +9,8 @@ import { pointInHand, sketchDragGuide } from '../state/reSketchSlice'
 import { addConstraint, addRectangle, fixId, type ConstraintInput, type Sketch, type SketchArc, type SketchCircle, type SketchLine } from '../core/sketch'
 import type { Vec2 } from '../../../src/core/flat/types'
 import { XY } from './reKit'
+import { ALIGN_GUIDE_ORDER, alignGuideStrokes } from '../app/useSketchSceneSync'
+import { SKETCH_LINE } from '../viewer/sketchPalette'
 
 const s = () => useReverse.getState(), d = () => s().sketchDraft!
 type Seed = NonNullable<Parameters<ReturnType<typeof s>['startSketch']>[2]>
@@ -858,6 +860,26 @@ describe('QUICKSURFACE: alignment aids while an end is dragged', () => {
     near(lines()[1].b, [A[0], P(703, 300)[1]], 1e-6)
     near(guide!.align!.from, A, 1e-9)
     expect(d().sketch.constraints.some((c) => c.kind === 'vertical')).toBe(false)
+  })
+  it('the plumb guide is drawn white over the lit line it lies along, not under it (1.3.85)', () => {
+    scene()
+    const guide = hold(B, P(703, 300))!
+    const [edge, dashes] = alignGuideStrokes(guide.align!.from, guide.align!.to, guide.radius)
+    // The lit piece in hand is drawn at 4.5, Analysis colouring at 4.6.
+    expect(ALIGN_GUIDE_ORDER).toBeGreaterThan(4.6)
+    expect(edge.drawOrder).toBeGreaterThanOrEqual(ALIGN_GUIDE_ORDER)
+    expect(dashes.drawOrder).toBeGreaterThan(edge.drawOrder)
+    expect(dashes.color).toBe('#ffffff')
+    expect(edge.width).toBeGreaterThan(dashes.width)
+    expect(edge.width).toBeLessThan(SKETCH_LINE.hover)
+    // Dashes, every one on the line, from its held end to the hand.
+    expect(dashes.fits.length).toBeGreaterThan(3)
+    for (const f of dashes.fits) {
+      if (f.kind !== 'line') throw new Error('not a dash')
+      expect(Math.abs(f.center[0] - A[0])).toBeLessThan(1e-9)
+      expect(Math.abs(f.dir[0])).toBeLessThan(1e-9)
+    }
+    expect(alignGuideStrokes(A, A, guide.radius)).toEqual([])
   })
   it('6 px off plumb, or with snapping off, it goes to the hand', () => {
     scene()

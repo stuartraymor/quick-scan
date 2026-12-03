@@ -286,6 +286,31 @@ function rememberFitted(snapshot: Sketch, fitted: SketchDraft['fitted']): Sketch
   return snapshot
 }
 
+/** What was selected when a history snapshot was taken — what undo puts
+ *  back, as QUICKSURFACE's Ctrl+Z does (8.0.128; Q9 in
+ *  analysis/quick-scan-v1.3.86/native) — and, for one put on the redo stack,
+ *  what was selected when it was undone: what redo puts back (1.3.94).
+ *  Keyed by the snapshot itself. */
+const selectionAt = new WeakMap<Sketch, readonly number[]>()
+
+/** The selection kept for a snapshot, less any piece it does not have. */
+function selectionFor(sketch: Sketch): number[] {
+  return (selectionAt.get(sketch) ?? []).filter((id) => sketch.entities.some((e) => e.id === id))
+}
+
+/** Every step that puts a snapshot on the sketch's history keeps what was
+ *  selected before it. Watched in one place: steps are pushed from many. */
+export function trackSketchSelection(store: { subscribe: (listener: (state: ReState, prev: ReState) => void) => () => void }): () => void {
+  return store.subscribe((state, prev) => {
+    const d = state.sketchDraft
+    const before = prev.sketchDraft
+    if (!d || !before || d.history === before.history) return
+    const last = d.history.at(-1)
+    if (!last || selectionAt.has(last) || before.history.includes(last)) return
+    selectionAt.set(last, before.selection)
+  })
+}
+
 /** Compare the geometric references of an explicit relation request. */
 function hasPickedRelation(sketch: Sketch, r: ConstraintInput): boolean {
   if (r.kind === 'coincident') return alreadyJoined(sketch, r.p, r.q)
@@ -513,13 +538,13 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
       return { sketchDraft: settle({ ...d, selection: ids.slice(-1), selectedConstraint: null }, before) }
     }),
 
-  setSketch: (sketch, pull, preserveSatisfied = false) =>
+  setSketch: (sketch, pull, preserveSatisfied = false, rest) =>
     set((s) => {
       const d = s.sketchDraft
       if (!d) return {}
       const idle = { ...dropDimension(d), ...toolIdle() }
       const before = cloneSketch(idle.sketch)
-      return { sketchDraft: settle({ ...idle, sketch: cloneSketch(sketch), selection: [], selectedConstraint: null }, before, pull, false, preserveSatisfied) }
+      return { sketchDraft: settle({ ...idle, sketch: cloneSketch(sketch), selection: [], selectedConstraint: null }, before, pull, false, preserveSatisfied, rest) }
     }),
   discardSketch: () => set((s) => ({ sketchDraft: null, ...(s.sketchDraft?.featureId !== undefined ? { buildVersion: s.buildVersion + 1 } : {}) })),
   setSketchTool: (tool) =>
@@ -2038,6 +2063,7 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
       const sketch = d.history[d.history.length - 1]
       const current = cloneSketch(d.sketch)
       fittedBefore.set(current, d.fitted)
+      selectionAt.set(current, d.selection)
       const future = [...(d.future ?? []), current]
       // A fit or a refit remembered which chains its "before" had fitted;
       // anything else keeps the chains whose pieces are all still there.
@@ -2049,7 +2075,7 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
           if (f.order.every((p) => sketch.entities.some((e) => e.id === p.id))) fitted[Number(k)] = f
         }
       }
-      return { sketchDraft: restoreSettled({ ...d, ...toolIdle(), sketch, history, future, fitted, selection: [], selectedConstraint: null }) }
+      return { sketchDraft: restoreSettled({ ...d, ...toolIdle(), sketch, history, future, fitted, selection: selectionFor(sketch), selectedConstraint: null }) }
     }),
 
   redoSketch: () => set((s) => {
@@ -2060,7 +2086,7 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
     fittedBefore.set(current, d.fitted)
     return { sketchDraft: restoreSettled({ ...d, ...toolIdle(), sketch,
       history: [...d.history.slice(-(MAX_HISTORY - 1)), current], future: d.future!.slice(0, -1),
-      fitted: fittedBefore.get(sketch) ?? {}, selection: [], selectedConstraint: null }) }
+      fitted: fittedBefore.get(sketch) ?? {}, selection: selectionFor(sketch), selectedConstraint: null }) }
   }),
 
   solveNow: () => set((s) => (s.sketchDraft ? { sketchDraft: settle({ ...s.sketchDraft }) } : {})),

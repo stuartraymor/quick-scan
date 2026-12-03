@@ -13,9 +13,14 @@ function apply(result: SketchEditResult, preserveSatisfied = false): boolean {
   useReverse.setState(s => s.sketchDraft ? { sketchDraft: { ...s.sketchDraft, selection: result.ids, tool: 'select', error: null } } : {})
   return true
 }
+/** QUICKSURFACE's Mirror: the selection's pieces about its one construction
+ *  line, at once. Nothing stays selected after, as there (read 2026-12-02). */
 export function mirrorSketchSelection(): boolean {
   const d = useReverse.getState().sketchDraft
-  return d ? apply(mirrorSelected(d.sketch, d.selection)) : false
+  if (!d) return false
+  if (!apply(mirrorSelected(d.sketch, d.selection))) return false
+  useReverse.setState(s => s.sketchDraft ? { sketchDraft: { ...s.sketchDraft, selection: [], selectedPoint: null } } : {})
+  return true
 }
 export function duplicateSketchSelection(delta: Vec2 = [10, 0]): boolean {
   const d = useReverse.getState().sketchDraft

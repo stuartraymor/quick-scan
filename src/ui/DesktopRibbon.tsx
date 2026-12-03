@@ -29,7 +29,8 @@ import { libraryBridge, libraryChanged, type Library, BUNDLED_EXAMPLES, REFERENC
 import { APP_VERSION } from '../version'
 import { AGENT_STATUS, useAgentLink } from '../commands/agentLink'
 import { UndoRedo } from './UndoRedo'
-import { HelpDialog, type HelpDialogId } from './HelpDialogs'
+import { HelpDialog, dialogKeys, type HelpDialogId } from './HelpDialogs'
+import { useDismiss } from './useDismiss'
 import type { StandardView } from '../viewer/orthoViewport'
 
 type Props = {
@@ -57,6 +58,11 @@ type Props = {
   onExample?: (id: string) => void
   exampleBusy?: boolean
   onOpen: () => void
+  /** The active workspace's hand on the scan, as the view bar's Scan key
+   *  has it: the CAD and mesh workspaces show and ghost the scan their own
+   *  way. View › Show scan / Hide scan / Transparent go through it; before
+   *  1.3.90 they set the app's switch, which those workspaces ignore. */
+  scanKey?: PluginRuntime['scanKey']
   onSave: () => void
   onSaveAs: () => void
   onDeselect: () => void
@@ -84,7 +90,7 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Familiar command positions, backed by the existing session and plugin verbs. */
-export function DesktopRibbon({ onFit, onSection, onAlign, onAutoAlign, onFineAlign, onPointAlign, onResetAlignment, onRestoreDraft, canRegister, registrationOpen, onExport, onExportVisible, onExportElements, onExportCloud, onOpen, onExample, exampleBusy = false, onSave, onSaveAs, onDeselect, onSnapshot, onSurfaceArea, onVolume, onHideSelected, onIsolate, onShowHidden, onInvertHidden, onAutoColorize, onDefaultColor, onView, onFitView, currentPlane, savable, cadActions, measureReady = false }: Props) {
+export function DesktopRibbon({ scanKey, onFit, onSection, onAlign, onAutoAlign, onFineAlign, onPointAlign, onResetAlignment, onRestoreDraft, canRegister, registrationOpen, onExport, onExportVisible, onExportElements, onExportCloud, onOpen, onExample, exampleBusy = false, onSave, onSaveAs, onDeselect, onSnapshot, onSurfaceArea, onVolume, onHideSelected, onIsolate, onShowHidden, onInvertHidden, onAutoColorize, onDefaultColor, onView, onFitView, currentPlane, savable, cadActions, measureReady = false }: Props) {
   const file = useStore(s => s.fileName)
   const busy = useStore(s => s.busy)
   const interactive = useInteractiveAlign(s => s.open)
@@ -93,9 +99,12 @@ export function DesktopRibbon({ onFit, onSection, onAlign, onAutoAlign, onFineAl
   const picking = useDeviation(s => s.picking)
   const wireframe = useStore(s => s.wireframe)
   const translucent = useStore(s => s.translucent)
+  const scanShown = scanKey?.shown
+  const seeThrough = scanKey?.seeThrough ?? { on: translucent, set: (on: boolean) => useStore.getState().setTranslucent(on), disabled: false as boolean | string }
   const [pending, setPending] = useState<string | null>(null)
   const [aiWizard, setAiWizard] = useState(false)
   const [about, setAbout] = useState(false)
+  useDismiss(about, () => setAbout(false))
   const [helpDialog, setHelpDialog] = useState<HelpDialogId | null>(null)
   const updater = useUpdater()
   const hiddenTriangles = useShell(s => s.hiddenTriangles)
@@ -547,7 +556,7 @@ export function DesktopRibbon({ onFit, onSection, onAlign, onAutoAlign, onFineAl
   const settingsTab = <>
     {/* units-ok: setUnits receives the stored unit identifier. */}
         <Group label="Display Units">{tool('Millimetres', 'dimLength', () => usePrefs.getState().setUnits('mm'), units === 'mm', 'Show and type lengths in millimetres')}{tool('Inches', 'dimLength', () => usePrefs.getState().setUnits('in'), units === 'in', 'Show and type lengths in inches')}{tool('Metres', 'dimLength', () => usePrefs.getState().setUnits('m'), units === 'm', 'Show and type lengths in metres')}</Group>
-    <Group label="Software Options">{tool('Options', 'settings', () => usePrefs.getState().openSettings(true), false, 'Navigation, display, files and agent options')}{tool('Mouse controls', 'navigate', () => usePrefs.getState().openSettings(true), false, 'Navigation scheme and display options')}</Group></>
+    <Group label="Software Options">{tool('Options', 'settings', () => usePrefs.getState().openSettings(true), false, 'Navigation, display, files and agent options')}{tool('Mouse controls', 'navigate', () => usePrefs.getState().openSettings(true, 'navigation'), false, 'Navigation scheme and display options')}</Group></>
   const analysisTab = <>
     <Group label="Tools">
       {tool('Measure', 'wsMeasure', () => useMeasureTool.getState().setOpen(true), locked || (!file && !measureReady), 'Measure sketch points, solid edges and faces, or points on a scan')}
@@ -582,7 +591,7 @@ export function DesktopRibbon({ onFit, onSection, onAlign, onAutoAlign, onFineAl
         {tool('Coordinate System', 'coordinateSystem', () => useNavigationView.getState().setCoordinates(!useNavigationView.getState().coordinates), false, 'Show or hide the world coordinate system')}
       </Group>
       <Group label="Background style"><div className="ribbon-text-stack">{smallText('Linear', 'mesh', () => useNavigationView.getState().setBackground('linear'), false, 'Background: a gradient from top to bottom')}{smallText('Studio', 'mesh', () => useNavigationView.getState().setBackground('studio'), false, 'Background: a studio vignette, lighter in the middle')}</div></Group>
-      <Group label="Display">{tool(wireframe ? 'Solid view' : 'Wireframe', 'mesh', () => useStore.getState().setWireframe(!wireframe), !file || cloud)}{tool(translucent ? 'Opaque' : 'Transparent', 'transparent', () => useStore.getState().setTranslucent(!translucent), !file || cloud)}{tool('Show scan', 'eye', () => useStore.getState().setScanHidden(false), !file)}{tool('Hide scan', 'eyeOff', () => useStore.getState().setScanHidden(true), !file)}</Group>
+      <Group label="Display">{tool(wireframe ? 'Solid view' : 'Wireframe', 'mesh', () => useStore.getState().setWireframe(!wireframe), !file || cloud)}{tool(seeThrough.on ? 'Opaque' : 'Transparent', 'transparent', () => seeThrough.set(!seeThrough.on), !file || cloud || Boolean(seeThrough.disabled))}{tool('Show scan', 'eye', () => scanShown ? scanShown.set(true) : useStore.getState().setScanHidden(false), !file || Boolean(scanShown?.disabled))}{tool('Hide scan', 'eyeOff', () => scanShown ? scanShown.set(false) : useStore.getState().setScanHidden(true), !file || Boolean(scanShown?.disabled))}</Group>
     </> : tab === 'scan' ? scanDataTab
       : tab === 'construct' ? <>
         <Group label="From scan data">{primitives}{markingKeys}</Group>
@@ -633,7 +642,7 @@ export function DesktopRibbon({ onFit, onSection, onAlign, onAutoAlign, onFineAl
       // Analysis, and the former Wall Thickness / 2D Measure tabs, which now live in it.
       : analysisTab}
     {helpDialog && <HelpDialog id={helpDialog} onClose={() => setHelpDialog(null)} />}
-    {about && <div className="modalback" data-test="about-dialog" onClick={() => setAbout(false)}><div className="modal about-quick-scan" role="dialog" aria-label="About Quick Scan" onClick={e => e.stopPropagation()}><h2>Quick Scan v{APP_VERSION}</h2><p>Reverse engineering for 3D scans, laid out for QUICKSURFACE users. Built on ScanRuler by Stefan Hermann (CNC Kitchen), AGPL-3.0-only.</p><p>Quick Scan is independent and is not affiliated with or endorsed by KVS Ltd / QUICKSURFACE.</p><div className="toolrow"><button onClick={() => useStore.getState().openImprint(true)}>Credits</button><button className="primary" data-test="about-close" onClick={() => setAbout(false)}>Close</button></div></div></div>}
+    {about && <div className="modalback" data-test="about-dialog" onClick={() => setAbout(false)}><div className="modal about-quick-scan" role="dialog" aria-label="About Quick Scan" {...dialogKeys} onClick={e => e.stopPropagation()}><h2>Quick Scan v{APP_VERSION}</h2><p>Reverse engineering for 3D scans, laid out for QUICKSURFACE users. Built on ScanRuler by Stefan Hermann (CNC Kitchen), AGPL-3.0-only.</p><p>Quick Scan is independent and is not affiliated with or endorsed by KVS Ltd / QUICKSURFACE.</p><div className="toolrow"><button onClick={() => useStore.getState().openImprint(true)}>Credits</button><button className="primary" data-test="about-close" onClick={() => setAbout(false)}>Close</button></div></div></div>}
     <AiWizard open={aiWizard} onClose={() => setAiWizard(false)} onAddNote={cadActions?.note && !cadActions.note.disabled ? () => { go('reverse'); cadActions.note?.run() } : null} noteDisabledReason={cadActions?.note?.title} />
     <div className="desktop-ribbon-group desktop-ribbon-assistant" data-ai-theme=""><div className="desktop-ribbon-tools">{tool('AI', 'model', () => useShell.getState().setRibbonTab('ai'), false, 'AI tab: connect an AI app, leave notes for it, rebuild with AI')}</div><span className="desktop-ribbon-label">Assistant</span></div>
   </div>

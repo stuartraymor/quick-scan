@@ -37,6 +37,7 @@ import { bodyFeatureReading, FEATURE_ICONS, keyParameter } from './featureReadin
 import { PlaybackBar, PlaybackKey } from './Playback'
 import { KeyIcon } from './reIcons'
 import { StepFileKey } from './featureFields'
+import { cadImportName } from '../core/exchange/cadFile'
 import { PlaneSelect } from './PlaneSelect'
 import { ExtrudeEditor } from './ExtrudeEditor'
 import { RevolveEditor } from './RevolveEditor'
@@ -288,9 +289,9 @@ export function ReversePanel({ onOpenScan, onExportStep, onCompare, chainsOf }: 
               <Icon name="extract" />
               <span>Extract</span>
             </button>
-            <StepFileKey testId="feature-import" disabled={!ready} title="Bring a STEP file in as bodies of its own — a bought-in part, a mating part, the CAD model to check the scan against. A body for every solid in the file, named as the file names its parts; Move body puts them where they belong" onFile={(file) => re.getState().startFeature('import', { file, name: file.name.replace(/\.(step|stp)$/i, '') })}>
+            <StepFileKey testId="feature-import" disabled={!ready} title="Bring a STEP or IGES file in as bodies of its own — a bought-in part, a mating part, the CAD model to check the scan against. A body for every solid in the file (an IGES file’s faces are sewn into bodies), named as the file names its parts; Move body puts them where they belong" onFile={(file) => re.getState().startFeature('import', { file, name: cadImportName(file.name) })}>
               <KeyIcon name="importStep" />
-              <span>Import STEP</span>
+              <span>Import CAD</span>
             </StepFileKey>
             <button data-test="feature-shell" disabled={!hasBody} title="Hollow the body to a wall — click the faces to open, or none for a closed hollow; the wall comes from the Thickness map when one was measured" onClick={() => startShell()}>
               <Icon name="shell" />

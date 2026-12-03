@@ -114,6 +114,9 @@ const systemDark =
 const resolveDark = (theme: UiTheme): boolean =>
   theme === 'dark' || (theme === 'system' && Boolean(systemDark?.matches))
 
+/** The pages of Settings, as its tabs name them. */
+export type SettingsPageId = 'navigation' | 'display' | 'other' | 'workspace' | 'agents'
+
 interface PrefsState {
   uiTheme: UiTheme
   /** What the theme comes to right now — the one thing the stylesheet and
@@ -198,7 +201,8 @@ interface PrefsState {
    *  puck is touched — the browser only reports one after that. */
   spaceMouseSeen: boolean
   settingsOpen: boolean
-  settingsTarget?: 'agents'
+  /** The page Settings opens on; none, the page last shown. */
+  settingsTarget?: SettingsPageId
   setUiTheme: (theme: UiTheme) => void
   setColormap: (id: ColormapId) => void
   setSectionLines: (px: number) => void
@@ -214,7 +218,7 @@ interface PrefsState {
   setAgentToken: (token: string) => void
   setSpaceMouseSpeed: (speed: number) => void
   setSpaceMouseReversed: (axis: SpaceMouseAxisId, reversed: boolean) => void
-  openSettings: (open: boolean, target?: 'agents') => void
+  openSettings: (open: boolean, target?: SettingsPageId) => void
 }
 
 export const usePrefs = create<PrefsState>()((set) => {
@@ -250,8 +254,10 @@ export const usePrefs = create<PrefsState>()((set) => {
     arrowRotateDeg: stepOf(read(ARROW_ROTATE_KEY)),
     arrowRollDeg: stepOf(read(ARROW_ROLL_KEY)),
     setReverseZoom: (on) => { write(REVERSE_ZOOM_KEY, on ? '1' : '0'); set({ reverseZoom: on }) },
-    setArrowRotateDeg: (deg) => { const v = stepOf(String(deg)); write(ARROW_ROTATE_KEY, String(v)); set({ arrowRotateDeg: v }) },
-    setArrowRollDeg: (deg) => { const v = stepOf(String(deg)); write(ARROW_ROLL_KEY, String(v)); set({ arrowRollDeg: v }) },
+    // A step typed out of range is kept to 1–180°, as Settings' box says,
+    // not put back to the default (1.3.92); one that is no number is.
+    setArrowRotateDeg: (deg) => { const v = stepOf(String(Math.min(180, Math.max(1, deg)))); write(ARROW_ROTATE_KEY, String(v)); set({ arrowRotateDeg: v }) },
+    setArrowRollDeg: (deg) => { const v = stepOf(String(Math.min(180, Math.max(1, deg)))); write(ARROW_ROLL_KEY, String(v)); set({ arrowRollDeg: v }) },
     sheetLines: clampLineWidth(read(SHEET_LINES_KEY), SHEET_LINE_DEFAULT),
     edgeLines: clampLineWidth(read(EDGE_LINES_KEY), EDGE_LINE_DEFAULT),
     hidePinsBehind: read(PINS_BEHIND_KEY) !== '0',

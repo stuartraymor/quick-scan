@@ -112,7 +112,7 @@ await scenario('sketch-open', async (ctx) => { await sketchWithLines(ctx, false)
   check(before.sketchOpen && before.sketchEntities === 5, `five lines drawn in the open sketch (${before.sketchEntities})`)
   check(dialogs.length === 0, 'an open sketch saves without a question')
   check(afterSave.sketchOpen && afterSave.sketchEntities === 5, 'the sketch is still open after the save, its lines in it')
-  check(afterSave.saveStatus === 'No unsaved changes', `the session reads saved with the sketch still open ("${afterSave.saveStatus}")`)
+  check(afterSave.saveStatus === 'Downloaded, not confirmed saved', `the session reads downloaded (not unsaved) with the sketch still open ("${afterSave.saveStatus}")`)
   check(reopened.features.length === 1 && reopened.features[0].kind === 'sketch' && reopened.features[0].entities === 5, `the reopened project has the sketch with its five lines (${JSON.stringify(reopened.features)})`)
 })
 await scenario('extrude-open', async (ctx) => { await sketchWithLines(ctx); await extrude(ctx.page, true) }, ({ before, afterSave, reopened, dialogs }) => {

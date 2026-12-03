@@ -4,7 +4,7 @@
 
 import { buildElementsStep, buildScanMesh, buildScanPointCloud, type BuiltFile } from '../../app/exports'
 import { buildFlatCsvFile } from '../../app/flatReport'
-import { sessionHolds } from '../../app/project'
+import { projectUnsaved, sessionHolds } from '../../app/project'
 import { projectSections } from '../../app/projectSections'
 import { MESH_FORMATS, type MeshFormat } from '../../core/exportMesh'
 import type { CloudFormat } from '../../core/exportPointCloud'
@@ -118,7 +118,7 @@ const save: Command = {
   name: 'save',
   title: 'Save the project',
   description:
-    'The session as a .scanruler project file, as Save Project downloads it: the scan, the reference, the image and every measurement, each rebuilt when it is opened. Returns the file’s bytes and its name, holds (what is in it, counted — read it before calling the file a revision: a page reset holds no model), aligned (whether the scan stands in an aligned frame) and says (what a workspace wants said of the work saved).',
+    'The session as a .scanruler project file, as Save Project downloads it: the scan, the reference, the image and every measurement, each rebuilt when it is opened. Returns the file’s bytes and its name, holds (what is in it, counted — read it before calling the file a revision: a page reset holds no model), aligned (whether the scan stands in an aligned frame) and says (what a workspace wants said of the work saved). The session counts as saved only once project.saved says the file was written and read back (the ScanRuler server sends that itself).',
   input: obj({}),
   readOnly: true,
   returnsFile: true,
@@ -135,6 +135,24 @@ const save: Command = {
       aligned: useStore.getState().appliedAlignment !== null,
       ...(says.length > 0 ? { says } : {}),
     }
+  },
+}
+
+// 1.3.95: what project.save hands over is not on disk until the host has
+// written it, so the session is marked saved only when the host says the
+// file it wrote reads back as those bytes.
+const saved: Command<{ sha256: string; path?: string }> = {
+  name: 'saved',
+  title: 'Confirm a saved project file',
+  description:
+    'Say that the file project.save handed over was written and read back: sha256 is the SHA-256 of the file as read back from the disk (hex), path where it is. The session then counts as saved as it stood when project.save ran (session.state project.unsaved), and later changes as unsaved. The ScanRuler server sends this itself after writing project_save’s file; an agent that writes those bytes another way can send it. Returns saved: false, changing nothing, for a file that is not the one handed over, or one already confirmed.',
+  input: obj({ sha256: str('The SHA-256 of the file as read back, in hex.', { minLength: 64 }), path: str('Where the file was written, for the status line.') }, ['sha256']),
+  readOnly: true,
+  history: false,
+  run: async ({ sha256, path }) => {
+    const project = commandHost().project
+    const ok = project?.confirmSaved?.(sha256, path) ?? false
+    return { saved: ok, unsaved: projectUnsaved() }
   },
 }
 
@@ -170,4 +188,4 @@ const rename: Command<{ name: string }> = {
 }
 
 export const exportCommands = [step, stl, cloud, svg, dxf, csv]
-export const projectCommands = [save, load, rename]
+export const projectCommands = [save, saved, load, rename]

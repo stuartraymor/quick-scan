@@ -97,7 +97,7 @@ export function FeatureEditor() {
     if (edgeTool && re.getState().preview.status === 'building') setPending({ draft: d, stay })
     else re.getState().commitFeature(stay ? 'nextFillet' : undefined)
   }
-  const title: Record<FeatureDraftKind, string> = { network: 'Patch network', import: 'Import STEP', moveBody: 'Move body', offsetBody: 'Offset body', draft: 'Draft', moveFace: 'Move face', deleteFace: 'Delete face', duplicateFace: 'Duplicate face', shell: 'Shell', fillet: 'Fillet', chamfer: 'Chamfer', hole: 'Hole', thread: 'Thread', extract: 'Extract', cutPlane: 'Cut by plane', mirror: 'Mirror', boolean: 'Combine bodies', sheet: 'Sheet', split: 'Split', loft: 'Loft', sweep: 'Sweep', thicken: 'Thicken', pattern: 'Pattern', surface: 'Fit surface', trim: 'Trim' }
+  const title: Record<FeatureDraftKind, string> = { network: 'Patch network', import: 'Import CAD', moveBody: 'Move body', offsetBody: 'Offset body', draft: 'Draft', moveFace: 'Move face', deleteFace: 'Delete face', duplicateFace: 'Duplicate face', shell: 'Shell', fillet: 'Fillet', chamfer: 'Chamfer', hole: 'Hole', thread: 'Thread', extract: 'Extract', cutPlane: 'Cut by plane', mirror: 'Mirror', boolean: 'Combine bodies', sheet: 'Sheet', split: 'Split', loft: 'Loft', sweep: 'Sweep', thicken: 'Thicken', pattern: 'Pattern', surface: 'Fit surface', trim: 'Trim' }
   const sketches = features.filter((f): f is SketchFeature => f.kind === 'sketch')
   const testKind = d.kind === 'cutPlane' ? 'cut-plane' : d.kind === 'moveFace' ? 'move-face' : d.kind === 'deleteFace' ? 'delete-face' : d.kind === 'offsetBody' ? 'offset-body' : d.kind === 'moveBody' ? 'move-body' : d.kind
   const bodySelect = (value: number | null, onChange: (id: number | null) => void, label = 'Body', testId = `${testKind}-body`) => (
@@ -1027,7 +1027,7 @@ export function FeatureEditor() {
             </span>
           </div>
           <div className="toolrow">
-            <StepFileKey testId="import-choose" title="Read another STEP file in this one's place — the features after it keep their picks where they still find them" onFile={(file) => set({ file })}>
+            <StepFileKey testId="import-choose" title="Read another STEP or IGES file in this one's place — the features after it keep their picks where they still find them" onFile={(file) => set({ file })}>
               {d.file ? 'Another file…' : 'Choose a STEP file…'}
             </StepFileKey>
           </div>

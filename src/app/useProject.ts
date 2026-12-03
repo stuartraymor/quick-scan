@@ -45,6 +45,7 @@ export function useProject(deps: {
   const recoveryRef = useRef<ReturnType<typeof useRecovery> | null>(null)
   const saved: SavedWatch = {
     markSaved: (s) => recoveryRef.current?.markSaved(s),
+    downloaded: (s) => recoveryRef.current?.markDownloaded(s),
     restored: () => recoveryRef.current?.restored(),
     dirty: () => recoveryRef.current?.dirty ?? false,
   }
@@ -67,5 +68,5 @@ export function useProject(deps: {
   recoveryRef.current = recovery
   useEffect(() => () => projectClient.current?.dispose(), [])
 
-  return { saveProject: io.saveProject, saveProjectAs: io.saveProjectAs, packProject: io.packProject, openProject: io.openProject, newProject: io.newProject, recovery }
+  return { saveProject: io.saveProject, saveProjectAs: io.saveProjectAs, packProject: io.packProject, confirmSaved: io.confirmSaved, openProject: io.openProject, newProject: io.newProject, recovery }
 }

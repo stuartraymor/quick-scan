@@ -290,9 +290,12 @@ export async function withFiles(value, cwd) {
 
 /** A file's kind by its extension, as scanruler_files lists it. */
 const KINDS = {
-  mesh: ['.stl', '.ply', '.obj', '.3mf', '.off'],
+  // What Quick Scan opens as a scan (a point cloud's .asc and .xyz with
+  // the meshes), and what Import CAD takes (IGES since 1.3.96). .off was
+  // listed here once with nothing to read it.
+  mesh: ['.stl', '.ply', '.obj', '.3mf', '.asc', '.xyz'],
   project: ['.scanruler', '.qsf'],
-  step: ['.step', '.stp'],
+  step: ['.step', '.stp', '.iges', '.igs'],
   picture: ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp'],
   drawing: ['.dxf', '.svg', '.pdf'],
   text: ['.md', '.txt', '.csv', '.json', '.jsonl'],

@@ -21,8 +21,8 @@ const LOUPE_SRC = 30
 const LOUPE_SIZE = 120
 
 /** A sheet view following the settings dialog as the main view does: the
- *  navigation scheme, the theme with the dark mode, and the two line
- *  widths. */
+ *  navigation scheme, the theme with the dark mode, the two line widths,
+ *  and the wheel's direction and sensitivity. */
 export function useFlatSceneSettings(sceneRef: RefObject<FlatScene | null>): void {
   const navScheme = useStore((s) => s.navScheme)
   const viewTheme = useStore((s) => s.viewTheme)
@@ -41,6 +41,16 @@ export function useFlatSceneSettings(sceneRef: RefObject<FlatScene | null>): voi
   useEffect(() => {
     sceneRef.current?.setEdgeWidth(edgeLines)
   }, [edgeLines])
+  // Settings → Navigation: the wheel's direction and sensitivity, which the
+  // sheets ignored before 1.3.89 (the main view alone had them).
+  const reverseZoom = usePrefs((s) => s.reverseZoom)
+  useEffect(() => {
+    sceneRef.current?.setReverseZoom(reverseZoom)
+  }, [reverseZoom])
+  const wheelSensitivity = usePrefs((s) => s.wheelSensitivity)
+  useEffect(() => {
+    sceneRef.current?.setWheelSensitivity(wheelSensitivity)
+  }, [wheelSensitivity])
 }
 
 /** The 2D Measure viewport, in the same thin-wrapper shape as Viewer:

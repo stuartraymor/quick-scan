@@ -29,6 +29,10 @@ export type PackedProject = { name: string; bytes: Uint8Array } | { error: strin
 export interface ProjectHost {
   /** The session as a project file — what Save Project downloads. */
   save(): Promise<PackedProject>
+  /** The host wrote the file save() handed it and read it back as `sha256`:
+   *  the session counts as saved as it was then (1.3.95). False when it is
+   *  not that file. Absent where nothing keeps a saved state (headless). */
+  confirmSaved?(sha256: string, path?: string): boolean
   /** Open a project in place of the session. `discard` stands in for the
    *  question a person is asked before work is thrown away. */
   open(file: File, discard: boolean): Promise<void>

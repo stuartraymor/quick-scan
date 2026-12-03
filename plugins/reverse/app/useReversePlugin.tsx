@@ -14,6 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { commitMultipleSections, multipleSectionGuides } from './reMultipleSections'
 import type { PluginHost, PluginRuntime } from '../../../src/plugins/api'
 import { useStore } from '../../../src/state/store'
+import { cadFileText, cadImportName, cadImportText } from '../core/exchange/cadFile'
 import { dimensionKind } from '../core/parameters'
 import { isDimension } from '../core/sketch'
 import { gripSlotPath } from '../state/reStore'
@@ -74,6 +75,8 @@ import { useSketchBrush } from '../state/sketchBrushStore'
 import { useSketchCornerTrim } from '../state/sketchCornerTrimStore'
 import { useSketchProject } from '../state/sketchProjectStore'
 import { useSketchPresentation } from '../state/sketchPresentation'
+import { useSketchMirror } from '../state/sketchMirrorStore'
+import { pieceNear } from '../state/reSketchDraft'
 import { useSketchMeasure } from './useSketchMeasure'
 import {useMeasureTool} from '../../../src/state/measureToolStore'
 
@@ -141,7 +144,7 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
   const showEdgeMap = editingEdge && finishingAnalysis
   const scanHidden = !compare.active && (fitting ? fitScanHidden : !showEdgeMap && savedScanHidden)
   const reverse = useReverseWorkspace({ sceneRef, clientRef, sheetRef: sketchSceneRef, scanHidden, bodiesHidden: bodiesHidden || compare.active, showEdgeMap })
-  const ribbonActions = useReverseRibbonActions(() => void reverse.exportStep(), compare.open)
+  const ribbonActions = useReverseRibbonActions(() => useShell.getState().setExportModelOpen(true), compare.open)
   // Analysis → Measure's Sketch way: clicks on a sketch read it, read only.
   const sketchMeasure = useSketchMeasure(sceneRef, sketchSceneRef)
   const measuring=useMeasureTool(s=>s.open)
@@ -803,12 +806,19 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
       title: 'Create multiple slices on the scan data using starting plane, axis or guide curve', disabled: sectionsBlocked || compare.active,
       run: () => { if (!sectionsBlocked && !compare.active) useShell.setState({ workspace: 'elements', multipleSectionsOpen: true }) },
     } },
+    modelExport: reverse.exportModel,
     importCad: (file: File) => {
       const s = useReverse.getState()
       if (s.kernelStatus !== 'ready' || s.sketchDraft || s.extrudeDraft || s.revolveDraft || s.featureDraft) return false
-      void file.text().then((text) => {
-        const ref = useReverse.getState().addStepFile(file.name, text)
-        useReverse.getState().startFeature('import', { file: ref, name: file.name.replace(/\.(step|stp)$/i, '') })
+      void cadFileText(file).then((text) => {
+        try {
+          const cad = cadImportText(file.name, text)
+          const ref = useReverse.getState().addStepFile(file.name, cad.text)
+          useReverse.getState().startFeature('import', { file: ref, name: cadImportName(file.name) })
+          if (cad.note) useStore.getState().setStatus(cad.note)
+        } catch (e) {
+          useStore.getState().setError(e instanceof Error ? e.message : String(e))
+        }
       })
       return true
     },
@@ -876,6 +886,13 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
               } else useStore.getState().setStatus('Nothing to project there — click an edge of a body, or a piece of another sketch, that lies flat to this plane or square to it.')
               return
             }
+            // Mirror mode picks pieces as Modify does, but a click by an end
+            // takes the piece, not the point: an end alone is nothing to mirror.
+            if (useSketchMirror.getState().open && re.sketchDraft) {
+              const hit = pieceNear(re.sketchDraft.sketch, p, 8 * meta.unitsPerScreenPx)
+              re.sketchClick(p, 8 * meta.unitsPerScreenPx, meta.shift || meta.raw || false, hit ? { prefer: { kind: 'piece', id: hit.id } } : {})
+              return
+            }
             const count = re.sketchDraft?.sketch.entities.length ?? 0
             const singleLine = re.sketchDraft?.tool === 'line' && !useSketchPresentation.getState().lineChain
             re.sketchClick(p, 8 * meta.unitsPerScreenPx, meta.shift || meta.raw || false, sketchSync.snapFor(meta.raw))
@@ -893,6 +910,9 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
               return true
             }
             sketchArcDrag.current = null
+            // In Mirror mode nothing is dragged: a press starts a selection
+            // box, or is a click.
+            if (useSketchMirror.getState().open) return false
             if (re.sketchDraft?.tool === 'line') {
               sketchLineDrag.current = { start: p, pending: re.sketchDraft.pending.length > 0, moved: false, last: p, raw: meta.raw, upp: meta.unitsPerScreenPx }
               return true

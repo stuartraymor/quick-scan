@@ -11,6 +11,7 @@ import { useSketchCornerTrim } from '../state/sketchCornerTrimStore'
 import { useSketchProject } from '../state/sketchProjectStore'
 import { useSketchPresentation } from '../state/sketchPresentation'
 import { SketchCommandIcon, type SketchCommandIconName } from './SketchCommandIcon'
+import { drawOnChange, sheetViewKey } from './sheetFollow'
 
 /** Selection-owned actionable glyphs. Applied relation glyphs remain on the sheet. */
 export function SketchSelectionTools({ scene }: { scene: FlatScene | null }) {
@@ -27,12 +28,12 @@ export function SketchSelectionTools({ scene }: { scene: FlatScene | null }) {
   useEffect(() => {
     const el = toolbar.current, host = el?.parentElement
     if (!visible || !scene || !el || !host) return
-    let frame = 0
     const position = () => {
       const d = useReverse.getState().sketchDraft
       const active = document.activeElement
       const textInput = active instanceof HTMLElement && (active.matches('input,textarea,select') || active.isContentEditable)
-      const selected = d?.sketch.entities.filter(e => d.selection.includes(e.id)) ?? []
+      const chosen = new Set(d?.selection)
+      const selected = d?.sketch.entities.filter(e => chosen.has(e.id)) ?? []
       const held = pointInHand(d), owner = held && d ? entityOf(d.sketch, held.entity) : null
       if (owner && held) selected.push({ kind: 'point', id: -1, p: anchorPoint(owner, held.at) })
       if (!selected.length || textInput || d?.tool !== 'select') el.style.visibility = 'hidden'
@@ -49,10 +50,11 @@ export function SketchSelectionTools({ scene }: { scene: FlatScene | null }) {
           el.style.visibility = 'visible'
         }
       }
-      frame = requestAnimationFrame(position)
     }
-    frame = requestAnimationFrame(position)
-    return () => cancelAnimationFrame(frame)
+    // Placed again only when the sheet moves, the sketch or its selection
+    // changes, the focus moves (a text field hides it), or its own buttons
+    // change its size: not every frame (1.3.91).
+    return drawOnChange(() => [sheetViewKey(scene, host), useReverse.getState().sketchDraft, document.activeElement, el.offsetWidth, el.offsetHeight], position)
   }, [visible, scene])
   if (!visible || !draft) return null
   if (point) {

@@ -132,7 +132,8 @@ export interface OcctLike {
  *  body's name and colour in. */
 interface XcafLike {
   addShape(shape: number, options?: { name?: string; color?: [number, number, number]; assembly?: boolean }): number
-  exportSTEP(): string
+  /** `schema`: the second kernel build's alone (ReKernel.writeStepAs). */
+  exportSTEP(options?: { schema?: string }): string
   close(): void
 }
 

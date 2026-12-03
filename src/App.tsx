@@ -15,7 +15,7 @@ import { clearHistory, historyAction } from './state/historyStore'
 import { MeshWorkerClient } from './core/workerClient'
 import { creaseSetting, type CreaseSetting } from './core/geometry/crease'
 import { buildSummary } from './core/summary'
-import { IMAGE_ACCEPT, REFERENCE_ACCEPT } from './core/formats'
+import { IMAGE_ACCEPT, REFERENCE_ACCEPT, isIgesFile } from './core/formats'
 import { EdgeClient } from './core/flat/edgeClient'
 import { EDGE_MIN_FEATURE_MM } from './core/flat/edges'
 import { chainCount, type EdgeChains } from './core/flat/edges'
@@ -76,6 +76,8 @@ import { BusyOverlay } from './ui/BusyOverlay'
 import { ImprintModal } from './ui/Imprint'
 import { SettingsModal } from './ui/SettingsModal'
 import { UnitsModal } from './ui/UnitsModal'
+import { ExportModelDialog, type ModelExportOutcome } from './ui/ExportModelDialog'
+import { type ModelExportRequest, writesBodies, writesCurves } from './core/exportModel'
 import { ViewBar } from './ui/ViewBar'
 import { DeviationPanel } from './ui/DeviationPanel'
 import { ThicknessPanel } from './ui/ThicknessPanel'
@@ -112,7 +114,7 @@ import { deviationScale } from './core/deviation/deviation'
 import { thicknessScale } from './core/thickness/thickness'
 import { rigidToColumnMajor } from './core/deviation/rigid'
 import type { CloudFormat } from './core/exportPointCloud'
-import { exportElementsStep, exportElementsStepAs, exportScanMesh, exportScanPointCloud, exportVisibleScan, runExport, saveBuilt, textBytes, type BuiltFile } from './app/exports'
+import { buildModelLines, buildModelPrimitives, buildScanAsc, exportElementsStep, exportElementsStepAs, exportScanMesh, exportScanPointCloud, exportStem, exportVisibleScan, runExport, saveBuilt, saveFile, textBytes, type BuiltFile } from './app/exports'
 import type { MeshFormat } from './core/exportMesh'
 import { PICK_MARK_TOOL_STATUS } from './app/deviationWorkspace'
 import { useElementField } from './app/useElementField'
@@ -138,6 +140,9 @@ import { markHintOf, openSlotHintOf, paintHintOf, stageHintOf } from './app/stag
 
 /** What a plugin without a hook adds: nothing. */
 const NO_RUNTIME: PluginRuntime = {}
+
+/** What an edge detection on the image came to. */
+type EdgeRun = { kind: 'found'; chains: number } | { kind: 'superseded' } | { kind: 'failed'; message: string }
 
 /** How long the sharp-edge setting has to stand still before the scan is
  *  split for it again, ms: a slider dragged across splits it once. */
@@ -204,6 +209,9 @@ export default function App() {
   // The edges detected on the image, and the index over them for snapping.
   const imageChainsRef = useRef<EdgeChains | null>(null)
   const imageIndexRef = useRef<EdgeIndex | null>(null)
+  // The latest edge detection started: on which image, asking what, and what
+  // it came to — what the edge command waits on (1.3.93).
+  const edgeRunRef = useRef<{ source: object; key: string; done: Promise<EdgeRun> } | null>(null)
   // The section on the 2D stage laid flat — its chains, their index and the
   // bounds of the sheet to draw them on — kept until the cut it came from
   // changes. Only ever one: the sheet holds one subject at a time.
@@ -395,44 +403,61 @@ export default function App() {
    *  requests come back null and change nothing. The detector only ever
    *  runs on the image; while a section is on the stage the result is kept
    *  for the image's return and the stage's edge status is left alone. */
-  const runEdgeDetect = async () => {
+  /** Resolves with what the run came to: the image's chain count, superseded
+   *  (a newer run, another image, none), or failed. With `sameAsLast`, a run
+   *  asking what the last one on this image asked is not started again: the
+   *  last one's outcome stands for it. */
+  const runEdgeDetect = (opts: { sameAsLast?: boolean } = {}): Promise<EdgeRun> => {
     const source = flatGrayRef.current
-    if (!source) return
+    if (!source) return Promise.resolve({ kind: 'superseded' })
     const flat = useFlat.getState()
     const scale = imageScaleX(flat)
+    const options = {
+      sensitivity: flat.edgeSensitivity,
+      // A chain has to be a feature's worth of millimetres to count —
+      // 1 mm at the scale in force, or its 600 dpi equivalent before any.
+      minLength: scale ? EDGE_MIN_FEATURE_MM * scale : undefined,
+    }
+    const key = `${options.sensitivity}|${options.minLength}`
+    const last = edgeRunRef.current
+    if (opts.sameAsLast && last && last.source === source && last.key === key) return last.done
     if (flat.subject.kind === 'image') flat.beginEdges()
-    const chains = await edgeClientRef.current!.detect(
-      // The worker takes the buffer by transfer; the cache keeps its own.
-      source.gray.slice(),
-      source.width,
-      source.height,
-      {
-        sensitivity: flat.edgeSensitivity,
-        // A chain has to be a feature's worth of millimetres to count —
-        // 1 mm at the scale in force, or its 600 dpi equivalent before any.
-        minLength: scale ? EDGE_MIN_FEATURE_MM * scale : undefined,
-      },
-    ).catch((error) => {
-      if (flatGrayRef.current === source) {
-        useFlat.getState().failEdges()
-        useStore.getState().setError(error instanceof Error ? error.message : String(error))
-      }
-      return null
-    })
-    if (!chains || flatGrayRef.current !== source) return
-    imageChainsRef.current = chains
-    imageIndexRef.current = new EdgeIndex(chains)
-    if (useFlat.getState().subject.kind === 'image') useFlat.getState().resolveEdges(chainCount(chains))
+    const done = (async (): Promise<EdgeRun> => {
+      let failure = ''
+      const chains = await edgeClientRef.current!.detect(
+        // The worker takes the buffer by transfer; the cache keeps its own.
+        source.gray.slice(),
+        source.width,
+        source.height,
+        options,
+      ).catch((error) => {
+        failure = error instanceof Error ? error.message : String(error)
+        if (flatGrayRef.current === source) {
+          useFlat.getState().failEdges()
+          useStore.getState().setError(failure)
+        }
+        return null
+      })
+      if (failure && flatGrayRef.current === source) return { kind: 'failed', message: failure }
+      if (!chains || flatGrayRef.current !== source) return { kind: 'superseded' }
+      imageChainsRef.current = chains
+      imageIndexRef.current = new EdgeIndex(chains)
+      if (useFlat.getState().subject.kind === 'image') useFlat.getState().resolveEdges(chainCount(chains))
+      return { kind: 'found', chains: chainCount(chains) }
+    })()
+    edgeRunRef.current = { source, key, done }
+    return done
   }
 
   // The sensitivity slider re-detects, and so does a change of the image's
   // scale (the minimum feature length is in millimetres); the overlay redraws
-  // when chains land or the toggle moves.
+  // when chains land or the toggle moves. A detection the edge command
+  // already started for the new sensitivity is not started twice.
   const edgeSensitivity = useFlat((s) => s.edgeSensitivity)
   const edgeScaleX = useFlat(imageScaleX)
   useEffect(() => {
     // On mount there is nothing loaded yet and the detect returns untouched.
-    void runEdgeDetect()
+    void runEdgeDetect({ sameAsLast: true })
   }, [edgeSensitivity, edgeScaleX])
 
   // The subject changed, or the section on the stage got its cut: the edge
@@ -626,6 +651,35 @@ export default function App() {
   const handleExportStep = exportElementsStep
   const handleExportMesh = (format: MeshFormat) => exportScanMesh(sceneRef, format)
   const handleExportCloud = () => exportScanPointCloud(sceneRef, useStore.getState().cloudFormat)
+  /** File › Export Model, once its window says what to write: the CAD
+   *  tools' model in that format — and for the points, with no sketch to
+   *  write, the scan's. Nothing of the kind writes no file. */
+  const runModelExport = async (request: ModelExportRequest, name: string): Promise<ModelExportOutcome> => {
+    const cad = runtimesRef.current.find((r) => r.modelExport)
+    // The fitted primitives go with the solids and surfaces, as the
+    // reference writes the ones it extracted.
+    const primitives = cad?.modelExport && writesBodies(request.format) ? await buildModelPrimitives() : []
+    const lines = cad?.modelExport && writesCurves(request.format) ? buildModelLines() : []
+    let file = cad?.modelExport ? await cad.modelExport({ ...request, ...(primitives.length > 0 ? { primitives } : {}), ...(lines.length > 0 ? { lines } : {}) }) : null
+    // Scan or Sketch points: the scan's vertices, then the sketches' points
+    // the CAD tools gave — one file, as the reference writes it.
+    if (request.format === 'asc') {
+      const scan = buildScanAsc(sceneRef.current, request.mapZToY)
+      if (scan && file) {
+        const bytes = new Uint8Array(scan.bytes.length + file.bytes.length)
+        bytes.set(scan.bytes, 0)
+        bytes.set(file.bytes, scan.bytes.length)
+        file = { mimeType: scan.mimeType, bytes, what: `${scan.what} and ${file.what}` }
+      } else if (scan) file = scan
+    }
+    if (!file) {
+      useStore.getState().setStatus('Nothing has been exported.')
+      return { name: null }
+    }
+    saveFile(name, new Blob([file.bytes as BlobPart], { type: file.mimeType }))
+    useStore.getState().setStatus(`${file.what} exported to ${name}${request.mapZToY ? ', Z mapped to the Y axis' : ''}.${file.note ? ` ${file.note}` : ''}`)
+    return { name }
+  }
   // The ribbon's and the app menu's: the format is picked with the command and
   // remembered, as the panel's selector remembers it.
   const exportCloudAs = (format: CloudFormat) => {
@@ -1276,7 +1330,7 @@ export default function App() {
       useStore.getState().setError(`Snapshot failed: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
-  /** File → Import CAD: the STEP goes to the CAD plugin as bodies once its kernel is up. */
+  /** File → Import CAD: the STEP or IGES file goes to the CAD plugin as bodies once its kernel is up. */
   const handleImportCad = (file: File) => {
     const blockedImport = () => {
       if (useDocumentOrder.getState().rollbackAt === null) return false
@@ -1285,7 +1339,8 @@ export default function App() {
     }
     if (blockedImport()) return
     if (!runtimesRef.current.some((r) => r.importCad)) {
-      void openFile(file)
+      if (isIgesFile(file.name)) useStore.getState().setError(`${file.name} is an IGES file, which only the CAD tools read — they are not loaded in this build.`)
+      else void openFile(file)
       return
     }
     useShell.getState().setWorkspace('reverse')
@@ -1298,7 +1353,7 @@ export default function App() {
         return
       }
       if (++tries > 240) {
-        useStore.getState().setError(`The CAD tools did not get ready to import ${file.name}. Try Import STEP in the CAD panel.`)
+        useStore.getState().setError(`The CAD tools did not get ready to import ${file.name}. Try File › Import CAD again.`)
         return
       }
       setTimeout(attempt, 250)
@@ -1721,7 +1776,7 @@ export default function App() {
   })
 
   // Drag & drop anywhere.
-  const { saveProject, saveProjectAs, packProject, openProject, newProject, recovery } = useProject({
+  const { saveProject, saveProjectAs, packProject, confirmSaved, openProject, newProject, recovery } = useProject({
     sources,
     clientRef,
     sceneRef,
@@ -1730,16 +1785,16 @@ export default function App() {
     commitScan,
     commitNominal,
     commitImage,
-    runEdgeDetect,
+    runEdgeDetect: async () => { await runEdgeDetect() },
     runFit,
     runDeviation,
     runThickness,
     openWork: () => openWorkOf({ confirmDraft: handleConfirmDraft, confirmSection: handleConfirmSection }),
   })
 
-  const dragging = useDragDrop({ openFile, openNominal, openImage, openProject })
+  const dragging = useDragDrop({ openFile, openNominal, openImage, openProject, importCad: handleImportCad })
   // A file the address names — a shared link — goes the same way as a drop.
-  useOpenFromAddress({ openFile, openNominal, openImage, openProject })
+  useOpenFromAddress({ openFile, openNominal, openImage, openProject, importCad: handleImportCad })
 
   // The commands an agent runs (src/commands) work through the session, and
   // through the same handlers as the buttons for what only the browser has:
@@ -1749,6 +1804,7 @@ export default function App() {
   commandVerbs.current = {
     project: {
       save: packProject,
+      confirmSaved,
       open: (file, discard) => openProject(file, false, discard),
     },
     flat: {
@@ -1757,18 +1813,22 @@ export default function App() {
       detectEdges: async (sensitivity) => {
         const flat = useFlat.getState()
         if (flat.subject.kind !== 'image' || !flatGrayRef.current) return flat.edgeCount
-        const before = flat.edgeVersion
-        // A new sensitivity detects again by itself (the effect above).
+        // The answer is this detection's own: it waited on the stage's edge
+        // counter before, so a section put on the sheet meanwhile answered
+        // with the section's chain count (1.3.93). The effect above sees the
+        // new sensitivity and leaves this run be.
         if (sensitivity !== flat.edgeSensitivity) flat.setEdgeSensitivity(sensitivity)
-        else void runEdgeDetect()
-        await new Promise<void>((resolve) => {
-          const stop = useFlat.subscribe((s) => {
-            if (s.edgeVersion === before) return
-            stop()
-            resolve()
-          })
-        })
-        return useFlat.getState().edgeCount
+        let done = runEdgeDetect()
+        for (;;) {
+          const run = await done
+          if (run.kind === 'found') return run.chains
+          if (run.kind === 'failed') throw new Error(run.message)
+          // Overtaken — the slider, a new scale, another image: the newer
+          // detection answers. None, and the image was closed.
+          const latest = edgeRunRef.current?.done
+          if (!latest || latest === done) throw new Error('The image was closed before its edges were found.')
+          done = latest
+        }
       },
       edgeIndex: () => activeEdgeIndex(),
       sheet: flatSheetView,
@@ -1781,7 +1841,7 @@ export default function App() {
     const verbs = () => commandVerbs.current!
     return installCommandHost({
       session,
-      project: { save: () => verbs().project.save(), open: (file, discard) => verbs().project.open(file, discard) },
+      project: { save: () => verbs().project.save(), confirmSaved: (sha256, path) => verbs().project.confirmSaved?.(sha256, path) ?? false, open: (file, discard) => verbs().project.open(file, discard) },
       flat: {
         openImage: (file) => verbs().flat.openImage(file),
         closeImage: () => verbs().flat.closeImage(),
@@ -2014,7 +2074,7 @@ export default function App() {
         onOpenProject={openProject}
         onOpenScan={openFile}
         onOpenImage={openImage}
-        onExportModel={() => { const cad = ribbonActions.export; if (cad) cad.run(); else handleExportStep() }}
+        onExportModel={() => { if (runtimes.some((r) => r.modelExport)) useShell.getState().setExportModelOpen(true); else handleExportStep() }}
         onExportMesh={handleExportMesh}
         onExportElements={exportElementsStepAs}
         onExportCloud={exportCloudAs}
@@ -2022,6 +2082,7 @@ export default function App() {
         savable={(fileName !== null && vertexCountLoaded) || elements.length > 0 || flatImageName !== null || runtimes.some((r) => r.canSave)}
       />
       <DesktopRibbon
+        scanKey={active?.scanKey}
         onExample={id => void openExample(id)}
         exampleBusy={exampleBusy}
         onView={(view) => sceneRef.current?.viewFrom(view)}
@@ -2086,7 +2147,7 @@ export default function App() {
             defaultColor: handleDefaultColor,
             seeThrough: active?.scanKey?.seeThrough ? { on: active.scanKey.seeThrough.on, set: active.scanKey.seeThrough.set } : { on: translucentOn, set: (on) => useStore.getState().setTranslucent(on) },
             mesh: { on: wireframeOn, set: (on) => useStore.getState().setWireframe(on) },
-            exportMesh: () => handleExportMesh('stl'),
+            exportMesh: (format) => handleExportMesh(format),
             properties: scanProperties,
           }}
         />
@@ -2435,6 +2496,7 @@ export default function App() {
       <StatusStrip />
       <SettingsModal />
       <UnitsModal />
+      <ExportModelDialog stem={() => exportStem('model')} onExport={runModelExport} />
       <AgentDataWarning />
       <ImprintModal />
     </div>

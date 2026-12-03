@@ -30,6 +30,9 @@ interface ShellState {
   inspectorOpen: boolean
   /** The application menu opened from the Quick Scan mark (ui/AppMenu). */
   appMenuOpen: boolean
+  /** File › Export Model's dialog (ui/ExportModelDialog) is up. */
+  exportModelOpen: boolean
+  setExportModelOpen: (open: boolean) => void
   /** The Extract primitives dialog (ui/ExtractPrimitives) is open. */
   extractOpen: boolean
   /** What is selected in the Objects tree and by a box drawn on the stage:
@@ -72,6 +75,8 @@ export const useShell = create<ShellState>()((set) => ({
   // opens it, and the reopen key brings the dashboard back.
   inspectorOpen: false,
   appMenuOpen: false,
+  exportModelOpen: false,
+  setExportModelOpen: (exportModelOpen) => set({ exportModelOpen }),
   extractOpen: false,
   selection: [],
   multipleSectionsOpen: false,

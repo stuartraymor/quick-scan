@@ -4,6 +4,7 @@ import type { FlatScene } from '../../../src/viewer/FlatScene'
 import { entityPolyline, type SketchEntity } from '../core/sketch'
 import { useReverse } from '../state/reStore'
 import { useSketchProject } from '../state/sketchProjectStore'
+import { drawOnChange, sheetViewKey } from './sheetFollow'
 
 /** The shipped reference command projects all other visible sketches. This
  * confirmation previews that set; it is not the former edge-picking tool. */
@@ -32,7 +33,6 @@ export function SketchProjectOverlay({ scene }: { scene: FlatScene | null }) {
   useEffect(() => {
     const el = svg.current, host = el?.parentElement
     if (!open || !scene || !el || !host || !preview) return
-    let frame = 0
     const render = () => {
       const rect = host.getBoundingClientRect()
       el.setAttribute('viewBox', `0 0 ${rect.width} ${rect.height}`)
@@ -47,10 +47,9 @@ export function SketchProjectOverlay({ scene }: { scene: FlatScene | null }) {
         }
       }
       path.current?.setAttribute('d', curves); dots.current?.setAttribute('d', points)
-      frame = requestAnimationFrame(render)
     }
-    frame = requestAnimationFrame(render)
-    return () => cancelAnimationFrame(frame)
+    // Drawn again only when the sheet moves (1.3.91); a new preview is a new effect.
+    return drawOnChange(() => [sheetViewKey(scene, host)], render)
   }, [open, preview, scene])
   return open ? <svg ref={svg} aria-label="Visible sketch projection preview" data-test="sketch-project-overlay" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', zIndex: 7, pointerEvents: 'none' }}><path ref={path} fill="none" stroke="#008c45" strokeWidth="2.5" strokeDasharray="5 3"/><path ref={dots} fill="none" stroke="#008c45" strokeWidth="2"/></svg> : null
 }

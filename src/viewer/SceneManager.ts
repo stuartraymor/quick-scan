@@ -2319,6 +2319,14 @@ export class SceneManager {
     return (this.fullIndex.count - kept.length) / 3
   }
 
+  /** Every triangle of the scan — the ones Hide Selected / Isolate took out
+   *  of the drawn index too: what a file of the whole scan holds. */
+  scanWholeIndex(): THREE.BufferAttribute | null {
+    const geometry = this.scanGeometry()
+    if (!geometry) return null
+    return this.fullIndex && geometry === this.mesh?.geometry ? this.fullIndex : geometry.getIndex()
+  }
+
   /** Bring every hidden triangle back. */
   showHiddenTriangles(): void {
     const geometry = this.mesh?.geometry as THREE.BufferGeometry | undefined

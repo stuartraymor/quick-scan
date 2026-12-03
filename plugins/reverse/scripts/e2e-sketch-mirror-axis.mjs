@@ -2,8 +2,9 @@
 // 2D Sketch overhaul 2.2: Mirror at any distance. A closed rectangle far
 // from the sheet's Y axis plus a circle are selected; Mirror opens its panel;
 // hovering the Y axis previews the copies; a click picks it, Accept adds
-// them (one undo step), the originals untouched and nothing joined. Then the
-// quick path (a construction line in the selection) and an angled line.
+// them (one undo step), the originals untouched. Since 1.3.86 each copy is
+// held to its original by Symmetric relations (QUICKSURFACE). Then an
+// angled construction line.
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {launchApp,loadScan,sleep,shotPath} from '../../../scripts/e2e-lib.mjs';
@@ -19,7 +20,7 @@ const near=(p,q,t=1e-9)=>Math.hypot(p[0]-q[0],p[1]-q[1])<t;
 try{
  await loadScan(page,meshPath);await openReverse(page);
  const entities=[{kind:'line',a:[20,5],b:[30,5]},{kind:'line',a:[30,5],b:[30,12]},{kind:'line',a:[30,12],b:[20,12]},{kind:'line',a:[20,12],b:[20,5]},{kind:'circle',c:[25,-6],r:2},
-  {kind:'line',a:[-5,-20],b:[15,0]}];
+  {kind:'line',a:[-5,-20],b:[15,0],construction:true}];
  await page.evaluate(async entities=>{const r=window.__re.store;r.setState({sketchDraft:null});r.getState().startSketch({kind:'world',axis:'z',offset:0},{origin:[0,0,0],normal:[0,0,1],basisU:[1,0,0],basisV:[0,1,0]},entities);},entities);await sleep(900);
  await page.evaluate(()=>window.__re.sheet().zoomTo?.([-40,-25,40,20]));await sleep(300);
  const before=await read();
@@ -56,7 +57,7 @@ try{
  await page.evaluate(ids=>window.__re.store.setState(s=>({sketchDraft:{...s.sketchDraft,selection:ids}})),[pieces[4]]);
  await page.$eval('[data-test=sketch-mirror]',e=>e.click());await sleep(200);
  const onLine=await screen([5,-10]);await page.mouse.move(onLine.x,onLine.y);await sleep(150);await page.mouse.click(onLine.x,onLine.y);await sleep(200);
- assert.match(await page.$eval('[data-test=mirror-axis]',e=>e.textContent),/Line/);
+ assert.match(await page.$eval('[data-test=mirror-axis]',e=>e.textContent),/Construction line/);
  await page.keyboard.press('Enter');await sleep(300);
  const angled=(await read()).sketch.entities.filter(e=>e.kind==='circle').find(e=>!near(e.c,[25,-6]));
  assert.ok(angled&&near(angled.c,[9,10],1e-9),'angled mirror '+JSON.stringify(angled?.c));

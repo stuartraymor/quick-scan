@@ -4,6 +4,7 @@ import { useReverse } from '../state/reStore'
 import { useSketchBrush } from '../state/sketchBrushStore'
 import { useSketchCornerTrim } from '../state/sketchCornerTrimStore'
 import { useSketchProject } from '../state/sketchProjectStore'
+import { useSketchMirror } from '../state/sketchMirrorStore'
 import { useSketchPresentation } from '../state/sketchPresentation'
 import { useRePrefs } from '../state/rePrefs'
 import { activateSketchTool, closeSketchToolOverlays } from '../state/sketchToolActions'
@@ -36,9 +37,11 @@ it('native C and R choose their toolbar draw modes instead of carrying unrelated
   useRePrefs.getState().setDrawMode('arc','center');useReverse.getState().setSketchTool('arc');key('r')
   expect(useReverse.getState().sketchDraft!.tool).toBe('arc');expect(useRePrefs.getState().drawModes.arc).toBe('threePoint')
 })
-it('T owns the extra tool, O shares the offset panel, and empty-selection M/O do nothing',()=>{
+it('T owns the extra tool, O shares the offset panel; empty-selection O does nothing, M opens Mirror mode (1.3.86)',()=>{
   key('t');expect(useSketchPresentation.getState().tool).toBe('trim')
-  key('m');key('o');expect(useSketchPresentation.getState().tool).toBe('trim');expect(useSketchPresentation.getState().edit).toBeNull()
+  key('o');expect(useSketchPresentation.getState().tool).toBe('trim');expect(useSketchPresentation.getState().edit).toBeNull()
+  key('m');expect(useSketchMirror.getState().open).toBe(true);expect(useSketchPresentation.getState().tool).toBeNull();expect(useSketchPresentation.getState().edit).toBeNull()
+  useSketchMirror.getState().cancel()
   const d=useReverse.getState().sketchDraft!;useReverse.setState({sketchDraft:{...d,selection:[d.sketch.entities[0].id]}});key('o')
   expect(useSketchPresentation.getState().tool).toBeNull();expect(useSketchPresentation.getState().edit).toBe('offset')
   key('o');expect(useSketchPresentation.getState().edit).toBeNull()

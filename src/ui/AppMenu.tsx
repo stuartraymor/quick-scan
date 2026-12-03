@@ -142,13 +142,13 @@ export function AppMenu({
       <div className="appmenu-commands" role="menu">
         {item('New', 'newProject', onNew, { test: 'menu-new', disabled: busy })}
         {item('Open ...', 'load', onOpen, { test: 'menu-open', disabled: busy, hint: 'Ctrl+O', title: `Open a .${PROJECT_EXTENSION} project, a scan or an image` })}
-        {item('Import Scan Data ...', 'scan', onImportScan, { test: 'menu-import-scan', disabled: busy, title: 'Import an STL, PLY, OBJ or 3MF scan' })}
-        {item('Import CAD ...', 'exportStep', onImportCad, { test: 'menu-import-cad', disabled: busy, title: 'Import a STEP model' })}
+        {item('Import Scan Data ...', 'scan', onImportScan, { test: 'menu-import-scan', disabled: busy, title: 'Import a scan: an STL, PLY, OBJ or 3MF mesh, a STEP model cut into triangles, or an ASC or XYZ point cloud' })}
+        {item('Import CAD ...', 'exportStep', onImportCad, { test: 'menu-import-cad', disabled: busy, title: 'Import a STEP or IGES model as CAD bodies' })}
         <hr />
         {item('Save', 'save', onSave, { test: 'menu-save', disabled: busy || !savable, hint: 'Ctrl+S' })}
         {item('Save As ...', 'saveAs', onSaveAs, { test: 'menu-save-as', disabled: busy || !savable, hint: 'Ctrl+Shift+S', title: 'Choose a name and location for a copy of the project' })}
         <hr />
-        {item('Export Model ...', 'exportStep', onExportModel, { test: 'menu-export-model', disabled: busy, title: 'Export the CAD model (the Reverse workspace’s visible bodies) as STEP. With no CAD tools loaded, the fitted elements.' })}
+        {item('Export Model ...', 'exportStep', onExportModel, { test: 'menu-export-model', disabled: busy, title: 'Export the CAD model — the visible solids and surfaces, never the scan — as STEP, IGES or STL; the sketches as DXF, the freeform cages as OBJ, or the points as ASC' })}
         {item(`Export Elements (${stepStyle === 'solids' ? 'solids' : 'surfaces'}) ...`, 'exportStep', () => onExportElements(stepStyle), { test: 'menu-export-elements', disabled: busy || !stepReady, title: stepReady ? `The fitted elements, and what was measured on the sections, as STEP ${stepStyle === 'solids' ? 'solids and faces' : 'construction surfaces'}. The other form is on the ribbon: Export Model › Export ▾.` : 'Fit an element, measure on a section in 2D Measure, or extrude a section’s shadow first: there is nothing to write yet' })}
         {item(`Export Point Cloud (${cloudFormat.toUpperCase()}) ...`, 'scan', () => onExportCloud(cloudFormat), { test: 'menu-export-cloud', disabled: busy || !hasScan, title: `Every vertex of the scan with its normal, as ${cloudFormat === 'ply' ? 'a binary PLY' : 'XYZ text'}, where the scan now stands. The other format is on the ribbon: Export Model › Export ▾.` })}
         <div className="appmenu-export" role="none">
@@ -162,7 +162,7 @@ export function AppMenu({
               close()
               onExportMesh(f)
             }}
-            title="Save the scan as an STL or 3MF where it now stands"
+            title="Save the scan’s mesh as an STL, PLY, OBJ or 3MF where it now stands"
           />
         </div>
         <hr />

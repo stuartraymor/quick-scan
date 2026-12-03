@@ -46,6 +46,16 @@ import { labelSpot } from '../core/flat/drawing'
 /** An axis-aligned box in document units. */
 interface DocBox { x0: number; y0: number; x1: number; y1: number }
 
+/** A run of draft marks drawn in its own colour, screen width and layer
+ *  (pieces are 4–4.6), instead of the draft colour under the pieces. */
+export interface DraftStroke {
+  fits: readonly FlatFit[]
+  color: string
+  width: number
+  drawOrder: number
+  opacity?: number
+}
+
 /** A sketch dimension for setSketchDimensions: what it measures and where
  *  its number sits, the number as written, and the id its edits go under —
  *  without one the number is only shown, and a click goes through it to the
@@ -1467,6 +1477,7 @@ export class FlatScene {
     color = '#8b95a3',
     handles: readonly SplineHandle[] = [],
     interactivePins = true,
+    strokes: readonly DraftStroke[] = [],
   ): void {
     for (const dispose of this.draftCleanup) dispose()
     this.draftCleanup = []
@@ -1560,6 +1571,12 @@ export class FlatScene {
     const fits = fit === null ? [] : Array.isArray(fit) ? (fit as readonly FlatFit[]) : [fit as FlatFit]
     for (const f of fits) {
       this.addPolylines(this.draftGroup, this.draftCleanup, this.fitPolyline(f), color, 0.9, 0.18)
+    }
+    // Marks with their own colour, width and layer: a guide that must read
+    // over the lit pieces it lies along.
+    for (const s of strokes) {
+      const lines = s.fits.flatMap((f) => this.fitPolyline(f))
+      if (lines.length > 0) this.addPolylines(this.draftGroup, this.draftCleanup, lines, s.color, s.opacity ?? 1, 0.18, s.width, s.drawOrder)
     }
     this.viewport.invalidate()
   }
@@ -2041,6 +2058,17 @@ export class FlatScene {
    *  turns into panning whatever the scheme says. */
   setNavScheme(scheme: ControlScheme): void {
     this.viewport.setNavScheme(scheme)
+  }
+
+  /** Settings → Navigation → Reverse zoom direction, as the main view
+   *  (SceneManager.setReverseZoom). Not passed to the sheets before 1.3.89. */
+  setReverseZoom(on: boolean): void {
+    this.viewport.nav.reverseWheel = on
+  }
+
+  /** Settings → Navigation → Mouse wheel sensitivity, as the main view. */
+  setWheelSensitivity(v: number): void {
+    this.viewport.nav.wheelSensitivity = v
   }
 
   setViewTheme(theme: ViewTheme): void {

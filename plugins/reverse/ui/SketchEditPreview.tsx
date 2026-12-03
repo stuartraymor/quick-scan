@@ -5,6 +5,7 @@ import { entityPolyline } from '../core/sketch'
 import { duplicateSelected, offsetSelected } from '../core/sketchEdits'
 import { useReverse } from '../state/reStore'
 import { useSketchPresentation } from '../state/sketchPresentation'
+import { drawOnChange, sheetViewKey } from './sheetFollow'
 
 /** Render proposed copies without touching the document, constraints or undo history. */
 export function SketchEditPreview({ scene }: { scene: FlatScene | null }) {
@@ -19,7 +20,6 @@ export function SketchEditPreview({ scene }: { scene: FlatScene | null }) {
   const el = svg.current, host = el?.parentElement
   if (!scene || !el || !host || !result?.ok) return
   const ids = new Set(result.ids), entities = result.sketch.entities.filter(e => ids.has(e.id))
-  let frame = 0
   const render = () => {
    const rect = host.getBoundingClientRect()
    el.setAttribute('viewBox', `0 0 ${rect.width} ${rect.height}`)
@@ -33,10 +33,11 @@ export function SketchEditPreview({ scene }: { scene: FlatScene | null }) {
     }
    }
    path.current?.setAttribute('d', curves)
-   frame = requestAnimationFrame(render)
   }
+  // Drawn at once, then again only when the sheet moves (1.3.91); a new
+  // result is a new effect.
   render()
-  return () => cancelAnimationFrame(frame)
+  return drawOnChange(() => [sheetViewKey(scene, host)], render)
  }, [scene, result])
  return edit && draft && result?.ok ? <svg ref={svg} aria-label={`${edit} preview`} data-test="sketch-edit-preview" style={{position:'absolute',inset:0,width:'100%',height:'100%',zIndex:7,pointerEvents:'none'}}><path ref={path} fill="none" stroke="#ffff00" strokeWidth="2"/></svg> : null
 }

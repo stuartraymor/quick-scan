@@ -1,6 +1,6 @@
 {
-  "app": "1.3.84",
-  "saved": "2026-12-02T02:33:59.276Z",
+  "app": "1.3.97",
+  "saved": "2026-12-03T22:48:48.028Z",
   "commands": [
     {
       "name": "align.auto",
@@ -2916,7 +2916,7 @@
     {
       "name": "project.save",
       "title": "Save the project",
-      "description": "The session as a .scanruler project file, as Save Project downloads it: the scan, the reference, the image and every measurement, each rebuilt when it is opened. Returns the file’s bytes and its name, holds (what is in it, counted — read it before calling the file a revision: a page reset holds no model), aligned (whether the scan stands in an aligned frame) and says (what a workspace wants said of the work saved).",
+      "description": "The session as a .scanruler project file, as Save Project downloads it: the scan, the reference, the image and every measurement, each rebuilt when it is opened. Returns the file’s bytes and its name, holds (what is in it, counted — read it before calling the file a revision: a page reset holds no model), aligned (whether the scan stands in an aligned frame) and says (what a workspace wants said of the work saved). The session counts as saved only once project.saved says the file was written and read back (the ScanRuler server sends that itself).",
       "input": {
         "type": "object",
         "properties": {},
@@ -2924,6 +2924,32 @@
       },
       "readOnly": true,
       "returnsFile": true,
+      "returnsImage": false
+    },
+    {
+      "name": "project.saved",
+      "title": "Confirm a saved project file",
+      "description": "Say that the file project.save handed over was written and read back: sha256 is the SHA-256 of the file as read back from the disk (hex), path where it is. The session then counts as saved as it stood when project.save ran (session.state project.unsaved), and later changes as unsaved. The ScanRuler server sends this itself after writing project_save’s file; an agent that writes those bytes another way can send it. Returns saved: false, changing nothing, for a file that is not the one handed over, or one already confirmed.",
+      "input": {
+        "type": "object",
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "description": "The SHA-256 of the file as read back, in hex.",
+            "minLength": 64
+          },
+          "path": {
+            "type": "string",
+            "description": "Where the file was written, for the status line."
+          }
+        },
+        "required": [
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "readOnly": true,
+      "returnsFile": false,
       "returnsImage": false
     },
     {

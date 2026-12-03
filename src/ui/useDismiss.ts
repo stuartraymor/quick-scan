@@ -44,19 +44,29 @@ export function useDismiss(open: boolean, onClose: () => void, options: DismissO
     const onDown = (e: PointerEvent) => {
       if (outside && !(e.target as Element | null)?.closest?.(outside)) close()
     }
+    // The opening can scroll a panel itself: a list laid out below its key
+    // at the foot of a scrolled inspector moves the inspector's scroll, and
+    // the menu shut as it opened — Mesh Tools' Export ▾ never showed (1.3.93).
+    // A scroll before the second frame after opening is the opening's, not
+    // the user's; any later one still closes the menu.
+    let settled = false
+    let frame = 0
+    const onScroll = () => { if (settled) close() }
     if (take) takers.push(close)
     else window.addEventListener('keydown', onKey)
     if (outside) {
       window.addEventListener('pointerdown', onDown, true)
-      window.addEventListener('scroll', close, true)
+      frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { settled = true }) })
+      window.addEventListener('scroll', onScroll, true)
       window.addEventListener('blur', close)
     }
     return () => {
       if (take) { const at = takers.lastIndexOf(close); if (at >= 0) takers.splice(at, 1) }
       else window.removeEventListener('keydown', onKey)
       if (outside) {
+        cancelAnimationFrame(frame)
         window.removeEventListener('pointerdown', onDown, true)
-        window.removeEventListener('scroll', close, true)
+        window.removeEventListener('scroll', onScroll, true)
         window.removeEventListener('blur', close)
       }
     }

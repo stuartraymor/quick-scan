@@ -26,7 +26,7 @@ import { canonicalDir } from './topo'
 import { writeSurfaceStep, type PolynomialSurface } from './surfaceStep'
 import { patternPitch } from './features'
 import type { ThreadCut } from './thread'
-import { type FaceHistory, type KernelBounds, type KernelMesh, type LoopPiece, type Profile, type RawEdge, type RawFace, type Shape, type StepLabel, type StepPart, type Tracked, type WasmSource } from './kernelTypes'
+import { type FaceHistory, type KernelBounds, type KernelMesh, type LoopPiece, type Profile, type RawEdge, type RawFace, type Shape, type StepLabel, type StepPart, type StepSchema, type Tracked, type WasmSource } from './kernelTypes'
 import { EXTEND_SIDES, type ExtendBoundaryEdge } from './extend'
 import { type OcctLike, type XcafReader, type XYZ } from './occtTypes'
 import { cadEdgeLength, circleThrough, composeHistory, edgeKindOf, faceKindOf, parseHistory, partName, stepColor, vec, xyz } from './kernelMath'
@@ -51,7 +51,7 @@ import { type Thickened, thickenSheet, type ThickenWay } from './kernelThicken'
 import { type LoftFold, loftFold, type LoftFoldOptions } from './loftFold'
 export { arcPiece, loopMiddle, piecePoints, rectangleLoop } from './loops'
 export { composeHistory } from './kernelMath'
-export { type FaceHistory, type KernelBounds, type KernelMesh, type LoopPiece, type Profile, type RawEdge, type RawFace, type Shape, type StepLabel, type StepPart, type Tracked, type WasmSource } from './kernelTypes'
+export { type FaceHistory, type KernelBounds, type KernelMesh, type LoopPiece, type Profile, type RawEdge, type RawFace, type Shape, type StepExtra, type StepLabel, type StepPart, type StepSchema, type Tracked, type WasmSource } from './kernelTypes'
 
 /** The package's SweepMode.FixedUp: the section's binormal held to one
  *  direction. Held to a helix's axis, every section along the helix is the
@@ -365,6 +365,16 @@ export class ReKernel {
 
   async prepareStations(steps: readonly BuildStep[]): Promise<void> {
     if (!steps.some(s => s.kind === 'fillet' && s.variable?.some(v => v.transition !== 'linear' && (v.chain || v.points?.length)))) return
+    await this.loadSecondKernel()
+  }
+
+  /** The second kernel build loaded — the one that writes STEP under the
+   *  other application protocols (exportStep's `schema`). */
+  async prepareStepProtocols(): Promise<void> {
+    await this.loadSecondKernel()
+  }
+
+  private async loadSecondKernel(): Promise<void> {
     this.loadingStations ??= (async () => {
       const { OcctKernel } = await import('occt-stations')
       const wasm = this.workerAssets ? (await import('occt-stations/dist/occt-wasm.wasm?url')).default : undefined
@@ -1284,6 +1294,83 @@ export class ReKernel {
         // The sewn solid as it is.
       }
       return sewn
+    })
+  }
+
+  /** The faces of a shape that says nothing of how they join — what an
+   *  IGES file holds, each face with edges of its own — sewn into bodies:
+   *  faces that meet edge to edge within `tolerance` a shell, a shell that
+   *  closes a solid, the faces that meet nothing each on their own. A file
+   *  of that kind says nothing of which side of a face is out either, so a
+   *  solid that comes out inside-out is turned. The bodies are the
+   *  caller's, the largest first; the shape stays the caller's too. */
+  sewnBodies(shape: Shape, tolerance: number): Shape[] {
+    return run('Sewing the faces', () => {
+      const o = this.occt
+      // Solids the file already holds stand as they are.
+      const whole = o.getSubShapes(shape, 'solid') as Shape[]
+      const taken = new Set<number>()
+      for (const solid of whole)
+        for (const f of o.getSubShapes(solid, 'face')) {
+          taken.add(o.hashCode(f, HASH_BOUND))
+          o.release(f)
+        }
+      const all = o.getSubShapes(shape, 'face')
+      const loose = all.filter((f) => !taken.has(o.hashCode(f, HASH_BOUND)))
+      if (loose.length === 0) {
+        for (const f of all) o.release(f)
+        return whole
+      }
+      let sewn: Shape
+      try {
+        sewn = o.sew(loose, tolerance) as Shape
+      } finally {
+        for (const f of all) o.release(f)
+      }
+      let pieces: Shape[]
+      if (o.getShapeType(sewn) === 'compound') {
+        pieces = this.trimComponents(sewn)
+        o.release(sewn)
+      } else pieces = [sewn]
+      const bodies: Shape[] = [...whole]
+      for (const piece of pieces) {
+        if (o.getShapeType(piece) !== 'shell') {
+          bodies.push(piece)
+          continue
+        }
+        const own = o.getSubShapes(piece, 'face')
+        let solid: Shape | null = null
+        try {
+          const made = o.sewAndSolidify(own, tolerance) as Shape
+          if (o.getShapeType(made) === 'solid') solid = made
+          else o.release(made)
+        } catch (error) {
+          if (isTrap(error)) throw error
+        } finally {
+          for (const f of own) o.release(f)
+        }
+        if (solid === null) {
+          bodies.push(piece)
+          continue
+        }
+        if (o.getVolume(solid) < 0) {
+          const turned = o.reverseShape(solid) as Shape
+          o.release(solid)
+          solid = turned
+        }
+        // A shell left open is no solid, whatever it is wrapped in: a tube
+        // of four faces stays the surface it is (1.3.96 — it came in as a
+        // solid that was not closed, and Export Model wrote neither a solid
+        // nor a surface for it).
+        if (!this.isClosedSolid(solid)) {
+          o.release(solid)
+          bodies.push(piece)
+          continue
+        }
+        o.release(piece)
+        bodies.push(solid)
+      }
+      return bodies
     })
   }
 
@@ -2516,9 +2603,9 @@ export class ReKernel {
    *  a CAD system lists them; without, one compound. A body with a round
    *  on a left-handed torus, whose loop the writer can get wrong, has the
    *  file mended after it (mendTorusLoops). */
-  exportStep(shapes: readonly Shape[], labels?: readonly StepLabel[], groups?: readonly boolean[]): string {
+  exportStep(shapes: readonly Shape[], labels?: readonly StepLabel[], groups?: readonly boolean[], schema?: StepSchema): string {
     return run('Writing STEP', () => {
-      const text = this.writeStep(shapes, labels, groups)
+      const text = schema && schema !== 'AP214' ? this.writeStepAs(shapes, labels, groups, schema) : this.writeStep(shapes, labels, groups)
       return shapes.some((shape) => hasLeftHandedTorus(this.occt, shape)) ? mendTorusLoops(text) : text
     })
   }
@@ -2537,8 +2624,8 @@ export class ReKernel {
    * checked once, and `check` is that check, for whoever asks next
    * (reService). `sheets` as verifyStep takes it.
    */
-  exportStepMended(shapes: readonly Shape[], labels?: readonly StepLabel[], sheets?: readonly boolean[], groups?: readonly boolean[]): { text: string; mended: StepMend[]; check?: StepCheck } {
-    const text = this.exportStep(shapes, labels, groups)
+  exportStepMended(shapes: readonly Shape[], labels?: readonly StepLabel[], sheets?: readonly boolean[], groups?: readonly boolean[], schema?: StepSchema): { text: string; mended: StepMend[]; check?: StepCheck } {
+    const text = this.exportStep(shapes, labels, groups, schema)
     const open = this.readBackEdges(text, shapes, groups)
     const hairs = open.map((edges) => (edges.length > 0 && edges.every((e) => e.kind === 'free' && e.length < SHORT_FREE_MM) ? edges.map((e) => e.at) : []))
     if (hairs.every((at) => at.length === 0)) return { text, mended: [] }
@@ -2589,6 +2676,32 @@ export class ReKernel {
         for (const p of parts) this.occt.release(p.shape)
       }
     })
+  }
+
+  /** The same file under another application protocol — AP203 or AP242 —
+   *  which the second kernel build writes: each shape goes over as BREP and
+   *  is a part under its name there, as writeStep's are. */
+  private writeStepAs(shapes: readonly Shape[], labels: readonly StepLabel[] | undefined, groups: readonly boolean[] | undefined, schema: StepSchema): string {
+    if (shapes.length === 0) throw new KernelError('there is no body to write.')
+    if (labels && labels.length !== shapes.length) throw new KernelError('a name for every body is needed.')
+    const aux = this.stationKernel
+    if (!aux) throw new KernelError(`the ${schema} writer has not loaded.`)
+    const doc = aux.createXCAFDocument()
+    const copies: number[] = []
+    try {
+      shapes.forEach((shape, i) => {
+        const copy = aux.fromBREPBinary(this.occt.toBREPBinary(shape))
+        copies.push(copy)
+        const label = labels?.[i] ?? { name: `Body ${i + 1}` }
+        const color = stepColor(label.color)
+        const assembly = !!groups?.[i] && aux.getShapeType(copy) === 'compound'
+        doc.addShape(copy, { name: label.name, ...(color ? { color } : {}), assembly })
+      })
+      return doc.exportSTEP({ schema })
+    } finally {
+      doc.close()
+      for (const copy of copies) aux.release(copy)
+    }
   }
 
   private writeStep(shapes: readonly Shape[], labels?: readonly StepLabel[], groups?: readonly boolean[]): string {

@@ -28,6 +28,7 @@ import {
   type ConstraintKind,
   type EntityInput,
   type Sketch,
+  type SketchEntity,
   type SketchPatternSpec,
 } from '../core/sketch'
 import { evaluateParameters, featureReads, nameProblem, renameInParameters, unlinkSlot, usersOf, type ExprMap, type Parameter, type ParameterKind, type ParameterTable } from '../core/parameters'
@@ -39,7 +40,7 @@ import { CLOSE_OTHERS, followParameters, keyParameterPaths, nameBodies, remember
 import { featureSlice } from './reFeatureSlice'
 import { gripSlice } from './reGripSlice'
 import { solidSlice } from './reSolidSlice'
-import { sketchSlice } from './reSketchSlice'
+import { sketchSlice, trackSketchSelection } from './reSketchSlice'
 export { nameBodies, sketchesUsedBy } from './reFeatureHelpers'
 export { chainArcStart, dragHandleAt, type SketchHover, sketchHoverAt, splineClosesAt } from './reSketchDraft'
 export { bodyColor, coordinatePlaneShown, DEFAULT_FILLET_MM, DEFAULT_WALL_MM, editingFeatureId, extrudeDraftReady, featureDraftReady, featureOfDraft, featuresToBuild, filletModeSwitch, gripFieldValue, gripSlotPath, historyEditOf, keyParameterOf, reEditorOpen, revolveAngle, revolveDraftReady, revolveShown, revolveTyped, roundFaceLength, snapDraftOf, snapFaceOf, snapPlanOf, trimToleranceFor, withKeyParameter } from './reDrafts'
@@ -310,7 +311,7 @@ export interface ReState {
    *  written out rather than drawn comes in by. */
   /** `pull`: pieces the caller put where they stand, solved as a drag lets
    *  go, the rest of the sketch giving way to them. */
-  setSketch: (sketch: Sketch, pull?: readonly Pull[], preserveSatisfied?: boolean) => void
+  setSketch: (sketch: Sketch, pull?: readonly Pull[], preserveSatisfied?: boolean, rest?: readonly SketchEntity[]) => void
   editSketch: (id: number) => void
   /** The draft thrown away without a feature — for the workspace's own
    *  housekeeping (a new scan), not a key: the sketch's one exit is
@@ -1069,6 +1070,9 @@ export const useReverse = create<ReState>()((set, get) => ({
     }),
   ...featureSlice(set, get),
 }))
+
+// Undo in a 2D Sketch puts back what was selected before the step (1.3.94).
+trackSketchSelection(useReverse)
 
 export { arcThrough }
 

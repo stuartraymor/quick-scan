@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OrthoNavigator } from '../src/viewer/orthoNav'
+import { schemeById } from '../src/viewer/navSchemes'
 import { AxisGizmo } from '../src/viewer/axisGizmo'
 import { usePrefs } from '../src/state/prefsStore'
 
@@ -44,6 +45,22 @@ describe('mouse wheel sensitivity', () => {
     expect(Math.abs(Math.abs(Math.log(ratio)) - Math.log(1.1))).toBeLessThan(1e-9)
   })
 
+  it('Reverse zoom direction turns the wheel round under every scheme, the default ones too (1.3.89)', () => {
+    // Scroll up (deltaY < 0) zooms out to start, whatever the scheme says.
+    for (const scheme of [schemeById('cnckitchen'), schemeById('quicksurface'), schemeById('solidworks')]) {
+      nav.setScheme(scheme)
+      nav.reverseWheel = false
+      let before = camera.zoom
+      wheel(-100)
+      expect(camera.zoom).toBeLessThan(before)
+      nav.reverseWheel = true
+      before = camera.zoom
+      wheel(-100)
+      expect(camera.zoom).toBeGreaterThan(before)
+      nav.reverseWheel = false
+    }
+  })
+
   it('Min zooms by a tenth as much, and nothing outside Min…Max is believed', () => {
     const before = camera.zoom
     nav.wheelSensitivity = 0.1
@@ -74,6 +91,27 @@ describe('the setting', () => {
     usePrefs.getState().navigationDefaults()
     expect(usePrefs.getState().wheelSensitivity).toBe(1)
     expect(usePrefs.getState().navigationCube).toBe(true)
+  })
+
+  it('keeps a Ctrl/Alt + arrow step typed out of range to 1–180°, and one that is no number at the default (1.3.92)', () => {
+    const s = usePrefs.getState()
+    s.setArrowRotateDeg(999)
+    expect(usePrefs.getState().arrowRotateDeg).toBe(180)
+    s.setArrowRollDeg(0)
+    expect(usePrefs.getState().arrowRollDeg).toBe(1)
+    s.setArrowRotateDeg(30)
+    expect(usePrefs.getState().arrowRotateDeg).toBe(30)
+    s.setArrowRollDeg(Number.NaN)
+    expect(usePrefs.getState().arrowRollDeg).toBe(10)
+    usePrefs.getState().navigationDefaults()
+    expect(usePrefs.getState().arrowRotateDeg).toBe(10)
+  })
+
+  it('opens Settings on the page asked for; Mouse controls asks for Navigation (1.3.92)', () => {
+    usePrefs.getState().openSettings(true, 'navigation')
+    expect(usePrefs.getState()).toMatchObject({ settingsOpen: true, settingsTarget: 'navigation' })
+    usePrefs.getState().openSettings(false)
+    expect(usePrefs.getState().settingsTarget).toBeUndefined()
   })
 })
 

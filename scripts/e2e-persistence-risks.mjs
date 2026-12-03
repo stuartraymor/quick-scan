@@ -57,12 +57,14 @@ try {
   // ---- saved, it opens without asking ------------------------------------------
   await click(page, '[data-test="save-project"]')
   const saved = await awaitDownload(dir, '.scanruler')
-  await page.waitForFunction(() => document.querySelector('[data-test="project-save-status"]')?.textContent.includes('No unsaved changes'))
+  // 1.3.95: a browser download is not marked saved (out of sight), but it
+  // is not asked about again either.
+  await page.waitForFunction(() => document.querySelector('[data-test="project-save-status"]')?.textContent.includes('Downloaded, not confirmed saved'))
   check(!!saved, `Save Project wrote ${saved}`)
   asked.length = 0
   await upload(other)
   s = await state()
-  check(asked.length === 0 && s.elements === 0 && !s.busy, `with the work saved, the scan opens without asking (${s.fileName}, ${s.elements} elements)`)
+  check(asked.length === 0 && s.elements === 0 && !s.busy, `with the work downloaded, the scan opens without asking (${s.fileName}, ${s.elements} elements)`)
 
   // ---- a project that fails part-way puts the session back ----------------------
   // A section of the project that cannot be restored stands in for one whose

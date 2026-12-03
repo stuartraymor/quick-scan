@@ -193,9 +193,14 @@ export interface PluginRuntime {
   ribbon?: ReactNode
   /** Named actions a shared workflow ribbon can present without importing a plugin. */
   ribbonActions?: Record<string, { run: () => void; disabled: boolean; title?: string }>
-  /** Bring a CAD file (STEP) in as bodies — File → Import CAD. False while the
+  /** Bring a CAD file (STEP, IGES) in as bodies — File → Import CAD. False while the
    *  plugin cannot take it yet (its kernel still loading, another editor open). */
   importCad?: (file: File) => boolean
+  /** File → Export Model: the plugin's model written in the format asked
+   *  for (core/exportModel) — its visible solids and surfaces, sketches or
+   *  freeform cages, never the scan. Null where it holds nothing of the kind
+   *  the format takes; it throws with the reason where writing failed. */
+  modelExport?: (request: import('../core/exportModel').ModelExportRequest) => Promise<import('../core/exportModel').ModelExportFile | null>
   /** Plugin-owned rows in the document explorer's Objects and History tabs. */
   panelCommitBlocked?: boolean
   commitPanelEdits?: () => Promise<boolean>

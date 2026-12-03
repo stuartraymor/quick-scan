@@ -238,8 +238,10 @@ const plugin: ScanRulerPlugin = {
           key: 'reverse',
           // Body eyes too (1.2.14): hiding a body, the scan or every body is
           // undone as a sketch's or a datum's eye is (Hide All But This is
-          // one step), and a body's eye is saved with the project.
-          capture: () => pick(useReverse.getState(), ['features', 'rolledBack', 'nextFeatureId', 'nextOfKind', 'parameters', 'nextParameterId', 'bodyStyles', 'bodyFolders', 'scanSeeThrough', 'bodiesSeeThrough', 'elementsShown', 'hiddenBodies', 'scanHidden', 'bodiesHidden']),
+          // one step), and a body's eye is saved with the project. Overlaps
+          // since 1.3.90: setOverlapsShown was named an undo step below but
+          // not captured, so it made none and Ctrl+Z took the step before.
+          capture: () => pick(useReverse.getState(), ['features', 'rolledBack', 'nextFeatureId', 'nextOfKind', 'parameters', 'nextParameterId', 'bodyStyles', 'bodyFolders', 'scanSeeThrough', 'bodiesSeeThrough', 'elementsShown', 'overlapsShown', 'hiddenBodies', 'scanHidden', 'bodiesHidden']),
           // The feature list as it was, built again; whatever the sketch had
           // of its own history, and whatever was selected, goes. The
           // parameters come back with it, their table read again.
@@ -248,12 +250,12 @@ const plugin: ScanRulerPlugin = {
               const v = value as Partial<typeof s>
               // Only bodies' eyes, names or colours differ: no rebuild — the
               // bodies there are shown, hidden and named again in place.
-              const cosmetic = (Object.keys(v) as (keyof typeof s)[]).every((k) => k === 'hiddenBodies' || k === 'bodyStyles' || k === 'scanHidden' || k === 'bodiesHidden' || v[k] === s[k])
+              const cosmetic = (Object.keys(v) as (keyof typeof s)[]).every((k) => k === 'hiddenBodies' || k === 'bodyStyles' || k === 'scanHidden' || k === 'bodiesHidden' || k === 'overlapsShown' || v[k] === s[k])
               if (cosmetic) {
                 const hiddenBodies = v.hiddenBodies ?? s.hiddenBodies
                 const bodyStyles = v.bodyStyles ?? s.bodyStyles
                 const hidden = new Set(hiddenBodies)
-                return { hiddenBodies, bodyStyles, scanHidden: v.scanHidden ?? s.scanHidden, bodiesHidden: v.bodiesHidden ?? s.bodiesHidden, bodies: nameBodies(s.bodies, s.features, bodyStyles).map((b) => ({ ...b, visible: !hidden.has(b.id) })) }
+                return { hiddenBodies, bodyStyles, scanHidden: v.scanHidden ?? s.scanHidden, bodiesHidden: v.bodiesHidden ?? s.bodiesHidden, overlapsShown: v.overlapsShown ?? s.overlapsShown, bodies: nameBodies(s.bodies, s.features, bodyStyles).map((b) => ({ ...b, visible: !hidden.has(b.id) })) }
               }
               return { ...v, parameterTable: evaluateParameters(v.parameters ?? s.parameters), past: [], future: [], selection: null, buildVersion: s.buildVersion + 1 }
             }),

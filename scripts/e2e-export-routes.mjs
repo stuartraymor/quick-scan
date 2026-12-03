@@ -91,7 +91,7 @@ check(plyMenu !== null, 'the app menu’s Export Point Cloud writes the PLY chos
 empty()
 await click(page, '[data-test="save-project"]')
 const savedAs = await awaitDownload(dir, '.scanruler')
-await page.waitForFunction(() => document.querySelector('[data-test="project-save-status"]')?.textContent.includes('No unsaved changes'))
+await page.waitForFunction(() => document.querySelector('[data-test="project-save-status"]')?.textContent.includes('Downloaded, not confirmed saved'))
 const projectBytes = readFileSync(join(dir, savedAs))
 await page.evaluate((b) => {
   const dataTransfer = new DataTransfer()

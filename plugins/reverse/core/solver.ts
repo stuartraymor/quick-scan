@@ -664,14 +664,26 @@ function solveHeld(sketch: Sketch, options: SolveOptions, inspectOnly = false): 
   // How many relations away from the hand each piece is: a drag frees the
   // pieces ring by ring outward from the hand, until it can be met.
   const ringOf = new Map<number, number>()
+  const aboutLines = new Set(sketch.constraints.flatMap((c) => (c.kind === 'symmetric' && typeof c.about === 'object' && 'line' in c.about ? [c.about.line] : [])))
   if (dragging) {
     const links = new Map<number, Set<number>>()
+    const link = (p: number, q: number) => { if (!links.has(p)) links.set(p, new Set()); links.get(p)!.add(q) }
+    // Symmetric about a sketch line: the pair is one ring apart, but the
+    // line is freed from the pair only after every other piece the drag can
+    // reach — a mirrored original dragged takes its image along while the
+    // mirror line stays put, unless the image alone cannot follow (1.3.86).
+    // The line in the hand frees the pair at once.
+    const mirrorLines: { pair: [number, number]; line: number }[] = []
     for (const c of sketch.constraints) {
-      const ids = piecesOf(c)
-      for (const p of ids) for (const q of ids) if (p !== q) {
-        if (!links.has(p)) links.set(p, new Set())
-        links.get(p)!.add(q)
+      if (c.kind === 'symmetric' && typeof c.about === 'object' && 'line' in c.about) {
+        const line = c.about.line
+        link(c.p.entity, c.q.entity); link(c.q.entity, c.p.entity)
+        link(line, c.p.entity); link(line, c.q.entity)
+        mirrorLines.push({ pair: [c.p.entity, c.q.entity], line })
+        continue
       }
+      const ids = piecesOf(c)
+      for (const p of ids) for (const q of ids) if (p !== q) link(p, q)
     }
     // A line turned with the one in the hand is in the hand too.
     let front = [...new Set([...inHand, ...turnedByHand])]
@@ -679,6 +691,7 @@ function solveHeld(sketch: Sketch, options: SolveOptions, inspectOnly = false): 
     for (let k = 1; front.length > 0; k++) {
       const next: number[] = []
       for (const id of front) for (const q of links.get(id) ?? []) if (!ringOf.has(q)) { ringOf.set(q, k); next.push(q) }
+      if (!next.length) for (const m of mirrorLines) if (!ringOf.has(m.line) && m.pair.some((id) => ringOf.has(id))) { ringOf.set(m.line, k); next.push(m.line) }
       front = next
     }
   }
@@ -716,6 +729,13 @@ function solveHeld(sketch: Sketch, options: SolveOptions, inspectOnly = false): 
     if (dragging && roundHeld.has(e.id) && (e.kind === 'arc' || e.kind === 'circle')) {
       const c0 = [init[0], init[1], init[2]]
       blocks.push({ params: [at, at + 1, at + 2], weight: PIVOT_HOLD_WEIGHT, stay: true, kept: true, eval: (xs) => [xs[at] - c0[0], xs[at + 1] - c0[1], xs[at + 2] - c0[2]] })
+    }
+    // A mirror line not in the hand holds its place as a pivot does: its
+    // images follow their originals about it; a far image would otherwise
+    // swing on the least turn of a short line (1.3.86).
+    if (dragging && e.kind === 'line' && aboutLines.has(e.id) && !inHand.has(e.id)) {
+      const ends = Float64Array.from(init)
+      blocks.push({ params: range(s), weight: PIVOT_HOLD_WEIGHT, stay: true, kept: true, eval: (xs) => [xs[at] - ends[0], xs[at + 1] - ends[1], xs[at + 2] - ends[2], xs[at + 3] - ends[3]] })
     }
     const pivot = dragging ? pivots.get(e.id) : undefined
     if (pivot) {

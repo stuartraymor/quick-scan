@@ -109,11 +109,21 @@ export interface KernelBounds {
  *  Node and the tests load it. */
 export type WasmSource = string | URL | ArrayBuffer | Uint8Array | undefined
 
+/** The application protocol a STEP file is written under. */
+export type StepSchema = 'AP203' | 'AP214' | 'AP242'
+
 /** How a body is written into a STEP file: under its name, in its colour
  *  (#rrggbb). */
 export interface StepLabel {
   name: string
   color?: string
+}
+
+/** Geometry that is no body of the build, written with the bodies: a STEP
+ *  file of its own, and the name and colour its parts go out under
+ *  (Export Model's fitted primitives). */
+export interface StepExtra extends StepLabel {
+  step: string
 }
 
 /** A part of a STEP file as readStepParts hands it over: its shape — the

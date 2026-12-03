@@ -35,7 +35,7 @@ import { fmtLen } from '../../../src/core/units'
 import { useRePrefs } from '../state/rePrefs'
 import { arcThrough, chainArcStart, dragHandleAt, sketchHoverAt, splineClosesAt, useReverse, type SketchHover } from '../state/reStore'
 import { pointInHand, sketchDragGuide, sketchDragSnap } from '../state/reSketchSlice'
-import type { FlatScene, SketchDimensionItem } from '../../../src/viewer/FlatScene'
+import type { DraftStroke, FlatScene, SketchDimensionItem } from '../../../src/viewer/FlatScene'
 import { SKETCH_DOT, SKETCH_LINE, sketchPalette } from '../viewer/sketchPalette'
 import { exactComb } from '../core/curvatureComb'
 import { useSketchCurvature } from '../state/sketchCurvatureStore'
@@ -295,6 +295,22 @@ export function dragAlignMarks(a: Vec2, b: Vec2, radius: number): FlatFit[] {
     if (fit) fits.push(fit)
   }
   return fits
+}
+
+/** Above every piece, the lit one in hand included (4.5, and Analysis's
+ *  4.6): the plumb guide lies along the very line being dragged. */
+export const ALIGN_GUIDE_ORDER = 4.8
+
+/** The alignment guide as QUICKSURFACE draws it, white dashes, here edged
+ *  in near-black so they read on the pale lit line as well as on the
+ *  sheet. */
+export function alignGuideStrokes(a: Vec2, b: Vec2, radius: number): DraftStroke[] {
+  const fits = dragAlignMarks(a, b, radius)
+  if (fits.length === 0) return []
+  return [
+    { fits, color: '#111111', width: SKETCH_LINE.piece + 1, drawOrder: ALIGN_GUIDE_ORDER },
+    { fits, color: '#ffffff', width: SKETCH_LINE.piece - 0.5, drawOrder: ALIGN_GUIDE_ORDER + 0.05 },
+  ]
 }
 
 export function dragCarrierMarks(a: Vec2, b: Vec2, at: Vec2, radius: number): FlatFit[] {
@@ -601,6 +617,7 @@ export function useSketchSceneSync({
     // The Pattern box open: the copies it would make, drawn where they land.
     if (draft.pattern && draft.selection.length > 0) fits.push(...patternPreview(draft.sketch, draft.selection, draft.pattern))
     const guide = draft.tool === 'select' ? sketchDragGuide() : null
+    const strokes: DraftStroke[] = []
     if (guide) {
       fits.push(...dragCarrierMarks(guide.a, guide.b, guide.at, guide.radius))
       // Keep the original endpoints and nearby virtual crossings visible
@@ -608,7 +625,7 @@ export function useSketchSceneSync({
       const reach = Math.max(len2(sub2(guide.a, guide.b)), len2(sub2(guide.a, guide.at))) + guide.radius * 5
       for (const p of [guide.a, guide.b, ...guide.crossings.filter(p => len2(sub2(p, guide.a)) <= reach)])
         fits.push(...snapMark('entity', p, guide.radius * 0.22))
-      if (guide.align) fits.push(...dragAlignMarks(guide.align.from, guide.align.to, guide.radius))
+      if (guide.align) strokes.push(...alignGuideStrokes(guide.align.from, guide.align.to, guide.radius))
     }
     // The handle in the hand, once it has caught something: ringed on a
     // point, boxed on a piece, as QUICKSURFACE marks it.
@@ -619,7 +636,7 @@ export function useSketchSceneSync({
     // the piece and not a pan of the sheet.
     view.setDragHover(overHandle)
     // A chain's carried-on start is an end already drawn, not a pick to pin.
-    view.setDraftMarks(draft.chain ? [] : draft.pending, fits, undefined, colors().free, undefined, draft.tool === 'spline')
+    view.setDraftMarks(draft.chain ? [] : draft.pending, fits, undefined, colors().free, undefined, draft.tool === 'spline', strokes)
   }
 
   /** The pieces, the coordinate planes' lines and the dots on the ends, in

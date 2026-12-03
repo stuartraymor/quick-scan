@@ -187,4 +187,15 @@ describe('the components in the store', () => {
     expect(collectReversePart()!.bodyFolders).toBeUndefined()
     expect(() => validateReversePart({ ...read, bodyFolders: [{ id: 1, name: 'A', parent: 1, bodies: [] }] })).toThrow(/bodyFolders/)
   })
+
+  // A model written by a later build is refused in words, not read as this
+  // build's own (1.3.96).
+  it('refuses a model saved by a newer Quick Scan, and says so', () => {
+    const part = JSON.parse(JSON.stringify(collectReversePart()!))
+    expect(typeof part.version).toBe('number')
+    expect(() => validateReversePart(part)).not.toThrow()
+    expect(() => validateReversePart({ ...part, version: part.version + 1 })).toThrow(/newer Quick Scan/)
+    expect(() => validateReversePart({ ...part, version: part.version + 1 })).toThrow(new RegExp(`reads up to ${part.version}`))
+    expect(() => validateReversePart({ ...part, version: 'x' })).toThrow(/reverse.version/)
+  })
 })

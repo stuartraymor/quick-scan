@@ -28,6 +28,8 @@ import { ProjectSnapshotCache, type ProjectSnapshot } from './projectSnapshot'
 type Snapshot = ProjectSnapshot
 export interface RecoveryStatus {
   dirty: boolean
+  /** Not dirty only because the session was downloaded as it stands (1.3.95). */
+  downloaded?: boolean
   status: string
   available: CheckpointInfo[]
   working: boolean
@@ -58,11 +60,14 @@ export function useRecovery(capture: () => Snapshot, blocked: () => boolean, ope
   callbacks.current = { capture, blocked, open }
   const [cache] = useState(() => new ProjectSnapshotCache(() => callbacks.current.capture()))
   const saved = useRef<string | null>(null)
+  // The session as last downloaded (browser Save, 1.3.95): no prompt to save
+  // it, but not saved, so its checkpoint is kept.
+  const downloaded = useRef<string | null>(null)
   const hadContent = useRef(false)
   const refresh = useRef(() => {})
   const clearSlot = useRef(() => {})
   const storage = useRef<RecoveryStorage | null>(null)
-  const [state, setState] = useState({ dirty: false, status: '', available: [] as CheckpointInfo[], working: false })
+  const [state, setState] = useState({ dirty: false, downloaded: false, status: '', available: [] as CheckpointInfo[], working: false })
   const update = (patch: Partial<typeof state>) => setState((s) =>
     (Object.keys(patch) as (keyof typeof state)[]).every((key) => s[key] === patch[key]) ? s : { ...s, ...patch })
 
@@ -86,8 +91,10 @@ export function useRecovery(capture: () => Snapshot, blocked: () => boolean, ope
       const current = cache.inspect()
       const { signature } = current
       hadContent.current ||= current.hasContent
-      dirty = (hadContent.current && signature !== saved.current) || hasDraft()
-      update({ dirty })
+      const unsaved = hadContent.current && signature !== saved.current
+      const handedOut = unsaved && signature === downloaded.current
+      dirty = (unsaved && !handedOut) || hasDraft()
+      update({ dirty, downloaded: handedOut && !dirty })
       return current
     }
     // The same flag for the session's readout (session.state's
@@ -175,7 +182,7 @@ export function useRecovery(capture: () => Snapshot, blocked: () => boolean, ope
       // Inspect synchronously so a change immediately before closing is covered.
       const current = cache.inspect()
       hadContent.current ||= current.hasContent
-      if (hasDraft() || (hadContent.current && current.signature !== saved.current)) {
+      if (hasDraft() || (hadContent.current && current.signature !== saved.current && current.signature !== downloaded.current)) {
         event.preventDefault()
         event.returnValue = ''
       }
@@ -204,7 +211,11 @@ export function useRecovery(capture: () => Snapshot, blocked: () => boolean, ope
     if (cache.inspect().signature === saved.current) clearSlot.current()
     refresh.current()
   }
-  const restored = () => { saved.current = null; update({ available: [] }); refresh.current() }
+  const markDownloaded = (snapshot: Snapshot) => {
+    downloaded.current = cache.key(snapshot)
+    refresh.current()
+  }
+  const restored = () => { saved.current = null; downloaded.current = null; update({ available: [] }); refresh.current() }
   const restore = async (id: string) => {
     if (!storage.current || callbacks.current.blocked()) return
     update({ working: true })
@@ -233,5 +244,5 @@ export function useRecovery(capture: () => Snapshot, blocked: () => boolean, ope
     } catch (error) { update({ status: `Could not discard checkpoint: ${String(error)}` }) }
     finally { update({ working: false }) }
   }
-  return { ...state, restore, discard, markSaved, restored }
+  return { ...state, restore, discard, markSaved, markDownloaded, restored }
 }

@@ -48,6 +48,10 @@ export interface ProjectArchive {
 /** The unsaved-work bookkeeping — the recovery checkpoint in the app, nothing headless. */
 export interface SavedWatch {
   markSaved(snapshot: ProjectSnapshot): void
+  /** The snapshot went out as a browser download (1.3.95): no prompt to save
+   *  it again, but not saved — where it lands is out of sight, so the local
+   *  checkpoint is kept. Absent headless. */
+  downloaded?(snapshot: ProjectSnapshot): void
   restored(): void
   dirty(): boolean
 }
@@ -79,8 +83,18 @@ export interface ProjectIoDeps {
 
 export const noSavedWatch: SavedWatch = { markSaved() {}, restored() {}, dirty: () => sessionIsDirty() }
 
+/** The SHA-256 of `bytes` in hex, or null where the page has no Web Crypto. */
+export async function projectDigest(bytes: Uint8Array): Promise<string | null> {
+  const subtle = globalThis.crypto?.subtle
+  if (!subtle) return null
+  return Array.from(new Uint8Array(await subtle.digest('SHA-256', bytes as BufferSource)), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
 export function createProjectIo(deps: ProjectIoDeps) {
   const { sources, clientRef, sceneRef, elementScope, imports, archive, saved } = deps
+  // The project last handed to the AI host (project.save), saved only once
+  // the host says the file it wrote reads back as these bytes (1.3.95).
+  let handed: { sha256: string; snapshot: ProjectSnapshot; name: string } | null = null
   const download = deps.download ?? ((name, bytes) => saveFile(name, new Blob([bytes as BlobPart], { type: 'application/zip' })))
 
   const capture = (): ProjectSnapshot => {
@@ -122,6 +136,11 @@ export function createProjectIo(deps: ProjectIoDeps) {
       const bytes = await archive.pack(manifest, members)
       const stem = projectStem(store.projectName, store.fileName, useFlat.getState().imageName, useDocument.getState().name)
       const name = `${stem}.${PROJECT_EXTENSION}`
+      const size = `${(bytes.byteLength / 1e6).toFixed(1)} MB`
+      // Saved only where the file is seen on disk (1.3.95): the desktop's
+      // writer reads it back. A browser download and the bytes handed to an
+      // AI host are not seen there, so they say so and leave it unsaved.
+      let said = `Project saved — ${size}.`
       if (destination !== 'host') {
         const writer = deps.writer?.()
         if (writer?.saveProject) {
@@ -135,12 +154,19 @@ export function createProjectIo(deps: ProjectIoDeps) {
             return { error: 'Save canceled.' }
           }
           useDocument.getState().savedTo(result.token, result.name)
+          saved.markSaved(snapshot)
+          if ('backup' in result) said = `Project saved — ${size}, read back and checked.${result.backup ? ` The version before is kept as ${result.backup}.` : ''}`
         } else {
           download(name, bytes)
+          saved.downloaded?.(snapshot)
+          said = `Project downloaded — ${size}. Not marked saved: where the browser puts it is out of Quick Scan's sight, so the local checkpoint is kept.`
         }
+      } else {
+        const sha256 = await projectDigest(bytes)
+        handed = sha256 ? { sha256, snapshot, name } : null
+        said = `Project handed to the AI — ${size}. It counts as saved once the AI says the file is written.`
       }
-      saved.markSaved(snapshot)
-      useStore.setState({ busy: false, statusText: `Project saved — ${(bytes.byteLength / 1e6).toFixed(1)} MB.${leftOut.length > 0 ? ` Not in it, still open: ${leftOut.join(', ')}.` : ''}` })
+      useStore.setState({ busy: false, statusText: `${said}${leftOut.length > 0 ? ` Not in it, still open: ${leftOut.join(', ')}.` : ''}` })
       return { name, bytes }
     } catch (e) {
       archive.failed?.()
@@ -337,6 +363,16 @@ export function createProjectIo(deps: ProjectIoDeps) {
   return {
     capture,
     packProject: () => pack('host'),
+    /** The AI host wrote the file project.save handed it, and read it back
+     *  as `sha256`: the session is saved as it was then (1.3.95). False for
+     *  a file that is not the one handed over, or one already taken. */
+    confirmSaved: (sha256: string, path?: string): boolean => {
+      if (!handed || handed.sha256 !== sha256.toLowerCase()) return false
+      saved.markSaved(handed.snapshot)
+      handed = null
+      useStore.setState({ statusText: `Project saved by the AI${path ? ` — ${path}` : ''}.` })
+      return true
+    },
     saveProject: () => pack('save'),
     saveProjectAs: () => pack('saveAs'),
     openProject: (file: File, recovered = false, settled = false): Promise<void> => openProjectRun(file, recovered, settled).then(() => undefined),

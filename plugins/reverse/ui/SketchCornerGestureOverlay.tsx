@@ -8,11 +8,13 @@ import { applyCornerGesture, applyInstantFit } from '../state/cornerGestureActio
 import { useReverse } from '../state/reStore'
 import { useSketchBrush } from '../state/sketchBrushStore'
 import { useSketchCornerTrim } from '../state/sketchCornerTrimStore'
+import { useSketchMirror } from '../state/sketchMirrorStore'
 
 /** Plain Edit Sketch (select tool) brush gestures, as in QUICKSURFACE:
  *  Ctrl+left-drag joins the corner under the brush, or fillets a joined one;
  *  Shift+left-drag instant-fits a line or arc to the scan points under it.
- *  A Shift press without movement stays an additive pick. Brush modes keep their own input. */
+ *  A Shift press without movement stays an additive pick. Brush modes keep their own input.
+ *  Mirror mode only picks: there a Ctrl or Shift drag is an additive box. */
 export function SketchCornerGestureOverlay({ scene, chainsOf }: { scene: FlatScene | null; chainsOf: () => SketchChains | null }) {
   const anchor = useRef<HTMLSpanElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -39,7 +41,7 @@ export function SketchCornerGestureOverlay({ scene, chainsOf }: { scene: FlatSce
     }
     const active = () => {
       const d = useReverse.getState().sketchDraft
-      return !!d && d.tool === 'select' && !useSketchBrush.getState().open && !useSketchCornerTrim.getState().open
+      return !!d && d.tool === 'select' && !useSketchBrush.getState().open && !useSketchCornerTrim.getState().open && !useSketchMirror.getState().open
     }
     const down = (e: PointerEvent) => {
       if (e.button !== 0 || e.altKey || e.ctrlKey === e.shiftKey || !active()) return

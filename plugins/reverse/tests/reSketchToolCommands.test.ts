@@ -69,6 +69,33 @@ describe('reverse.sketch.mirror', () => {
     expect(under.kind === 'line' && near(under.a, [10, -5])).toBe(true)
   })
 
+  it('ties the copies to their originals about a sketch line or axis, as the panel does; two points or free leave them free (1.3.94)', async () => {
+    await plate([
+      { id: 1, kind: 'line', a: [10, 5], b: [20, 5] },
+      { id: 3, kind: 'line', a: [0, -20], b: [0, 20], construction: true },
+    ])
+    const symmetricOn = (copy: number) =>
+      stored().constraints.filter((c) => c.kind === 'symmetric' && [c.p.entity, c.q.entity].includes(copy) && [c.p.entity, c.q.entity].includes(1))
+    const byLine = await run<Made>('reverse.sketch.mirror', { sketch: 'Plate', pieces: [1], axis: { piece: 3 } })
+    expect(symmetricOn(byLine.made![0]).map((c) => c.kind === 'symmetric' && c.about)).toEqual([{ line: 3 }, { line: 3 }])
+    const byAxis = await run<Made>('reverse.sketch.mirror', { sketch: 'Plate', pieces: [1], axis: { sketchAxis: 'u' } })
+    expect(symmetricOn(byAxis.made![0]).map((c) => c.kind === 'symmetric' && c.about)).toEqual(['x', 'x'])
+    const loose = await run<Made>('reverse.sketch.mirror', { sketch: 'Plate', pieces: [1], axis: { through: [[0, 0], [1, 1]] } })
+    expect(symmetricOn(loose.made![0])).toEqual([])
+    const free = await run<Made>('reverse.sketch.mirror', { sketch: 'Plate', pieces: [1], axis: { sketchAxis: 'v' }, free: true })
+    expect(symmetricOn(free.made![0])).toEqual([])
+    // The original's end moved: the tied copies follow it, the free ones stay.
+    await run('reverse.sketch.edit', { sketch: 'Plate', set: { 1: { b: [20, 8] } } })
+    const end = (id: number) => { const e = piece(id); return e.kind === 'line' ? e.b : null }
+    expect(near(end(byLine.made![0])!, [-20, 8], 1e-6)).toBe(true)
+    expect(near(end(byAxis.made![0])!, [20, -8], 1e-6)).toBe(true)
+    expect(near(end(free.made![0])!, [-20, 5], 1e-9)).toBe(true)
+    // Solved as a drag of the piece set, as the panel's is: the mirror line,
+    // free, stays where it was (it tilted under a plain solve before 1.3.94).
+    const line = piece(3)
+    expect(line.kind === 'line' && near(line.a, [0, -20], 1e-9) && near(line.b, [0, 20], 1e-9)).toBe(true)
+  })
+
   it('refuses what makes no sense, changing nothing', async () => {
     await plate([{ id: 1, kind: 'line', a: [10, 5], b: [20, 5] }, { id: 2, kind: 'circle', c: [0, 0], r: 3 }])
     const before = JSON.stringify(stored())

@@ -3,7 +3,7 @@
 // anywhere, or fetched from a link: a project, a flatbed image, the reference
 // while the deviation workspace is comparing against one, else the scan.
 
-import { isImageFile, isStepFile } from '../core/formats'
+import { isIgesFile, isImageFile, isStepFile } from '../core/formats'
 import { useStore } from '../state/store'
 import { useDeviation } from '../state/deviationStore'
 import { useShell } from '../state/shellStore'
@@ -14,15 +14,22 @@ export interface OpenHandlers {
   openNominal: (file: File) => Promise<void>
   openImage: (file: File) => Promise<void>
   openProject: (file: File) => Promise<void>
+  /** File › Import CAD's way in, for a file that is CAD and nothing else (IGES). */
+  importCad?: (file: File) => void
 }
 
 /** Open `file` in the slot its kind and the session's state say it is for. */
-export function openAnyFile(file: File, { openFile, openNominal, openImage, openProject }: OpenHandlers): Promise<void> {
+export function openAnyFile(file: File, { openFile, openNominal, openImage, openProject, importCad }: OpenHandlers): Promise<void> {
   // A project says for itself what it holds and where it goes.
   if (isProjectFile(file.name)) return openProject(file)
   // An image can only ever be a flatbed scan, so it opens the 2D Measure
   // workspace with itself — dropped from anywhere.
   if (isImageFile(file.name)) return openImage(file)
+  // An IGES file holds surfaces and solids: it comes in as CAD bodies.
+  if (isIgesFile(file.name) && importCad) {
+    importCad(file)
+    return Promise.resolve()
+  }
   // While the deviation workspace is measuring against a reference part a
   // file fills whichever slot is still empty, so the two files can simply be
   // dropped one after the other; only once both are there does a drop mean

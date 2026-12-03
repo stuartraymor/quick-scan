@@ -79,7 +79,7 @@ const saved = statSync(file).size
 const stl = statSync(STL).size
 console.log(`sizes: stl ${stl} → project ${saved}`)
 check(saved < stl, 'the archive is smaller than the STL alone')
-check(/Project saved/.test(await page.$eval('.strip', (el) => el.textContent)), 'status says saved')
+check(/Project downloaded — [\d.]+ MB\. Not marked saved/.test(await page.$eval('.strip', (el) => el.textContent)), 'status says downloaded, not saved (1.3.95: a browser download is out of sight)')
 
 // ---- reload and open ----
 await page.reload({ waitUntil: 'networkidle0' })

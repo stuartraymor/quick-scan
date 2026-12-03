@@ -6,6 +6,7 @@
 import { fileNameSchema, invalid } from '../../../src/commands/core/common'
 import { anyObject, arr, bool, bytes, enumOf, int, type JsonSchema, num, obj, oneOf, str, validate } from '../../../src/commands/schema'
 import { decodeWhole } from '../../../src/core/parsers/text'
+import { cadImportName, cadImportText } from '../core/exchange/cadFile'
 import { type Command, CommandError } from '../../../src/plugins/api'
 import { bodyMaker, dependentsOf, type Feature, movedList, type SketchFeature } from '../core/features'
 import { evaluateFor } from '../core/expression'
@@ -1039,7 +1040,12 @@ export const sketchEdit: Command<{ sketch: Ref; add?: Json; remove?: { pieces?: 
     await change((s) => {
       re().editSketch(f.id)
       if (name !== undefined) re().setSketchName(name)
-      if (gonePieces.length + goneConstraints.length + (piecesSet?.pieces.length ?? 0) > 0) re().setSketch(base, piecesSet?.pull)
+      // A piece set is solved as the panel's drag is (1.3.94): the pieces
+      // set held where they were put (their ends pulled, a radius kept), the
+      // rest giving way ring by ring from them, and a mirror line holding
+      // while a mirrored original moves. The rest is the sketch as the set
+      // left it, which is where everything else still stands.
+      if (gonePieces.length + goneConstraints.length + (piecesSet?.pieces.length ?? 0) > 0) re().setSketch(base, piecesSet?.pull, false, piecesSet?.pull.length ? cloneSketch(base).entities : undefined)
       // The part's geometry projected first, so a fit lands on it too.
       const projected = project ? projectDraft(s, project as ProjectIn[], re().features.findIndex((x) => x.id === f.id), f.id) : undefined
       const fit = prepared ? fitDraftShared(prepared) : undefined
@@ -1150,17 +1156,22 @@ const roundsSchema = arr(
 
 export const importStep: Command<{ bytes: Uint8Array; name: string; detail?: Detail }> = {
   name: 'import.step',
-  title: 'Import a STEP file',
+  title: 'Import a STEP or IGES file',
   description:
-    'Bring a STEP file in as bodies of their own, as the panel’s Import STEP does: a body for every solid in the file, in the frame the file was drawn in, named after its part where the file names it — a bought-in part, a mating part, the CAD model to check the scan against. An Import feature at the rollback bar, saved with the project. Put the bodies in place with reverse.feature.add { kind: "moveBody", bodies, translate, rotate } — copy: true moves a copy. Returns the feature and the bodies made. One undo step.',
-  input: obj({ bytes: bytes('The STEP file’s contents.'), name: fileNameSchema('"motor.step"'), detail: detailIn }, ['bytes', 'name']),
+    'Bring a STEP or an IGES file in as bodies of their own, as File › Import CAD does: a body for every solid in the file (an IGES file’s faces are sewn into bodies first, since the format keeps each face on its own), in the frame the file was drawn in, named after its part where the file names it — a bought-in part, a mating part, the CAD model to check the scan against. An Import feature at the rollback bar, saved with the project. Put the bodies in place with reverse.feature.add { kind: "moveBody", bodies, translate, rotate } — copy: true moves a copy. Returns the feature and the bodies made. One undo step.',
+  input: obj({ bytes: bytes('The STEP or IGES file’s contents.'), name: fileNameSchema('"motor.step"'), detail: detailIn }, ['bytes', 'name']),
   label: ({ name }) => `import ${name}`,
   run: async ({ bytes: data, name, detail = 'brief' }) => {
-    const text = decodeWhole(data, name, 'Export the part with less in it.')
-    if (!/^\s*ISO-10303-21\s*;/.test(text.slice(0, 256))) invalid(`${name} is not a STEP file — it does not begin as one (ISO-10303-21).`)
+    const raw = decodeWhole(data, name, 'Export the part with less in it.')
+    let text = ''
+    try {
+      text = cadImportText(name, raw).text
+    } catch (e) {
+      invalid(e instanceof Error ? e.message : String(e))
+    }
     const before = bodyRows(reverseSession())
     const id = await change(() => {
-      re().startFeature('import', { file: re().addStepFile(name, text), name: name.replace(/\.(step|stp)$/i, '') })
+      re().startFeature('import', { file: re().addStepFile(name, text), name: cadImportName(name) })
       const made = re().commitFeature()
       if (made === null) throw new CommandError('failed', `${name} could not be imported.`)
       return made

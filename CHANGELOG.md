@@ -1,3 +1,121 @@
+## Quick Scan 1.3.97 | A tube of surfaces comes back from IGES as a surface, and STEP files name Quick Scan
+
+Found by driving the installed 1.3.96: its own IGES file, imported again, lost a surface on the way back out.
+
+- **A surface made of several faces that does not close stays a surface when it comes in from IGES.** A sheet swept from a closed profile is a tube of four faces, open at both ends. From an IGES file it came in as a solid that was not closed, with a volume, and listed under Solids. Export Model then wrote neither a solid nor a surface for it. It now comes in as the surface it is, as it does from STEP.
+- **Export Model says so when it leaves a body out.** A visible body that is neither a closed solid nor a surface is not written. The status line now says how many were left out.
+- **A STEP file from Export Model names Quick Scan** as the model, the file, its author and the system it came from. The header said "Open CASCADE" in all four. QUICKSURFACE names itself the same way. The processor that wrote the file is still named.
+
+## Quick Scan 1.3.96 | Import, Export and Save checked against QUICKSURFACE: Export Model, IGES both ways, and files other programs open
+
+From the import and export audit. Every format was written by both programs from the same parts, then opened again in Quick Scan, QUICKSURFACE, Rhino and Blender.
+
+- **File › Export Model is QUICKSURFACE's window.** One box with the file name, the types in QUICKSURFACE's order (STEP AP242, STEP AP214, STEP AP203, IGES, IGS, STL Binary, DXF for sketches, freeform surfaces as quads, scan or sketch points as ASC) and Map Z to Y Axis. It writes the visible solids and surfaces and never the scan, as QUICKSURFACE does. Fitted planes, cylinders, cones, spheres and tori go out with them. STL asks for its tolerance first (0.01 mm, QUICKSURFACE's own). The CAD ribbon's Export opens the same window.
+- **IGES comes in and goes out.** Import CAD, Open, drag and drop and the AI's import read `.iges` and `.igs` as CAD bodies. Export Model writes them as trimmed surfaces, with the visible sketches' curves and the fitted lines beside them, as QUICKSURFACE's IGES has them. An IGES import is kept inside the project, so the project opens again without the file.
+- **STEP is written as AP203, AP214 or AP242,** each body a part under its own name. The surfaces stay exact CAD geometry; nothing is turned into triangles.
+- **A DXF from Quick Scan opens in other programs.** The R14 file was a header and its curves only, and Rhino refused it. It is now a whole drawing, from Export Model and from Edit Sketch's own export. The R12 file is as before.
+- **Export Scan Data writes PLY and OBJ** beside STL and 3MF, each vertex once. It writes the whole scan, with the triangles Hide Selected or Isolate have hidden. The scan's right-click menu in Objects offers Binary STL and PLY.
+- **ASC and XYZ point clouds open,** with blanks, commas or semicolons between the numbers, and decimal commas. Export Model's ASC writes `x,y,z` lines, the scan's points and then the sketches', as QUICKSURFACE does.
+- **A PLY's colours are read,** binary or text.
+- **A project with many texture maps saves.** A project could hold 16 files, and a textured scan with several maps could not be saved. It can hold 128.
+- **A CAD model saved by a newer Quick Scan is refused with a message** that says to update, instead of being opened as far as this version understands it.
+
+Not written, and why: Parasolid and QUICKSURFACE's own Nurbs and Script files are proprietary formats, and AP214 CD is the committee draft that AP214 International Standard replaced. IGES does not say whether faces are a solid; Quick Scan sews them on import. QUICKSURFACE's own IGES import leaves out cones and tori, from its own files too, and faces that are part of a sphere, so STEP is the way into QUICKSURFACE.
+
+## Quick Scan 1.3.95 | Saved means on disk: Save reads the file back and keeps the one it replaces
+
+From the persistence audit (roadmap 13): a save could say "saved" when nothing had reached the disk.
+
+- **Save reads the project back from the disk before it says saved,** and keeps the file it replaces beside it as `<name>.scanruler.bak` (rename it to `.scanruler` to open it). The status line says so: "Project saved — 3.2 MB, read back and checked. The version before is kept as part.scanruler.bak." A file that does not read back as written is an error, and the session stays unsaved.
+- **A save in the browser is a download, and now says so.** Where the browser puts the file is out of Quick Scan's sight, so the top bar reads "Downloaded, not confirmed saved" instead of "No unsaved changes", and the local checkpoint is kept. You are not asked again before leaving the page.
+- **A save by the AI counts only once the file is written.** The ScanRuler server writes the file, reads it back and tells the page (new `project.saved`). Only then does the session count as saved. A file that does not match what the page handed over leaves it unsaved, with a warning in the answer.
+
+## Quick Scan 1.3.94 | Undo in a 2D Sketch puts the selection back, and the AI's mirrored copies stay mirror images
+
+QUICKSURFACE parity and the AI's sketch tools, from the open list.
+
+- **Undo in a 2D Sketch puts back what was selected before the step,** as QUICKSURFACE's Ctrl+Z does. Undoing a Mirror brings back the pieces and the line it was made from, selected; undoing a Delete brings back the deleted pieces, selected. It let go of the selection before. Redo puts back what was selected when the step was undone.
+- **The AI's Mirror keeps its copies tied to their originals,** as the panel's Mirror does. About a line of the sketch or one of the sheet's axes, each copy is held by Symmetric relations, so it follows when its original changes. Before, the copies were loose and stayed where they were made. Mirrored about two points, there is no line to hold them to, so they stay free, as does a mirror with the new `free` option.
+- **The AI's Edit sketch moves a piece as the panel's drag does.** The pieces round it give way from the nearest outward, and a mirror line stays where it is while a mirrored original moves. Before, a free mirror line tilted.
+
+## Quick Scan 1.3.93 | Menus at the foot of a panel stay open, and the AI edge count is the image's
+
+Found by the application audit.
+
+- **A drop-down menu at the foot of a scrolled panel opens and stays open.** Mesh Tools' Export ▾ (and any menu laid out at the bottom of a panel that is scrolled) closed the moment it opened: showing the list scrolled the panel to make room, and a menu closes on any scroll. A scroll in the first two frames after a menu opens is now taken as the opening's own; a scroll after that still closes the menu, as before.
+- **The AI's Detect edges answers with the image's edge count.** The command waited for the 2D sheet's edge display to change and then reported whatever the sheet showed. If a section was put on the sheet while the image was being searched, it answered with the section's chain count (1 instead of 162 in the test). It now answers with what its own detection found, or with the newer detection that took its place. The sensitivity slider still detects once per change.
+## Quick Scan 1.3.92 | Settings opens where asked, its number boxes take what is typed, and a sketch holds the view against Ctrl/Alt + arrow
+
+Found by the application audit.
+
+- **Settings › Mouse controls opens the Navigation page,** where the mouse controls are. It opened whichever page Settings was last left on. Options still opens the page last shown, and AI settings its own.
+- **The number boxes in Settings take a value typed over a cleared box.** Ctrl + arrow and Alt + arrow steps, the save warning minutes and the AI port wrote every keystroke: cleared, a box jumped straight back to its default, so the value typed next was added on to that default, and the AI port changed at every digit (with the AI connection on, the connection was restarted each time). They now take the value on Enter or on leaving the box; left empty, nothing changes. A step typed out of range is kept to 1–180°, as the box says, rather than put back to 10°.
+- **Ctrl + arrow and Alt + arrow no longer turn the 3D view during a 2D Sketch.** The sketch's sheet holds the view, as it already did for the view keys; turning the camera turned the part out from under the sheet. Outside a sketch they turn the view as before.
+
+## Quick Scan 1.3.91 | The 2D Sketch rests when nothing moves
+
+Found by the application audit; measured before and after.
+
+- **The 2D Sketch no longer works on every frame while nothing moves.** The quick tools beside a selection, and the previews of Project, Duplicate/Offset, Slot, Middle line, Trim and Tangent arc, redid all their work on every screen frame for as long as they were shown, even with the sheet and the pointer still. With 2,000 pieces selected that was about 30–35 ms of work a second, idle (script time 42–47 ms/s against 12–13 with nothing selected). They now draw only when the sheet moves, what they show changes, or the pointer does: the same selection idles at 12–13 ms/s. They land exactly where they did.
+- **Mesh Tools lets go of solids that are gone.** The Boolean and Trim tools keep each solid on offer meshed, so drawing it and cutting with it do not mesh it again. A deleted body's or element's mesh stayed for the whole session; it is now let go when the next solid is meshed.
+
+## Quick Scan 1.3.90 | Parameters are saved before any feature, and View › Hide scan works in CAD
+
+Found by the application audit.
+
+- **Parameters are saved even when the part has no features yet.** The Parameters table is there from the start, but a part with no feature was not written to the project at all. Parameters typed in before drawing anything, or kept after deleting every feature, were lost on Save, although Save said the project was saved; the recovery checkpoint lost them too. With no scan open, Save refused with "nothing to save". They are now saved and opened like any other part of the project.
+- **Feature numbers carry on after every feature is deleted.** The counter went back to 1 when such a project was reopened, so new features took the numbers of deleted ones, and a note left on a deleted body could appear on a new, unrelated one.
+- **Turning Overlaps on or off is one undo step.** It was meant to be one, but no step was made, so Ctrl+Z after it undid the step before.
+- **View › Show scan and Hide scan now work in the CAD and Mesh Tools workspaces, and Transparent/Opaque in CAD.** They did nothing there, because those workspaces show (and CAD ghosts) the scan their own way, through the Scan key under the view. Worse, the scan then vanished later, in another workspace. The keys now work the same switch as the Scan key, and are greyed out when it is (in CAD, until there is something besides the scan to look at).
+
+## Quick Scan 1.3.89 | The wheel settings reach every view, and Help dialogs keep their keys
+
+Found by an audit of how buttons, keys and settings are wired.
+
+- **Reverse zoom direction now works.** Under the default navigation schemes (CNC Kitchen, QUICKSURFACE and most others) the setting did nothing, in the 3D view and on the 2D sheets: the wheel kept zooming out on scroll up whether it was ticked or not. It worked only under Fusion, Inventor, NX and SolidWorks. Ticked, it now turns the wheel round under every scheme. Unticked, the wheel works as before.
+- **Mouse wheel sensitivity now reaches the 2D sheets.** 2D Sketch and 2D Measure zoomed at full speed whatever the setting. They now follow it, as the 3D view did.
+- **Escape closes Shortcuts, System Log, Change log and About.** Before, Escape left the dialog open and went to the work behind it, which could clear a sketch selection or stand down a fit. Other keys pressed with one of these dialogs open, such as P or a view key, no longer act on the work behind it either.
+- Checked: the 2D Sketch modify tests' one known failure (an arc-to-line Auto Fillet sweep) was the test's mistake, not Quick Scan's. The brushed arc and line crossed at a point on both pieces, and Corner Trim cut both painted tails there, as it should. The test now accepts that crossing.
+
+## Quick Scan 1.3.88 | A mirrored spline stays a mirror image
+
+These were checked in QUICKSURFACE on 2 December 2026.
+
+- **A mirrored spline is now tied to its original, point by point.** In QUICKSURFACE, a Freeform Curve copied with Mirror carries the ")(" Symmetric glyph, and moving the original's ends or points moves the copy's to match. Quick Scan now does the same: each end and each point of the copy is tied to the original's with Symmetric about the construction line, and every point of a closed spline. Until now, mirrored splines were left untied.
+  - Relations the spline shares, such as a join or a Tangent to a line, are copied with it. The ends' directions are not tied, so a copied Tangent still holds.
+- **Checked: an arc's copy keeps its original's radius.** In QUICKSURFACE, changing the original's R moves the copy to match. Quick Scan already ties an arc's copy at both ends and the centre, so it does the same.
+
+## Quick Scan 1.3.87 | Accepting a mirror leaves the view where it is
+
+- **The view no longer jumps when you accept a mirror.** In 1.3.86, accepting a mirror whose copies reached past the rest of the sketch zoomed and panned the view to fit them. QUICKSURFACE leaves the view alone, and so does Quick Scan now.
+  - The cause was not Mirror. It affected any edit that made the sketch bigger, such as drawing a line past the edge, on any sketch made with 2D Sketch, with or without a scan, since those keep their reference points (the section). Each edit copied the reference points, Quick Scan read the copy as a new section, and the view flew to fit it.
+  - Each edit now keeps the reference points as they are. This also saves re-reading them on every edit, which matters on a dense section.
+  - The view still flies when a new section comes in or the reference points change, for example after Clear.
+
+## Quick Scan 1.3.86 | Mirror Entities works like QUICKSURFACE, and opens without a selection
+
+These were checked in QUICKSURFACE on 2 December 2026.
+
+- **Select the pieces with one construction line, then press Mirror (M): they mirror at once.** This is QUICKSURFACE's way, and it now works with every kind of selection: pieces chosen by click, Ctrl+click or a box.
+  - The pieces mirror about the whole straight line the construction line lies on. They can be anywhere, past its ends or far from it.
+  - Construction lines are never copied. Only the construction line you selected is used; other construction lines stay as they are.
+- **Each copy stays a mirror image of its original.** Every copy is tied to its original with Symmetric relations about the construction line, drawn with the ")(" glyph. Drag an original, or change its dimension, and its copy follows. Drag the construction line and both sides move together.
+  - Joins and relations among the pieces are copied. Dimensions are not, as in QUICKSURFACE: change the original's.
+  - A point where a piece touches the line is shared with its copy and kept on the line, so a half profile drawn up to the line mirrors into one closed profile that stays symmetric.
+  - A circle's copy is tied by its centre, as in QUICKSURFACE. A piece that is already its own mirror image (a circle centred on the line, say) is not copied again.
+- **Dragging an original leaves the construction line where it is.** QUICKSURFACE lets the line itself shift and tilt as you drag. Quick Scan keeps the line still, so a short line far from its pieces doesn't swing the copies off.
+- **Mirror opens even with nothing selected.** QUICKSURFACE refuses unless the pieces and exactly one construction line are selected. Quick Scan opens Mirror mode instead:
+  - Pick the pieces as in Modify: click, Ctrl+click to add or remove, or drag a box. With Ctrl or Shift held, a box adds to what is already picked.
+  - Click a construction line to mirror about. Clicking another one replaces it. Clicking the same one again lets it go. A box never picks construction lines as pieces.
+  - The sketch axes and plane traces can also be picked. Ordinary lines are not mirror lines.
+  - Hover a line to preview the copies it would make, dashed. Enter or Accept adds them in one undo step; Esc or Cancel adds nothing.
+- **After a mirror, nothing stays selected**, as in QUICKSURFACE. One Ctrl+Z removes the whole mirror.
+- Mirrored profiles save, reopen and extrude like any others. The Symmetric links are saved with the sketch.
+
+## Quick Scan 1.3.85 | The plumb guide shows over the line you drag
+
+- **The dashed guide now reads while you drag.** When a dragged line snaps level or upright, its dashed guide lies right along it. In 1.3.84 the guide was drawn under the highlighted line, so it was hard to see. Both guides, this one and the run-on of a level or upright line, are now drawn on top. They are white dashes, as QUICKSURFACE draws them, with a thin dark edge so they also show on the pale highlighted line.
+
 ## Quick Scan 1.3.84 | Select a point and fix it, and dashed guides while you drag
 
 These were checked in QUICKSURFACE on 1 December 2026.

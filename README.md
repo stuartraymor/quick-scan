@@ -28,8 +28,8 @@
 
 ## What it is
 
-Quick Scan opens a 3D scan (STL, OBJ, PLY, 3MF), lets you align it, fit
-geometric primitives to it, measure between them, compare it with a CAD
+Quick Scan opens a 3D scan (STL, OBJ, PLY, 3MF, or ASC / XYZ points), lets you
+align it, fit geometric primitives to it, measure between them, compare it with a CAD
 reference and then build a clean parametric model on top of it. Everything
 runs on your own computer. Your files are not uploaded anywhere unless you
 deliberately connect an AI agent.
@@ -44,8 +44,10 @@ familiar if you have used other scan-to-CAD software.
 
 ## Features
 
-- **Import and export** scans and meshes, save and reopen `.scanruler`
-  project files, export bodies as STEP.
+- **Import and export** scans and meshes (STL, PLY, OBJ, 3MF), save and reopen
+  `.scanruler` project files, import CAD as STEP or IGES, and export the model
+  you built as STEP (AP203, AP214, AP242), IGES, STL, DXF (sketches), OBJ
+  (freeform quads) or ASC (points). The scan is never written into a CAD file.
 - **Primitive fitting.** Click a feature and get a best-fit plane, cylinder,
   cone, sphere, torus or circle with its form error. Construct points, lines
   and planes from the fits.

@@ -91,11 +91,15 @@ async function connect(hello) {
       if (name === 'guide.read') throw { code: 'stale_page', message: STALE }
       if (name === 'project.load') return { project: input.name }
       if (name === 'project.save') return { file: { name: 'joycon.scanruler', mimeType: 'application/octet-stream', bytes: new Uint8Array([1, 2, 3]) } }
+      if (name === 'project.saved' && confirming) return confirming(input)
       throw { code: 'unknown_command', message: name }
     },
   })
   return next
 }
+
+// What the page answers project.saved with; null: a page without it.
+let confirming = null
 
 const call = async (name, args = {}) => {
   const r = await client.callTool({ name, arguments: args })
@@ -179,8 +183,21 @@ test('a page that came back empty is told on the next answer — when it reloade
   // refusal too — after its message — with the project saved since.
   page = await connect({ pageId: 'page-c', since: '2026-10-24T14:10:00.000Z' })
   assert.equal((await call('demo_points', { n: 1 })).json.pageReloaded, undefined)
+  // 1.3.95: the file is read back and its hash said to the page; saved: true
+  // when the page takes it, a warning when it is not the project handed over.
+  confirming = ({ sha256 }) => ({ saved: sha256 === '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81', unsaved: false })
+  const taken = await call('project_save', { path: join(dir, 'joycon-r3.scanruler') })
+  assert.equal(taken.json.saved, true, taken.text)
+  confirming = () => ({ saved: false, unsaved: true })
+  const other = await call('project_save', { path: join(dir, 'joycon-r4.scanruler') })
+  assert.equal(other.json.saved, undefined)
+  assert.match(other.json.warning, /not the project the page handed over, so the page still counts the session as unsaved/)
+  confirming = null
   const saved = await call('project_save', { path: join(dir, 'joycon-r2.scanruler') })
   assert.equal(saved.error, false, saved.text)
+  // A page without project.saved (before 1.3.95) took itself as saved: no word of it.
+  assert.equal(saved.json.saved, undefined)
+  assert.equal(saved.json.warning, undefined)
   await call('demo_change', { n: 1 })
   page = await connect({ pageId: 'page-d', since: '2026-10-24T14:20:00.000Z' })
   for (let i = 0; i < 50; i++) await new Promise((r) => setTimeout(r, 10))

@@ -67,7 +67,7 @@ export interface ExplorerScanActions {
   defaultColor?: () => void
   seeThrough?: { on: boolean; set: (on: boolean) => void }
   mesh?: { on: boolean; set: (on: boolean) => void }
-  exportMesh?: () => void
+  exportMesh?: (format: 'stl' | 'ply') => void
   properties?: () => PropertyRow[]
 }
 
@@ -481,7 +481,8 @@ export function ObjectExplorer({ pluginObjects, pluginHistoryEntries = [], plugi
     !cloud && scanActions?.seeThrough && { label: 'Transparent', testId: 'explorer-scan-transparent', checked: scanActions.seeThrough.on, ...off('display'), onSelect: () => scanActions.seeThrough!.set(!scanActions.seeThrough!.on) },
     'separator',
     ...historyItems('scan', location),
-    !cloud && scanActions?.exportMesh && { label: 'Export ...', testId: 'explorer-scan-export', ...off('annotate'), onSelect: () => { if (!refuses('annotate')) scanActions.exportMesh!() } },
+    !cloud && scanActions?.exportMesh && { label: 'Export Binary STL ...', testId: 'explorer-scan-export', ...off('annotate'), onSelect: () => { if (!refuses('annotate')) scanActions.exportMesh!('stl') } },
+    !cloud && scanActions?.exportMesh && { label: 'Export PLY ...', testId: 'explorer-scan-export-ply', ...off('annotate'), onSelect: () => { if (!refuses('annotate')) scanActions.exportMesh!('ply') } },
     scanActions?.properties && { label: 'Properties ...', testId: 'explorer-scan-properties', onSelect: () => setProperties({ title: fileName ?? 'Scan', rows: scanActions.properties!() }) },
   ]
   const groupItems = (label: string, group: 'element' | 'section', ids: number[]): ExplorerMenuItem[] => {

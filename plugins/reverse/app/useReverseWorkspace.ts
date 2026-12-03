@@ -81,6 +81,8 @@ import { sketchPalette } from '../viewer/sketchPalette'
 import { saveFile } from '../../../src/app/exports'
 import { onScan } from '../../../src/app/scanEvents'
 import { createReverseSession, installReverseSession, meshDiagonal, stepFilesFor } from './reSession'
+import { buildModelExport } from './modelExport'
+import type { ModelExportRequest } from '../../../src/core/exportModel'
 import { offerSolids } from '../../../src/app/solids'
 import { usePlacePick } from '../state/placePickStore'
 import { usePlaneEyes } from '../state/rePlaneEyes'
@@ -1969,6 +1971,8 @@ export function useReverseWorkspace({
     projectablesOf,
     regionPainted,
     exportStep,
+    /** File › Export Model: the model written in the format asked for. */
+    exportModel: (request: ModelExportRequest) => buildModelExport(session, request),
     compareReference,
   }
 }

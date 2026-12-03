@@ -133,7 +133,10 @@ else {
     win.webContents.session.on('will-download', (event, item) => {
       if (smoke) item.setSavePath(path.join(app.getPath('userData'), 'desktop-smoke.scanruler'));
       else {
-        item.setSaveDialogOptions({ title: 'Save Quick Scan file', defaultPath: path.join(app.getPath('downloads'), item.getFilename()) });
+        // The file's own type is the one the dialog offers, with All files
+        // beside it: an export keeps the extension it was built under.
+        const ext = path.extname(item.getFilename()).slice(1).toLowerCase();
+        item.setSaveDialogOptions({ title: 'Save Quick Scan file', defaultPath: path.join(app.getPath('downloads'), item.getFilename()), ...(/^[a-z0-9]{1,10}$/.test(ext) ? { filters: [{ name: `${ext.toUpperCase()} file`, extensions: [ext] }, { name: 'All files', extensions: ['*'] }] } : {}) });
         item.once('done', (e, state) => { if (state === 'completed') { recents.remember(recentFile(), item.getSavePath()); win?.webContents.send('files:changed'); } });
       }
     });
@@ -141,6 +144,7 @@ else {
     if (smoke) {
       const oldSave = path.join(app.getPath('userData'), 'desktop-smoke.scanruler');
       if (fs.existsSync(oldSave)) fs.unlinkSync(oldSave);
+      if (fs.existsSync(`${oldSave}.bak`)) fs.unlinkSync(`${oldSave}.bak`);
       const errors = [];
       win.webContents.on('console-message', (event, details) => { if (details.level === 'error') errors.push(details.message); });
       try {
@@ -161,6 +165,15 @@ else {
         if (!fs.existsSync(saved) || fs.statSync(saved).size === 0) throw Error('Project was not saved');
         result.saved = saved;
         const bytes = Array.from(fs.readFileSync(saved));
+        // 1.3.95: a Save over the file keeps the one before as .bak, and the
+        // status says the new one was read back.
+        const status = () => win.webContents.executeJavaScript(`document.querySelector('.strip')?.textContent ?? ''`);
+        for (let i=0; i<80 && !/Project saved/.test(await status()); i++) await new Promise(r=>setTimeout(r,250));
+        result.firstSaveStatus = await status();
+        await win.webContents.executeJavaScript(`document.querySelector('[data-test="save-project"]').click()`);
+        for (let i=0; i<80 && !/kept as/.test(await status()); i++) await new Promise(r=>setTimeout(r,250));
+        result.secondSaveStatus = await status();
+        result.backupKeepsFirst = fs.existsSync(`${saved}.bak`) && Buffer.compare(fs.readFileSync(`${saved}.bak`), Buffer.from(bytes)) === 0;
         await win.reload();
         await new Promise(resolve => win.webContents.once('did-finish-load', resolve));
         result.reopened = await win.webContents.executeJavaScript(`(async () => {
@@ -252,10 +265,10 @@ function wireFiles() {
         if (selected.canceled || !selected.filePath) return { canceled: true };
         file = path.extname(selected.filePath) ? selected.filePath : `${selected.filePath}.scanruler`;
       }
-      await recents.writeProject(file, bytes);
+      const { backup } = await recents.writeProject(file, bytes);
       recents.remember(recentFile(), file);
       win.webContents.send('files:changed');
-      return { canceled: false, name: path.basename(file), token: targetToken(file) };
+      return { canceled: false, name: path.basename(file), token: targetToken(file), backup: backup ? path.basename(backup) : null };
     } finally { saving = false; }
   });
   ipcMain.handle('files:recent', event => (ours(event) ? recents.describe(recentFile()) : []));

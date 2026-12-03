@@ -199,6 +199,13 @@ export function useGlobalShortcuts({
       // QUICKSURFACE's view keys: Ctrl + arrow turns the view by the step in
       // Settings, Alt + left / right rolls it about the view direction.
       if (ARROW_STEPS[e.key] && (e.ctrlKey || e.altKey) && !(e.ctrlKey && e.altKey) && !e.metaKey && !e.shiftKey && !e.defaultPrevented && useShell.getState().workspace !== 'flat') {
+        // A sketch's sheet holds the view, as for the bare view keys above:
+        // turning the camera would turn the part out from under it (1.3.92).
+        // The key is still taken, so Alt + left is not the browser's Back.
+        if (plugins().some((p) => p.keyboard?.holdsViewKeys?.())) {
+          e.preventDefault()
+          return
+        }
         const p = usePrefs.getState()
         const k = e.key
         if (e.ctrlKey) viewTurn?.(k === 'ArrowUp' ? 'up' : k === 'ArrowDown' ? 'down' : k === 'ArrowLeft' ? 'left' : 'right', p.arrowRotateDeg)

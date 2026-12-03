@@ -71,22 +71,23 @@ async function onSketch(ref: Ref, detail: Detail, op: (sketch: Sketch, name: str
 
 // ------------------------------------------------------------------ mirror
 
-export const sketchMirror: Command<{ sketch: Ref; pieces: number[]; axis: Json; detail?: Detail }> = {
+export const sketchMirror: Command<{ sketch: Ref; pieces: number[]; axis: Json; free?: boolean; detail?: Detail }> = {
   name: 'mirror',
   title: 'Mirror sketch pieces',
   description:
-    'Copies of pieces reflected about a line, as the panel’s Mirror does: their exact definitions reflected (ends, centres, spline points, arc sweeps, end directions), the originals unchanged, nothing joined to the line. axis: { piece } a line of the sketch (construction or not), { through: [[u, v], [u, v]] } two points, or { sketchAxis: "u" | "v" } the sheet’s own axes through its origin. Returns the copies’ ids (made), in the order given. One undo step.',
+    'Copies of pieces reflected about a line, as the panel’s Mirror does: their exact definitions reflected (ends, centres, spline points, arc sweeps, end directions), the originals unchanged, nothing joined to the line. axis: { piece } a line of the sketch (construction or not), { through: [[u, v], [u, v]] } two points, or { sketchAxis: "u" | "v" } the sheet’s own axes through its origin. About a piece or a sheet axis each copy is held to its original by Symmetric relations about it, as the panel’s are (a line by its ends, an arc by its ends and centre, a circle or point by its centre, a spline point by point), so it follows the original when that changes; free: true leaves the copies free. Through two points there is no line to hold them to: they are free. Returns the copies’ ids (made), in the order given. One undo step.',
   input: obj(
     {
       sketch: featureRef('sketch'),
       pieces: piecesIn('The pieces to mirror.'),
       axis: obj({ piece: int('A line of the sketch.'), through: arr(vec2(''), 'Two points on the mirror line.', { minItems: 2, maxItems: 2 }), sketchAxis: enumOf(['u', 'v'] as const, 'The sheet’s u axis (v = 0) or v axis (u = 0).') }, [], 'The mirror line: exactly one of piece, through, sketchAxis.'),
+      free: bool('Leave the copies free of their originals (false by default: held by Symmetric relations about a piece or sheet axis).'),
       detail: detailIn,
     },
     ['sketch', 'pieces', 'axis'],
   ),
   label: ({ pieces }) => `mirror ${pieces.length} sketch piece${pieces.length === 1 ? '' : 's'}`,
-  run: ({ sketch, pieces, axis, detail = 'brief' }) =>
+  run: ({ sketch, pieces, axis, free = false, detail = 'brief' }) =>
     onSketch(sketch, detail, (sk, name) => {
       piecesOf(sk, name, pieces)
       const given = ['piece', 'through', 'sketchAxis'].filter((k) => axis[k] !== undefined)
@@ -96,11 +97,12 @@ export const sketchMirror: Command<{ sketch: Ref; pieces: number[]; axis: Json; 
         const e = piecesOf(sk, name, [axis.piece as number])[0]
         if (e.kind !== 'line') invalid(`axis.piece: ${e.id} is a ${e.kind}, not a line.`)
         if (pieces.includes(e.id)) invalid('axis.piece: the mirror line is one of the pieces being mirrored.')
-        line = { a: e.a, b: e.b }
+        line = { a: e.a, b: e.b, ...(free ? {} : { about: { line: e.id } }) }
       } else if (axis.through !== undefined) {
         const [a, b] = axis.through as Vec2[]
         line = { a, b }
-      } else line = axis.sketchAxis === 'u' ? { a: [0, 0], b: [1, 0] } : { a: [0, 0], b: [0, 1] }
+      } else line = // the panel's sheet axes: X is u (v = 0), Y is v (u = 0)
+        axis.sketchAxis === 'u' ? { a: [0, 0], b: [1, 0], ...(free ? {} : { about: 'x' as const }) } : { a: [0, 0], b: [0, 1], ...(free ? {} : { about: 'y' as const }) }
       const r = done(mirrorAbout(sk, pieces, line), 'mirror')
       return { sketch: r.sketch, extra: { made: r.ids } }
     }),

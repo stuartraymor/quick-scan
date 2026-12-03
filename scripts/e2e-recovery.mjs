@@ -67,7 +67,22 @@ try {
   }, {}, restoredId)
   check(true, 'a restored checkpoint is not kept to be offered again')
 
+  // 1.3.95: a browser download (here one that goes nowhere: the link's click
+  // does nothing) is out of Quick Scan's sight. It is not asked about again,
+  // but it is not saved, and the checkpoint stays.
   await page.evaluate(() => { HTMLAnchorElement.prototype.click = function () {} })
+  await page.click('[data-test="save-project"]')
+  await waitStatus('Downloaded, not confirmed saved')
+  check(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), 'a browser download clears the leave-page warning')
+  await new Promise((resolve) => setTimeout(resolve, 2500))
+  check(await page.evaluate(async () => {
+    const { RecoveryStorage } = await import('/src/app/recoveryStorage.ts')
+    const db = new RecoveryStorage()
+    try { return (await db.list()).length === 1 } finally { db.close() }
+  }), 'a browser download keeps the local checkpoint')
+  // A save the desktop's writer confirms on disk (a stand-in for it here,
+  // kept for the rest of the run) is saved, and lets the checkpoint go.
+  await page.evaluate(() => { window.quickScanFiles = { saveProject: async (name) => ({ canceled: false, name, token: 'e2e-writer', backup: null }), recent: async () => [], clear: async () => [], open: async () => { throw new Error('none') }, onChanged: () => () => {}, remember: async () => [] } })
   await page.click('[data-test="save-project"]')
   await waitStatus('No unsaved changes')
   check(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), 'successful Save Project clears the leave-page warning')

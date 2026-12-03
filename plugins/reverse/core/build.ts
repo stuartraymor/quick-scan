@@ -32,6 +32,7 @@ import type { NominalSurface } from '../../../src/core/deviation/surface'
 import { emptyHit } from '../../../src/core/deviation/surface'
 import { computeVertexNormals } from '../../../src/core/geometry/normals'
 import { roundSurface } from './roundSurface'
+import { IGES_SEW_MM, isIgesImport } from './exchange/igesToStep'
 import { extractedSurface } from './extractedSurface'
 import { mutualTrim, previewTrimPiece, trimSheetPieces } from './mutualTrim'
 import type { Vec3 } from '../../../src/core/types'
@@ -40,7 +41,7 @@ import { boxOnSheet, frameKey, sketchFrameOn } from '../../../src/core/section/f
 import { bodyMaker, farReach, frameMap, ISLAND_IDS, islandId, liftPoint, liftRegions, loftProfile, moveProfiles, profileMiddle, profilesMeetAxis, profileSpan, routeSweepGeometry, sketchPieces, sweepPath, type BuildStep, type VariableEdge, type FaceProfile, type PlaneGeometry, type TrimPrimitive } from './features'
 import { grazingJoinsWords, lostPickWords, mendNearTangent, mendPoles, mendWords, type NearTangentJoin, openEndsWords, poleWords, profileAcrossAxis } from './profiles'
 import { foldWords, loftFoldRefusal, sectionsNormal } from './loftFold'
-import { composeHistory, rectangleLoop, type FaceHistory, type KernelMesh, type LoopPiece, type ReKernel, type Shape, type StepCheck, type StepLabel, type StepMend, type StepPart, type Tracked } from './kernel'
+import { composeHistory, rectangleLoop, type FaceHistory, type KernelMesh, type LoopPiece, type ReKernel, type Shape, type StepCheck, type StepExtra, type StepLabel, type StepMend, type StepPart, type StepSchema, type Tracked } from './kernel'
 import { mergeMeshes, movedMesh } from './move'
 import { cloneSketch, type ProjectionSource, type Sketch } from './sketch'
 import { datumTraces } from './datums'
@@ -1220,7 +1221,14 @@ export class Builder {
     if (read) return read
     const text = this.stepFiles.get(step.file)
     if (text === undefined) throw new Error('The STEP file of this import is not here — open it again, or import it again.')
-    const parts = this.kernel.readStepParts(text)
+    let parts = this.kernel.readStepParts(text)
+    // An IGES file's faces say nothing of how they join: sewn into bodies,
+    // each a part of its own.
+    if (isIgesImport(text)) parts = parts.flatMap((part) => {
+      const bodies = this.kernel.sewnBodies(part.shape, IGES_SEW_MM)
+      this.kernel.release(part.shape)
+      return bodies.map((shape) => ({ shape, ...(part.name ? { name: part.name } : {}) }))
+    })
     if (step.simplifyPolygonBoundaries) for (const part of parts) {
       const polygon = this.kernel.simplifyImportedPolygon(part.shape)
       if (polygon !== null) {
@@ -5484,18 +5492,69 @@ export class Builder {
   /** The same, and what was mended in it: a part that read back open by
    *  hairs, its curves made to end on their corners
    *  (ReKernel.exportStepMended). */
-  exportStepMended(ids: readonly number[], labels?: readonly StepLabel[]): { text: string; mended: StepMend[]; check?: StepCheck } {
-    const kept = this.stepBodies(ids, labels)
+  exportStepMended(ids: readonly number[], labels?: readonly StepLabel[], schema?: StepSchema, matrix?: readonly number[], extras?: readonly StepExtra[]): { text: string; mended: StepMend[]; check?: StepCheck } {
+    // `extras` — geometry that is no body of the build, each a STEP file of
+    // its own — is written after the bodies, a part under its name: read
+    // here, and let go once the file is out.
+    const extra = this.extraBodies(extras)
+    const kept = [...this.stepBodies(ids, labels), ...extra]
     const bodies = kept.map((x) => x.body)
-    return this.withStepShapes(bodies, shapes => {
+    try {
+      return this.withStepShapes(bodies, placed => {
+        // `matrix` — row-major 3 × 4 — carries every body on the way out
+        // (Export Model's Map Z to Y Axis); the bodies stay where they are.
+        const shapes = matrix ? placed.map((s) => this.kernel.transformTracked(s, matrix).shape) : placed
+        try {
+          return this.stepMendedOf(kept, bodies, shapes, labels ?? (extra.length > 0 ? [] : undefined), schema)
+        } finally {
+          if (matrix) this.kernel.release(...shapes)
+        }
+      })
+    } finally {
+      this.kernel.release(...extra.map((x) => x.body.shape))
+    }
+  }
+
+  /** Each extra's file read into bodies of its own — a body for every
+   *  solid, a part of faces alone a sheet, as an Import reads a file. The
+   *  shapes are the caller's to release. */
+  private extraBodies(extras: readonly StepExtra[] | undefined): { body: Body; label: StepLabel }[] {
+    const k = this.kernel
+    const out: { body: Body; label: StepLabel }[] = []
+    for (const e of extras ?? []) for (const part of k.readStepParts(e.step)) {
+      try {
+        const solids = k.solids(part.shape)
+        const pieces = solids.length > 0 ? solids : k.faceCount(part.shape) > 0 ? [k.copy(part.shape)] : []
+        for (const shape of pieces) out.push({ body: { name: e.name, shape, origins: new Map(), ...(solids.length === 0 ? { surface: true } : {}) }, label: { name: e.name, ...(e.color ? { color: e.color } : {}) } })
+      } finally {
+        k.release(part.shape)
+      }
+    }
+    return out
+  }
+
+  /** The extras meshed to a chord, in their order — what an STL of the
+   *  model holds of them. */
+  extraMeshes(extras: readonly StepExtra[] | undefined, chord: number): KernelMesh[] {
+    const made = this.extraBodies(extras)
+    try {
+      return made.map((x) => this.kernel.mesh(x.body.shape, chord, 0.1))
+    } finally {
+      this.kernel.release(...made.map((x) => x.body.shape))
+    }
+  }
+
+  private stepMendedOf(kept: { body: Body; label: StepLabel | undefined }[], bodies: Body[], shapes: Shape[], labels: readonly StepLabel[] | undefined, schema: StepSchema | undefined): { text: string; mended: StepMend[]; check?: StepCheck } {
+    {
       const out = this.kernel.exportStepMended(
         shapes,
         labels || bodies.some(b => b.groupedSheets) ? kept.map(x => x.label ?? { name: x.body.name }) : undefined,
         bodies.map((b) => b.surface === true),
         bodies.map(b => !!b.groupedSheets),
+        schema,
       )
       return out.check ? { ...out, check: this.withMakers(out.check, bodies) } : out
-    })
+    }
   }
 
   /** The bodies among `ids` cut by a plane, each body's section as

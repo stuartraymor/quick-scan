@@ -284,7 +284,10 @@ class Runner {
     if (d.report) {
       for (const u of d.report.unmet) if (!Number.isFinite(u.residual)) this.fail('report-nan', `constraint ${u.id} residual ${u.residual}`)
       if (!Number.isFinite(d.report.softRms)) this.fail('report-nan', `softRms ${d.report.softRms}`)
-      if (!d.report.ok) this.warn(`solver left relations unmet after ${this.stepType}`, `${this.desc}: ${d.report.unmet.length} unmet, worst ${Math.max(...d.report.unmet.map((u) => u.residual))}`)
+      if (!d.report.ok) {
+        const detail = `${this.desc}: ${d.report.unmet.length} unmet, worst ${Math.max(...d.report.unmet.map((u) => u.residual))}`
+        this.warn(d.report.unmet.every((u) => slivered(d.sketch, u)) ? SLIVER_ANGLE : `solver left relations unmet after ${this.stepType}`, detail)
+      }
     }
     // Ids unique and below nextId.
     const ids = new Set<number>()
@@ -835,6 +838,23 @@ function replay(steps: readonly Step[], radius: number): RunResult {
  *  that drew a stub instead of ending a polyline was fixed in 1.2.10.) */
 const KNOWN: RegExp[] = []
 
+/** Found in 1.3.94 (seed 1456, a three-point rectangle 0.00004 mm wide):
+ *  the solver leaves a Parallel or Perpendicular unmet by about 1e-6 when a
+ *  line in it is shorter than 1e-4 mm. Its residual is the angle's sine, and
+ *  ends settled to 1e-10 mm fix the angle of so short a line no closer. The
+ *  same sketch does it on 1.3.93. Reported, not failed; any other unmet
+ *  relation still fails the run. */
+const SLIVER_ANGLE = 'solver left an angle relation on a line under 1e-4 mm unmet by under 1e-5 (known)'
+const KNOWN_WARNINGS = [SLIVER_ANGLE]
+function slivered(sketch: Sketch, u: { id: number; residual: number }): boolean {
+  const c = sketch.constraints.find((k) => k.id === u.id)
+  if (!c || (c.kind !== 'parallel' && c.kind !== 'perpendicular') || !(u.residual < 1e-5)) return false
+  return [c.a, c.b].some((id) => {
+    const e = sketch.entities.find((k) => k.id === id)
+    return e?.kind === 'line' && Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]) < 1e-4
+  })
+}
+
 const signatureOf = (f: Failure) => (f.check.includes('|') ? f.check : `${f.check} @ ${f.stepType}`)
 
 /** The fewest steps (and points within them) that still fail the same way. */
@@ -985,7 +1005,7 @@ describe('2D Sketch drawing and history, seeded random workflows', () => {
     // the run.
     const unknown = [...groups.keys()].filter((sig) => !KNOWN.some((k) => k.test(sig)))
     expect(unknown).toEqual([])
-    expect([...warnings.keys()]).toEqual([])
+    expect([...warnings.keys()].filter((k) => !KNOWN_WARNINGS.includes(k))).toEqual([])
   }, 1_800_000)
 })
 

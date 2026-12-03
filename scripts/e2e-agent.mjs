@@ -133,6 +133,11 @@ check(Boolean(cloud.json?.file?.name?.endsWith('.xyz')) && readFileSync(cloud.js
 const saved = await call('project_save', { path: OUT_DIR })
 const projectFile = saved.json?.file?.path
 check(Boolean(projectFile) && readFileSync(projectFile).subarray(0, 2).toString() === 'PK', `project_save wrote ${projectFile ?? saved.text}`)
+// 1.3.95: the server reads the file back and says so to the page, which
+// only then counts the session saved.
+check(saved.json?.saved === true, `the file was read back and the page took it as saved (saved: ${saved.json?.saved}, warning: ${saved.json?.warning})`)
+const after = await call('scanruler_status')
+check(after.json?.session?.unsaved === false, `the session reads saved after project_save (unsaved: ${after.json?.session?.unsaved})`)
 const unasked = await call('project_load', { path: projectFile })
 check(unasked.error && unasked.text.startsWith('invalid_state:'), 'project_load refuses to drop the session’s work unasked')
 const loaded = await call('project_load', { path: projectFile, discard: true })

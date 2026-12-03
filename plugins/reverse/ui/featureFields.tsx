@@ -10,6 +10,7 @@ import { useStore } from '../../../src/state/store'
 import { InfoDot } from '../../../src/ui/InfoDot'
 import { NumberField } from '../../../src/ui/NumberField'
 import { relationWords } from '../core/autoConstrain'
+import { CAD_IMPORT_ACCEPT, cadFileText, cadImportText } from '../core/exchange/cadFile'
 import type { ParameterKind } from '../core/expression'
 import type { SketchFeature, StepFileRef } from '../core/features'
 import { LIVE_MAP_MIN_RANGE_MM } from '../core/liveMap'
@@ -25,26 +26,28 @@ import { type ReactNode, useMemo, useRef } from 'react'
 
 /** The key beside a picker's count that lets every pick go, to pick
  *  again from nothing — a click on a picked face or edge lets that one go. */
-/** A key that opens a STEP file: read as text — a STEP file is one —
- *  kept in the store once, and handed on as the reference an Import holds
- *  it by. A file that does not begin as a STEP file is refused by name. */
+/** A key that opens a STEP or an IGES file: read as text, an IGES file's
+ *  surfaces written over as STEP (cadImportText), kept in the store once,
+ *  and handed on as the reference an Import holds it by. A file that is
+ *  neither is refused by name. */
 export function StepFileKey({ testId, title, disabled, onFile, children }: { testId: string; title: string; disabled?: boolean; onFile: (file: StepFileRef) => void; children: ReactNode }) {
   const input = useRef<HTMLInputElement | null>(null)
   const take = async (file: File | undefined) => {
     if (!file) return
-    const text = await file.text()
-    if (!/^\s*ISO-10303-21\s*;/.test(text.slice(0, 256))) {
-      useStore.getState().setError(`${file.name} is not a STEP file — it does not begin as one (ISO-10303-21).`)
-      return
+    try {
+      const cad = cadImportText(file.name, await cadFileText(file))
+      onFile(useReverse.getState().addStepFile(file.name, cad.text))
+      if (cad.note) useStore.getState().setStatus(cad.note)
+    } catch (e) {
+      useStore.getState().setError(e instanceof Error ? e.message : String(e))
     }
-    onFile(useReverse.getState().addStepFile(file.name, text))
   }
   return (
     <>
       <input
         ref={input}
         type="file"
-        accept=".step,.stp"
+        accept={CAD_IMPORT_ACCEPT}
         hidden
         data-test={`${testId}-file`}
         onChange={(e) => {

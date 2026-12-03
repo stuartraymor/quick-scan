@@ -238,7 +238,9 @@ export function useReverseRibbonActions(onExport: () => void, onCompare: () => v
     cutPlane: action(() => state.startFeature('cutPlane'), state.bodies.length > 0, 'Create or import a body first.'),
     offsetBody: action(() => state.startFeature('offsetBody'), state.bodies.length > 0, 'Create or import a body first.'),
     compareCad: action(onCompare, !!fileName && state.features.some(f => f.kind !== 'sketch'), 'Load a scan and show a CAD surface or solid first.'),
-    export: action(onExport, state.bodies.some((b) => b.visible && (b.closed || b.surface)), 'Create a visible solid or surface first.'),
+    // Always there, as QUICKSURFACE's Export Model is: its window says so
+    // where the model holds nothing for the type picked.
+    export: action(onExport, true, ''),
   }
 }
 

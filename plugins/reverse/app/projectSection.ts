@@ -293,6 +293,12 @@ export function validateReversePart(raw: unknown): ReversePart {
   const r = object(raw, 'reverse')
   fields(r, 'nextFeatureId', 'number', 'reverse')
   if (r.version !== undefined && (typeof r.version !== 'number' || !Number.isFinite(r.version))) invalid('reverse.version')
+  // Written by a build that came after this one: its features may mean what
+  // this build does not know, and reading them as its own would change the
+  // model without saying so.
+  if (typeof r.version === 'number' && r.version > PART_VERSION) {
+    throw new Error(`This project's CAD model was saved by a newer Quick Scan (model format ${r.version}; this version reads up to ${PART_VERSION}). Update Quick Scan to open it.`)
+  }
   object(r.nextOfKind, 'reverse.nextOfKind')
   entries(r.features, 'reverse.features', validateFeatureJson)
   if (r.rolledTo !== undefined && (!Number.isSafeInteger(r.rolledTo) || (r.rolledTo as number) < 0 || (r.rolledTo as number) > (r.features as unknown[]).length)) invalid('reverse.rolledTo')
@@ -337,8 +343,8 @@ function importedKeys(features: readonly Feature[]): string[] {
   return [...new Set(features.flatMap((f) => (f.kind === 'import' ? [f.file.key] : [])))]
 }
 
-/** The workspace as the file is to hold it, or undefined with no feature —
- *  with `ctx`, the STEP files its Imports name put into the archive
+/** The workspace as the file is to hold it, or undefined when it holds
+ *  nothing: no feature, no parameter and no feature ever made — with `ctx`, the STEP files its Imports name put into the archive
  *  beside it. A sketch, extrude or revolve open in its box goes in as its
  *  OK would put it, the box left open: what is on the screen is what is
  *  saved (documentWithOpenWork). */
@@ -347,7 +353,12 @@ export function collectReversePart(ctx?: Pick<CollectContext, 'addMember'>): Rev
   // A playback shows the part a step at a time, no box open.
   const doc = re.playback ? re : documentWithOpenWork(re)
   const all = [...doc.features, ...re.rolledBack]
-  if (all.length === 0) return undefined
+  // Parameters are typed into a table that is there before any feature, and
+  // the feature counter outlives deleted features (notes keep their bodies'
+  // ids): before 1.3.90 a part with no feature was not written at all, so
+  // both were lost on Save while it said saved, and new features reopened
+  // under ids a note still pointed at.
+  if (all.length === 0 && re.parameters.length === 0 && doc.nextFeatureId <= 1) return undefined
   const keys = importedKeys(all)
   const texts = Object.fromEntries(keys.flatMap((k) => (re.stepFiles[k] !== undefined ? [[k, re.stepFiles[k]]] : [])))
   const steps = ctx && Object.keys(texts).length > 0
@@ -524,9 +535,11 @@ export const reverseSection: ProjectSection<ReversePart> = {
       if (prepared) useReverse.setState((s) => ({ ...prepared, buildVersion: s.buildVersion + 1 }))
     }
   },
-  hasContent: () => true,
-  holdsWork: () => useReverse.getState().features.length > 0,
-  holds: () => ({ features: useReverse.getState().features.length }),
+  // Features or parameters are work; a part written only for its feature
+  // counter (every feature deleted) is not, on its own.
+  hasContent: (value) => value.features.length > 0 || (value.parameters?.length ?? 0) > 0,
+  holdsWork: () => useReverse.getState().features.length > 0 || useReverse.getState().parameters.length > 0,
+  holds: () => ({ features: useReverse.getState().features.length, parameters: useReverse.getState().parameters.length }),
   // An open sketch, extrude or revolve is saved as it stands (collect), so
   // only what the file cannot take is unfinished work.
   hasDraft: () => reverseOpenWork().length > 0,

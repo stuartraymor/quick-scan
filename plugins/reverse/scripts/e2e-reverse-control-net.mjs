@@ -134,9 +134,14 @@ await page.waitForFunction(() => !!window.__exportedSurfaceStep, { timeout: 60_0
 check(await page.evaluate(() => window.__exportedSurfaceStep.includes('B_SPLINE_SURFACE_WITH_KNOTS')), 'the panel exports the fitted sheet as a B-spline STEP surface')
 await page.evaluate(() => { window.__exportedSurfaceStep = null })
 await page.waitForFunction(() => { const button = document.querySelector('[data-test=ribbon-export]'); return button && !button.disabled }, { timeout: 30_000 })
+// The ribbon's Export opens the Export Model window (1.3.96); STEP AP214
+// is one of its types.
 await click(page, '[data-test=ribbon-export]')
+await page.waitForSelector('[data-test="export-model-dialog"]', { timeout: 10_000 })
+await page.select('[data-test="export-model-type"]', 'step-ap214')
+await click(page, '[data-test="export-model-save"]:not([disabled])')
 await page.waitForFunction(() => !!window.__exportedSurfaceStep, { timeout: 60_000 })
-check(await page.evaluate(() => window.__exportedSurfaceStep.includes('B_SPLINE_SURFACE_WITH_KNOTS')), 'the CAD ribbon also exports the fitted sheet')
+check(await page.evaluate(() => window.__exportedSurfaceStep.includes('B_SPLINE_SURFACE_WITH_KNOTS')), 'the CAD ribbon’s Export Model also writes the fitted sheet')
 await sleep(500)
 net = await netInScene()
 check(net.segments === 0 && net.points === 0, 'closing the box takes the net off the part')

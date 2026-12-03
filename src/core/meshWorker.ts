@@ -165,7 +165,7 @@ function parseByName(name: string, buffer: ArrayBuffer, onProgress: (t: string) 
  *  than measured against. */
 function parseScan(name: string, buffer: ArrayBuffer, onProgress: (t: string) => void, companions?: ObjCompanions): { parsed: ParsedMesh; step?: StepInfo } {
   const ext = extensionOf(name)
-  if (ext === 'asc') return { parsed: parseASC(buffer) }
+  if (ext === 'asc' || ext === 'xyz') return { parsed: parseASC(buffer) }
   if (ext === 'ply') return { parsed: parsePLY(buffer, onProgress, true) }
   if (ext === 'step' || ext === 'stp') {
     const imported = parseSTEP(buffer, onProgress, true)

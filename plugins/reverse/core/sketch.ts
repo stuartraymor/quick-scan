@@ -643,8 +643,16 @@ export function damagedPiece(sketch: Sketch, ids: readonly number[]): string | n
   return null
 }
 
+/** A sketch to edit: its pieces and relations copied, its reference chains
+ *  shared. Those are only ever replaced whole (Clear, a new cut, a stack),
+ *  never changed in place, and the sketch view reads a new array as a new
+ *  slice: copied on every edit it was laid again and the view flew to it,
+ *  so a Mirror (any edit that grew the sketch) moved the view (1.3.87). */
 export function cloneSketch(sketch: Sketch): Sketch {
-  return JSON.parse(JSON.stringify(sketch)) as Sketch
+  const { referenceChains, ...rest } = sketch
+  const copy = JSON.parse(JSON.stringify(rest)) as Sketch
+  if (referenceChains !== undefined) copy.referenceChains = referenceChains
+  return copy
 }
 
 /** A rectangle from two opposite corners: four lines, horizontal and
