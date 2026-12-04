@@ -56,11 +56,21 @@ async function importCad(path, expectBodies) {
   await waitBodies(expectBodies)
 }
 
+/** The Export Model window up and at its first step. It opens on the step
+ *  the last export left it at (“working”) and resets in its first effect,
+ *  where it also takes the file name in hand: a key pressed in between is
+ *  the working step’s, which ignores Escape and Cancel. No person is that
+ *  quick; a script on a fast machine is (the first CI run of this check). */
+async function exportWindowReady(timeout = 10_000) {
+  await page.waitForSelector('[data-test="export-model-dialog"]', { timeout })
+  await page.waitForFunction(() => document.activeElement?.id === 'export-model-name', { timeout })
+}
+
 /** File › Export Model opened from the app menu. */
 async function openExport() {
   await click(page, '[data-app-menu-button]')
   await click(page, '[data-test="menu-export-model"]:not([disabled])')
-  await page.waitForSelector('[data-test="export-model-dialog"]', { timeout: 10_000 })
+  await exportWindowReady()
 }
 
 /** Pick a type and Save; an STL's tolerance accepted as offered. What
@@ -239,7 +249,7 @@ check(scanStl !== null && scanStl.bytes.readUInt32LE(80) === 800, 'Export Scan D
 
 // ---- the ribbon's Export opens the same window -----------------------------------------
 await click(page, '[data-test="ribbon-export"]:not([disabled])').catch(() => {})
-const fromRibbon = await page.waitForSelector('[data-test="export-model-dialog"]', { timeout: 5_000 }).then(() => true).catch(() => false)
+const fromRibbon = await exportWindowReady(5_000).then(() => true).catch(() => false)
 check(fromRibbon, 'the ribbon’s Export Model › Export opens the Export Model window')
 if (fromRibbon) {
   await page.keyboard.press('Escape')
