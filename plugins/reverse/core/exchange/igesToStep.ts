@@ -87,6 +87,9 @@ export interface IgesImportResult {
   skipped: Record<string, number>
   /** Curves standing on their own (wireframe), which are not bodies. */
   looseCurves: number
+  /** Faces and solids read from entities the file marks blanked (hidden in
+   *  the program that wrote it). They are read all the same. */
+  blanked: number
   /** The unit the file was written in. */
   unit: string
 }
@@ -141,6 +144,10 @@ const curveLength = pieceLength
 class Reader {
   readonly skipped: Record<string, number> = {}
   private readonly k: number
+  /** Where the geometry being read is put: the placement of the subfigure
+   *  instance (408) it is read under, the identity outside one. An entity's
+   *  own matrix is applied first, then this. */
+  base: Mat = IDENTITY
 
   constructor(readonly file: IgesFile) {
     this.k = igesUnitMm(file.global)
@@ -175,7 +182,7 @@ class Reader {
   // ---- curves ----
 
   /** The curve as its pieces in order, in model space and millimetres. */
-  curves(de: number, parent: Mat = IDENTITY, depth = 0): Curve3[] {
+  curves(de: number, parent: Mat = this.base, depth = 0): Curve3[] {
     if (depth > 12) throw new Unsupported('curves nested too deep')
     const e = this.entity(de)
     const m = compose(parent, this.matrix(e))
@@ -313,7 +320,7 @@ class Reader {
     return unit(turnMat(compose(parent, this.matrix(e)), [num(e.params[0]), num(e.params[1]), num(e.params[2])]))
   }
 
-  surface(de: number, parent: Mat = IDENTITY): SurfaceRead {
+  surface(de: number, parent: Mat = this.base): SurfaceRead {
     const e = this.entity(de)
     const m = compose(parent, this.matrix(e))
     const p = e.params
@@ -976,6 +983,9 @@ export function igesToStep(text: string, name: string): IgesImportResult {
   const out = new Out()
   const tol = 1e-6
   let looseCurves = 0
+  let blanked = 0
+  /** Whether what is being read was hidden in the file. */
+  let hiding = false
 
   /** A face from a surface and its boundaries (the first the outer one). */
   /** Faces that are a body each on their own: a whole sphere, a whole torus. */
@@ -996,6 +1006,7 @@ export function igesToStep(text: string, name: string): IgesImportResult {
           const pole = add(s.surf.f.o, mul(s.surf.f.z, s.surf.r))
           const bound = out.w.add(`FACE_BOUND('',#${out.w.add(`VERTEX_LOOP('',#${out.vertex(pole)})`)},.T.)`)
           closedFaces.add(out.w.add(`ADVANCED_FACE('',(#${bound}),#${out.surface(s.surf)},.T.)`))
+          if (hiding) blanked++
           return null
         }
         all.unshift(() => naturalLoop(s.patch!).map(plainSide))
@@ -1026,6 +1037,7 @@ export function igesToStep(text: string, name: string): IgesImportResult {
       })
       if (bounds.length === 0) throw new Unsupported('a face with no boundary of any length')
       const made = out.w.add(`ADVANCED_FACE('',(${bounds.map((b) => `#${b}`).join(',')}),#${out.surface(s.surf)},.T.)`)
+      if (hiding) blanked++
       if (!closing) return made
       closedFaces.add(made)
       return null
@@ -1053,90 +1065,146 @@ export function igesToStep(text: string, name: string): IgesImportResult {
   const used = new Set<number>()
   const solids: number[] = []
 
-  // Solids by topology first: their faces share edges as written.
-  for (const e of file.entities.values()) {
-    if (e.type !== 186) continue
-    try {
-      const shellId = msboShell(reader, out, num(e.params[0]), used)
-      if (shellId !== null) solids.push(out.w.add(`MANIFOLD_SOLID_BREP('${stepName(e.label)}',#${shellId})`))
-    } catch (err) {
-      if (err instanceof Unsupported) reader.skip(err.what)
-      else throw err
-    }
-  }
-
   /** The face written of each trimmed surface, by its entry. */
   const faceOf = new Map<number, number>()
+  const SURFACES = new Set([128, 120, 122, 118])
+
+  // Subfigures: a definition (308) lists entities that are in the model only
+  // where an instance (408) puts them, once for each instance.
+  const definitions = new Map<number, number[]>()
+  const defined = new Set<number>()
   for (const e of file.entities.values()) {
-    if (e.type === 144) {
-      const p = e.params
-      const surfaceDe = num(p[0])
-      const n1 = num(p[1])
-      const n2 = num(p[2])
-      const loops: (() => Curve3[])[] = []
-      const uvs: ((s: SurfaceRead) => [number, number][] | null)[] = []
-      /** The boundary's run in the surface's (u, v), where the file gives it. */
-      const run142 = (de: number) => (s: SurfaceRead) => {
-        const b = reader.entity(de)
-        const uv = b.type === 142 ? num(b.params[2]) : 0
-        try {
-          return uv ? reader.uvLoop(uv, s) : null
-        } catch (err) {
-          if (err instanceof Unsupported) return null
-          throw err
+    if (e.type !== 308) continue
+    const members = Array.from({ length: num(e.params[2]) }, (_, i) => num(e.params[3 + i])).filter((de) => file.entities.has(de))
+    definitions.set(e.de, members)
+    for (const de of members) defined.add(de)
+  }
+
+  /** The bodies of a list of entities: the file's own (`top`), or a
+   *  subfigure's, read under the instance's placement. */
+  const read = (list: readonly IgesEntity[], top: boolean, hidden: boolean) => {
+    // Solids by topology first: their faces share edges as written.
+    for (const e of list) {
+      if (e.type !== 186) continue
+      hiding = hidden || e.status.slice(0, 2) === '01'
+      try {
+        const shellId = msboShell(reader, out, num(e.params[0]), used)
+        if (shellId === null) continue
+        // The shells inside it: a hollow in the solid each.
+        const voids: number[] = []
+        for (let i = 0; i < num(e.params[2]); i++) {
+          const inner = msboShell(reader, out, num(e.params[3 + i * 2]), used)
+          if (inner !== null) voids.push(out.w.add(`ORIENTED_CLOSED_SHELL('',*,#${inner},${num(e.params[4 + i * 2], 1) ? '.T.' : '.F.'})`))
         }
-      }
-      const bounds = [...(n1 !== 0 && num(p[3]) ? [num(p[3])] : []), ...Array.from({ length: n2 }, (_, i) => num(p[4 + i]))]
-      for (const de of bounds) {
-        loops.push(() => boundary142(de, surfaceDe))
-        uvs.push(run142(de))
-      }
-      used.add(surfaceDe)
-      const id = face(surfaceDe, loops, n1 === 0 || !num(p[3]), uvs)
-      if (id !== null) {
-        faces.push(id)
-        faceOf.set(e.de, id)
-      }
-    } else if (e.type === 143) {
-      const p = e.params
-      const surfaceDe = num(p[1])
-      const n = num(p[2])
-      const loops: (() => Curve3[])[] = []
-      for (let i = 0; i < n; i++) {
-        const bde = num(p[3 + i])
-        loops.push(() => {
-          const b = reader.entity(bde)
-          if (b.type !== 141) throw new Unsupported(`a boundary of type ${b.type} where a boundary (141) belongs`)
-          const count = num(b.params[3])
-          const pieces: Curve3[] = []
-          let at = 4
-          for (let k = 0; k < count; k++) {
-            const curveDe = num(b.params[at])
-            const sense = num(b.params[at + 1], 1)
-            const pcurves = num(b.params[at + 2])
-            const part = reader.curves(curveDe)
-            pieces.push(...(sense === 2 ? part.map(reversed).reverse() : part))
-            at += 3 + pcurves
-          }
-          return pieces
-        })
-      }
-      used.add(surfaceDe)
-      const id = face(surfaceDe, loops, n === 0)
-      if (id !== null) {
-        faces.push(id)
-        faceOf.set(e.de, id)
+        solids.push(out.w.add(voids.length > 0 ? `BREP_WITH_VOIDS('${stepName(e.label)}',#${shellId},(${voids.map((v) => `#${v}`).join(',')}))` : `MANIFOLD_SOLID_BREP('${stepName(e.label)}',#${shellId})`))
+        if (hiding) blanked++
+      } catch (err) {
+        if (err instanceof Unsupported) reader.skip(err.what)
+        else throw err
       }
     }
+
+    for (const e of list) {
+      hiding = hidden || e.status.slice(0, 2) === '01'
+      if (e.type === 144) {
+        const p = e.params
+        const surfaceDe = num(p[0])
+        const n1 = num(p[1])
+        const n2 = num(p[2])
+        const loops: (() => Curve3[])[] = []
+        const uvs: ((s: SurfaceRead) => [number, number][] | null)[] = []
+        /** The boundary's run in the surface's (u, v), where the file gives it. */
+        const run142 = (de: number) => (s: SurfaceRead) => {
+          const b = reader.entity(de)
+          const uv = b.type === 142 ? num(b.params[2]) : 0
+          try {
+            return uv ? reader.uvLoop(uv, s) : null
+          } catch (err) {
+            if (err instanceof Unsupported) return null
+            throw err
+          }
+        }
+        const bounds = [...(n1 !== 0 && num(p[3]) ? [num(p[3])] : []), ...Array.from({ length: n2 }, (_, i) => num(p[4 + i]))]
+        for (const de of bounds) {
+          loops.push(() => boundary142(de, surfaceDe))
+          uvs.push(run142(de))
+        }
+        used.add(surfaceDe)
+        const id = face(surfaceDe, loops, n1 === 0 || !num(p[3]), uvs)
+        if (id !== null) {
+          faces.push(id)
+          if (top) faceOf.set(e.de, id)
+        }
+      } else if (e.type === 143) {
+        const p = e.params
+        const surfaceDe = num(p[1])
+        const n = num(p[2])
+        const loops: (() => Curve3[])[] = []
+        for (let i = 0; i < n; i++) {
+          const bde = num(p[3 + i])
+          loops.push(() => {
+            const b = reader.entity(bde)
+            if (b.type !== 141) throw new Unsupported(`a boundary of type ${b.type} where a boundary (141) belongs`)
+            const count = num(b.params[3])
+            const pieces: Curve3[] = []
+            let at = 4
+            for (let k = 0; k < count; k++) {
+              const curveDe = num(b.params[at])
+              const sense = num(b.params[at + 1], 1)
+              const pcurves = num(b.params[at + 2])
+              const part = reader.curves(curveDe)
+              pieces.push(...(sense === 2 ? part.map(reversed).reverse() : part))
+              at += 3 + pcurves
+            }
+            return pieces
+          })
+        }
+        used.add(surfaceDe)
+        const id = face(surfaceDe, loops, n === 0)
+        if (id !== null) {
+          faces.push(id)
+          if (top) faceOf.set(e.de, id)
+        }
+      }
+    }
+    // Surfaces standing on their own: independent, and under no trim.
+    for (const e of list) {
+      if (!SURFACES.has(e.type) || used.has(e.de)) continue
+      // In the file at large one under another entity is that entity's; a
+      // subfigure's own list names what it holds.
+      if (top && e.status.slice(2, 4) !== '00') continue
+      hiding = hidden || e.status.slice(0, 2) === '01'
+      const id = face(e.de, [], true)
+      if (id !== null) faces.push(id)
+    }
   }
-  // Surfaces standing on their own: independent, and under no trim.
-  const SURFACES = new Set([128, 120, 122, 118])
+  read([...file.entities.values()].filter((e) => !defined.has(e.de)), true, false)
+
+  /** A definition's entities where an instance puts them. */
+  const place = (instance: IgesEntity, base: Mat, depth: number, hidden: boolean) => {
+    const members = definitions.get(num(instance.params[0]))
+    if (!members) return reader.skip('a subfigure instance with no definition (408)')
+    if (depth > 8) return reader.skip('subfigures nested too deep')
+    if (Math.abs((num(instance.params[4], 1) || 1) - 1) > 1e-9) return reader.skip('a subfigure placed at a scale other than 1')
+    // The instance's move first, then the matrix the instance itself stands under.
+    const at = compose(base, compose(reader.matrix(instance), { r: IDENTITY.r, t: [num(instance.params[1]), num(instance.params[2]), num(instance.params[3])] }))
+    const within = hidden || instance.status.slice(0, 2) === '01'
+    const list = members.map((de) => reader.entity(de))
+    reader.base = at
+    try {
+      read(list.filter((e) => e.type !== 408), false, within)
+    } finally {
+      reader.base = IDENTITY
+    }
+    for (const e of list) if (e.type === 408) place(e, at, depth + 1, within)
+  }
   for (const e of file.entities.values()) {
-    if (!SURFACES.has(e.type) || used.has(e.de)) continue
-    if (e.status.slice(2, 4) !== '00') continue
-    const id = face(e.de, [], true)
-    if (id !== null) faces.push(id)
+    if (defined.has(e.de)) continue
+    if (e.type === 408) place(e, IDENTITY, 0, false)
+    else if (e.type === 412 || e.type === 414) reader.skip(`an array of subfigures (${e.type})`)
   }
+  hiding = false
+
   const CURVES = new Set([100, 102, 104, 106, 110, 112, 126])
   for (const e of file.entities.values()) if (CURVES.has(e.type) && e.status.slice(2, 4) === '00') looseCurves++
 
@@ -1208,6 +1276,7 @@ export function igesToStep(text: string, name: string): IgesImportResult {
     solids: solids.length,
     skipped: reader.skipped,
     looseCurves,
+    blanked,
     unit: unitNames[file.global.unitFlag] ?? (file.global.unitName || 'millimetres'),
   }
 }
@@ -1227,7 +1296,7 @@ function msboShell(reader: Reader, out: Out, shellDe: number, used: Set<number>)
   const vertexOf = (listDe: number, index: number): V3 => {
     const list = reader.entity(listDe)
     if (list.type !== 502) throw new Unsupported('a vertex list that is not one (502)')
-    const m = reader.matrix(list)
+    const m = compose(reader.base, reader.matrix(list))
     const at = 1 + (index - 1) * 3
     return mul(applyMat(m, [num(list.params[at]), num(list.params[at + 1]), num(list.params[at + 2])]), k)
   }

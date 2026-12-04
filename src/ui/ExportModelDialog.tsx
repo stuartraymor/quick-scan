@@ -66,7 +66,13 @@ export function ExportModelDialog({
   const toleranceRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    if (!open) return
+    // Closed, it goes back to its first step: an export that ended well
+    // closes the window from "working", and opened again its first frame
+    // would otherwise still be that step, deaf to Escape and Cancel.
+    if (!open) {
+      setStep('file')
+      return
+    }
     const last = remembered()
     setFormat(last.format)
     setMapZToY(last.mapZToY)

@@ -9,6 +9,7 @@
 // the stores themselves — drafts, busy flags and readouts never enter it.
 
 import type { MeshUnits } from '../meshUnits'
+import type { HiddenTrianglesJson } from '../hiddenTriangles'
 import type { Element, Section, SelectMode } from '../../state/store'
 import type { Dimension } from '../dimensions'
 import type { AlignResult, PointPair } from '../deviation/align'
@@ -160,6 +161,12 @@ export interface DatumPart {
    *  shown, as then. */
   scanHidden?: boolean
   elementsHidden?: boolean
+  /** The colour the scan wears by choice, 0-255 a channel. Absent when it
+   *  wears the stage's own, and in projects saved before 1.3.98. */
+  scanTint?: [number, number, number]
+  /** The scan's triangles put away with Hide Selected / Isolate. Absent
+   *  when none is, and in projects saved before 1.3.98: those open whole. */
+  hiddenTriangles?: HiddenTrianglesJson
   /** The scan cut with planes, for the 2D workspace. Absent in projects
    *  saved before sections existed. */
   sections?: SectionJson[]
@@ -196,6 +203,17 @@ export interface DeviationPart {
   showScan: boolean
   showMap: boolean
   split: boolean
+  /** How the comparison is looked at: which part wears the map, and the
+   *  reference drawn see-through, with its triangle edges, its far side
+   *  told apart. Absent in projects saved before 1.3.98, which open on
+   *  the app's own. */
+  mapOn?: 'scan' | 'reference'
+  nominalSeeThrough?: boolean
+  nominalMesh?: boolean
+  nominalBackfaces?: boolean
+  /** How many times the animation exaggerates the deviation, when the
+   *  operator set it: absent, it follows the measurement. */
+  animScale?: number
   probes: Probe[]
   nextProbeId: number
 }

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { SNAPSHOT } from '../src/mcp.js'
-import { agentJson, batchedPicture, bytesProperty, imageContent, inputFor, saveFileResult, toolFor, toolName, timingsIn, waitIn, writeNew } from '../src/tools.js'
+import { agentJson, batchedPicture, bytesProperty, imageContent, inputFor, replaceFile, saveFileResult, toolFor, toolName, timingsIn, waitIn, writeNew } from '../src/tools.js'
 
 const command = (name) => SNAPSHOT.find((c) => c.name === name)
 
@@ -152,4 +152,33 @@ test('a picture in a batch, where it cannot be shown, is written to a file all t
   assert.equal((await batchedPicture(result, { path: 'mine.png' }, { cwd: dir, outDir: '/elsewhere' })).file.path, join(dir, 'mine.png'))
   // No picture, nothing written.
   assert.deepEqual(await batchedPicture({ width: 1 }, {}, { cwd: dir, outDir: dir }), { width: 1 })
+})
+
+test('a file written over another is whole or not written, and a project replaced is kept as .bak', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'scanruler-mcp-'))
+  const project = (n) => ({ file: { name: 'part.scanruler', mimeType: 'application/zip', bytes: new Uint8Array([0x50, 0x4b, n]) } })
+  // The first save has nothing to keep.
+  const first = await saveFileResult(project(1), { path: 'part.scanruler' }, { cwd: dir, outDir: dir })
+  assert.equal(first.file.backup, undefined)
+  assert.deepEqual([...(await readFile(join(dir, 'part.scanruler')))], [0x50, 0x4b, 1])
+  // The second keeps the first beside it, and says where.
+  const second = await saveFileResult(project(2), { path: 'part.scanruler' }, { cwd: dir, outDir: dir })
+  assert.equal(second.file.backup, join(dir, 'part.scanruler.bak'))
+  assert.deepEqual([...(await readFile(join(dir, 'part.scanruler')))], [0x50, 0x4b, 2])
+  assert.deepEqual([...(await readFile(join(dir, 'part.scanruler.bak')))], [0x50, 0x4b, 1])
+  // The third replaces the backup with the second.
+  await saveFileResult(project(3), { path: 'part.scanruler' }, { cwd: dir, outDir: dir })
+  assert.deepEqual([...(await readFile(join(dir, 'part.scanruler.bak')))], [0x50, 0x4b, 2])
+  // An export written over is replaced with no backup, and nothing is left behind.
+  await writeFile(join(dir, 'x.step'), 'old')
+  assert.equal(await replaceFile(join(dir, 'x.step'), new Uint8Array([78, 69, 87])), null)
+  assert.equal(await readFile(join(dir, 'x.step'), 'utf8'), 'NEW')
+  assert.deepEqual((await readdir(dir)).sort(), ['part.scanruler', 'part.scanruler.bak', 'x.step'])
+  // A folder of that name is refused, and stays.
+  await mkdir(join(dir, 'taken.step'))
+  await assert.rejects(replaceFile(join(dir, 'taken.step'), new Uint8Array([1])), (e) => e.code === 'failed' && /not a file/.test(e.message))
+  // A view of a larger buffer writes only its own bytes.
+  const wide = new Uint8Array([9, 9, 65, 66, 9]).subarray(2, 4)
+  await replaceFile(join(dir, 'view.txt'), wide)
+  assert.equal(await readFile(join(dir, 'view.txt'), 'utf8'), 'AB')
 })

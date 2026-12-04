@@ -241,6 +241,8 @@ function coreProject(
     showBackfaces: s.showBackfaces,
     ...(s.scanHidden ? { scanHidden: true } : {}),
     ...(s.elementsHidden ? { elementsHidden: true } : {}),
+    ...(s.scanTint ? { scanTint: s.scanTint } : {}),
+    ...(s.scanHiddenTriangles ? { hiddenTriangles: s.scanHiddenTriangles } : {}),
     sections: s.sections.map(sectionToJson),
     nextSectionNumber: s.nextSectionNumber,
   }
@@ -301,6 +303,13 @@ function coreProject(
     showScan: dev.showScan,
     showMap: dev.showMap,
     split: dev.split,
+    mapOn: dev.mapOn,
+    nominalSeeThrough: dev.nominalSeeThrough,
+    nominalMesh: dev.nominalMesh,
+    nominalBackfaces: dev.nominalBackfaces,
+    // Left to follow the measurement, the scale is the measurement's to
+    // say again on opening, and no change of the operator's when it does.
+    ...(dev.animScaleAuto ? {} : { animScale: dev.animScale }),
     probes: dev.probes,
     nextProbeId: dev.nextProbeId,
   }
@@ -395,6 +404,10 @@ function scanPartState(p: DatumPart): Partial<ReturnType<typeof useStore.getStat
     showBackfaces: p.showBackfaces ?? true,
     scanHidden: p.scanHidden === true,
     elementsHidden: p.elementsHidden === true,
+    scanTint: p.scanTint ? [p.scanTint[0], p.scanTint[1], p.scanTint[2]] : null,
+    // What the file says is hidden; the viewport takes it once the scan is
+    // on the stage, and says back what it could put away (projectIo).
+    scanHiddenTriangles: p.hiddenTriangles ?? null,
     // Planes only: the cuts are taken again once the scan is in the worker —
     // see sectionCuts.
     sections: (p.sections ?? []).map(sectionFromJson),
@@ -408,6 +421,7 @@ export function applyScanPart(p: ScanPart): void {
 }
 
 function deviationPartState(p: DeviationPart): Partial<ReturnType<typeof useDeviation.getState>> {
+  const initialDeviation = useDeviation.getInitialState()
   return {
     source: p.source,
     align: p.align ? alignFromJson(p.align) : null,
@@ -439,6 +453,14 @@ function deviationPartState(p: DeviationPart): Partial<ReturnType<typeof useDevi
     showScan: p.showScan,
     showMap: p.showMap,
     split: p.split,
+    // Projects from before these were kept open on the app's own.
+    mapOn: p.mapOn ?? initialDeviation.mapOn,
+    nominalSeeThrough: p.nominalSeeThrough ?? initialDeviation.nominalSeeThrough,
+    nominalMesh: p.nominalMesh ?? initialDeviation.nominalMesh,
+    nominalBackfaces: p.nominalBackfaces ?? initialDeviation.nominalBackfaces,
+    animScale: p.animScale ?? initialDeviation.animScale,
+    animScaleAuto: p.animScale === undefined,
+    animate: false,
     probes: p.probes,
     nextProbeId: p.nextProbeId,
   }
@@ -551,7 +573,8 @@ export function prepareProjectState(m: ProjectManifest, members: ReadonlyMap<str
   const sections = projectSections().map((section) => section.prepare(m[section.key], { manifest: m, members }))
   const projectName = typeof m.name === 'string' && m.name.trim() !== '' ? m.name.trim() : null
   return () => {
-    useStore.setState({ projectName })
+    // The scan's colour is the project's: one without a scan part has none.
+    useStore.setState({ projectName, scanTint: null })
     if (scan) useStore.setState(scan)
     useDeviation.setState(deviation)
     useThickness.setState(thickness)

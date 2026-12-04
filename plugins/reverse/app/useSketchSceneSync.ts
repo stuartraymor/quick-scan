@@ -491,6 +491,13 @@ export function useSketchSceneSync({
   /** The bounds pushSheet last laid the sheet to, since the sheet was
    *  mounted — null before the first, which is framed at once. */
   const laidBounds = useRef<string | null>(null)
+  /** Whether this sheet is still owed its one flight: it was laid while the
+   *  scan was being cut for it, and no slice has been on it yet. */
+  const cutAwaited = useRef(false)
+  const sliceSeen = useRef(false)
+  /** The sketch the sheet was laid for: another one put on the same sheet
+   *  (a saved sketch opened over the one in hand) is framed as a first lay. */
+  const laidFor = useRef<number | 'new' | null>(null)
   const candidates = (): Projectable[] => {
     const d = useReverse.getState()
     const key = `${d.bodiesVersion}:${d.sketchDraft?.featureId ?? 'new'}:${d.sketchDraft ? JSON.stringify(d.sketchDraft.frame) : ''}`
@@ -532,11 +539,31 @@ export function useSketchSceneSync({
       y1 = 50
     }
     const pad = Math.max(5, 0.15 * Math.hypot(x1 - x0, y1 - y0))
-    // Laid again — the slice came in, or moved with the plane — the view
-    // flies to the new framing, and the 3D view under it with it; bounds
-    // that did not change leave the view as the operator has it.
+    // The sheet is framed at once when it is first laid. The view flies
+    // once more only for the slice that sheet was waiting on — the scan was
+    // still being cut when the sketch opened — and the 3D view under it
+    // with it. Any later change of the reference (Clear, another section,
+    // the plane moved to a level) lays the sheet under the view as the
+    // operator has it: a view that leaves on its own takes the work in hand
+    // off the screen (1.3.99).
     const bounds = [x0 - pad, y0 - pad, x1 + pad, y1 + pad].map((v) => v.toFixed(3)).join(',')
-    if (bounds !== laidBounds.current) view.setBlankSheet([x0 - pad, y0 - pad], [x1 + pad, y1 + pad], laidBounds.current === null ? 0 : 350)
+    const owner = draft.featureId ?? 'new'
+    if (laidFor.current !== owner) laidBounds.current = null
+    laidFor.current = owner
+    const first = laidBounds.current === null
+    const status = useReverse.getState().chainsStatus
+    const sliced = chains !== null && chains.edges.points.length > 0
+    if (first) {
+      cutAwaited.current = false
+      sliceSeen.current = false
+    }
+    if (status === 'cutting' && !sliceSeen.current) cutAwaited.current = true
+    const landing = !first && cutAwaited.current && sliced && status !== 'cutting'
+    if (bounds !== laidBounds.current) view.setBlankSheet([x0 - pad, y0 - pad], [x1 + pad, y1 + pad], first ? 0 : landing ? 350 : null)
+    if (sliced && status !== 'cutting') {
+      sliceSeen.current = true
+      cutAwaited.current = false
+    }
     laidBounds.current = bounds
     // The sheet's zero — the part's origin projected onto the plane — is
     // marked when it lies on the sheet: on an unaligned scan the scanner's

@@ -15,6 +15,7 @@ import { clearHistory, historyAction } from './state/historyStore'
 import { MeshWorkerClient } from './core/workerClient'
 import { creaseSetting, type CreaseSetting } from './core/geometry/crease'
 import { buildSummary } from './core/summary'
+import { packHidden } from './core/hiddenTriangles'
 import { IMAGE_ACCEPT, REFERENCE_ACCEPT, isIgesFile } from './core/formats'
 import { EdgeClient } from './core/flat/edgeClient'
 import { EDGE_MIN_FEATURE_MM } from './core/flat/edges'
@@ -34,6 +35,7 @@ import { chainBounds, projectCut } from './core/section/slice'
 import { shadowFlatFits } from './core/section/shadow'
 import { elementKindInfo } from './core/elements/kinds'
 import { openWorkOf } from './app/openWork'
+import { edgeRunAnswer, type EdgeRun } from './app/edgeRun'
 import { creationMethod, pathStation, takesSurface } from './core/elements/construct'
 import { defaultExtractExtension, extensionOf, fitWindow, isExtendable, sideValue } from './core/elements/extend'
 import { roleOf } from './core/elements/refs'
@@ -140,9 +142,6 @@ import { markHintOf, openSlotHintOf, paintHintOf, stageHintOf } from './app/stag
 
 /** What a plugin without a hook adds: nothing. */
 const NO_RUNTIME: PluginRuntime = {}
-
-/** What an edge detection on the image came to. */
-type EdgeRun = { kind: 'found'; chains: number } | { kind: 'superseded' } | { kind: 'failed'; message: string }
 
 /** How long the sharp-edge setting has to stand still before the scan is
  *  split for it again, ms: a slider dragged across splits it once. */
@@ -1255,11 +1254,15 @@ export default function App() {
   }
   // Scan Data → Colors. One scan per project here, so Auto colorize gives it
   // the first colour of the series; Set Default Color takes it off.
-  const [scanTinted, setScanTinted] = useState(false)
+  // The colour is the project's (store.scanTint, saved since 1.3.98); the
+  // viewport wears it.
+  const scanTint = useStore((s) => s.scanTint)
+  const scanTinted = scanTint !== null
+  useEffect(() => { sceneRef.current?.setScanTint(scanTint) }, [scanTint])
   const translucentOn = useStore((s) => s.translucent)
   const wireframeOn = useStore((s) => s.wireframe)
-  const handleAutoColorize = () => { sceneRef.current?.setScanTint([92, 200, 98]); setScanTinted(true) }
-  const handleDefaultColor = () => { sceneRef.current?.setScanTint(null); setScanTinted(false) }
+  const handleAutoColorize = () => useStore.getState().setScanTint([92, 200, 98])
+  const handleDefaultColor = () => useStore.getState().setScanTint(null)
   const handleShowHidden = () => {
     sceneRef.current?.showHiddenTriangles()
     useShell.getState().setHiddenTriangles(0)
@@ -1305,8 +1308,7 @@ export default function App() {
   }
   const scanColor = (hex: string) => {
     const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number]
-    sceneRef.current?.setScanTint(rgb)
-    setScanTinted(true)
+    useStore.getState().setScanTint(rgb)
   }
 
   const handleSnapshot = async () => {
@@ -1818,17 +1820,9 @@ export default function App() {
         // with the section's chain count (1.3.93). The effect above sees the
         // new sensitivity and leaves this run be.
         if (sensitivity !== flat.edgeSensitivity) flat.setEdgeSensitivity(sensitivity)
-        let done = runEdgeDetect()
-        for (;;) {
-          const run = await done
-          if (run.kind === 'found') return run.chains
-          if (run.kind === 'failed') throw new Error(run.message)
-          // Overtaken — the slider, a new scale, another image: the newer
-          // detection answers. None, and the image was closed.
-          const latest = edgeRunRef.current?.done
-          if (!latest || latest === done) throw new Error('The image was closed before its edges were found.')
-          done = latest
-        }
+        // Overtaken — the slider, a new scale, another image: the newer
+        // detection answers. None, and the image was closed.
+        return edgeRunAnswer(runEdgeDetect(), () => edgeRunRef.current?.done)
       },
       edgeIndex: () => activeEdgeIndex(),
       sheet: flatSheetView,
@@ -2240,6 +2234,15 @@ export default function App() {
             <Viewer
               onReady={(s) => {
                 sceneRef.current = s
+                // What is hidden is the viewport's to hold; the count the
+                // ribbon reads and the mask the project saves follow it,
+                // whoever hid, showed or replaced the scan.
+                s.onHiddenChange = (hidden) => {
+                  useShell.getState().setHiddenTriangles(hidden)
+                  const mask = hidden > 0 ? s.hiddenTriangleMask() : null
+                  useStore.setState({ scanHiddenTriangles: mask ? packHidden(mask) : null })
+                }
+                s.setScanTint(useStore.getState().scanTint)
                 useShell.setState({ scanPointAt: (x, y, vertex) => {
                   const hit = sceneRef.current?.scanHitAt(x, y)
                   if (!hit) return null

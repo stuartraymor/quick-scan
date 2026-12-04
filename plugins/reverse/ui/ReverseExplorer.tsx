@@ -20,7 +20,8 @@ import { ExplorerCheckbox, ExplorerGroup } from '../../../src/ui/ExplorerVisibil
 import { historyAction } from '../../../src/state/historyStore'
 import type { ExplorerCoreItem, ExplorerHistoryEntry, PluginRuntime } from '../../../src/plugins/api'
 import { canDisableAllNext, endOfModelAfter, useDocumentOrder } from '../../../src/state/documentOrderStore'
-import { hideAllBut, useExplorer } from '../../../src/state/explorerStore'
+import { hideAllBut, registerEndOfModelActions, useExplorer } from '../../../src/state/explorerStore'
+import { startPlayback } from '../app/playback'
 import { ExplorerMenu, ExplorerProperties, explorerMenuAt, pickColor, type ExplorerMenuAt, type ExplorerMenuItem, type PropertyRow } from '../../../src/ui/ExplorerMenu'
 import { boundLength } from '../../../src/app/useUnits'
 import { usePrefs } from '../../../src/state/prefsStore'
@@ -292,6 +293,13 @@ function FeatureTreeRow({ feature, access, rolled = false, location, outputs = [
       historyAction('Duplicate sketch', () => { made = useReverse.getState().duplicateSketch(feature.id) })
       if (made !== null) { useTreeSelection.setState({ id: made }); useExplorer.getState().setFocus(featureKey(made)) }
     } },
+    // Suppress and Build again, as on the CAD panel's rows — the panel is
+    // there only on the CAD tabs, the tree always (1.4.0).
+    !sketch && { label: feature.suppressed ? 'Build Again' : 'Suppress', testId: 'explorer-feature-suppress', ...off(access, 'structure', rolled || rolledDocument), onSelect: () => {
+      setMenu(null)
+      if (rolledNow() || panelRefuses('structure')) return
+      useReverse.getState().setSuppressed([feature.id], !feature.suppressed)
+    } },
     ...(location === 'history' ? boundaryItems(key, access) : []),
     'separator',
     { label: 'Delete ...', danger: true, testId: 'explorer-delete', ...off(access, 'structure', rolledDocument), onSelect: requestDelete },
@@ -329,6 +337,19 @@ type BodyMenu = { at: ExplorerMenuAt; kind: 'body' } | { at: ExplorerMenuAt; kin
 
 export function ReverseObjects() {
   const { state, access } = useExplorerAccess()
+  // Play, in the End of Model marker's menu: the CAD panel's Play key is
+  // there only on the CAD tabs with no box open, the tree always (1.4.2).
+  // It opens the CAD tab, where the playback's own keys are.
+  useEffect(() => registerEndOfModelActions(() => {
+    const s = useReverse.getState()
+    const none = s.features.length + s.rolledBack.length === 0
+    const busy = reEditorOpen(s) || s.playback !== null
+    return [{
+      label: 'Play History', testId: 'explorer-end-play', disabled: none || busy,
+      title: none ? 'There are no CAD features to play yet' : busy ? 'Finish what is open first' : 'Play the feature list back step by step: the part built up from nothing, one feature at a time',
+      onSelect: () => { useShell.getState().setWorkspace('reverse'); startPlayback() },
+    }]
+  }), [])
   const displayOff = access.display !== null
   const fileName = useStore(s => s.fileName)
   const rolledDocument = useDocumentOrder(s => s.rollbackAt !== null)

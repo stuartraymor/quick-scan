@@ -90,7 +90,11 @@ export function FeatureEditor() {
   const offerTrim = betweenFits && trimCount >= 2
   const edgeTool = d.kind === 'fillet' || d.kind === 'chamfer'
   const edgePreviewReady = !edgeTool || (preview.status === 'ok' && !preview.failure && (preview.closed || bodies.some(b => b.id === d.body && b.surface)))
-  const canCommit = ready && edgePreviewReady && (d.kind !== 'surface' || (preview.status === 'ok' && !!preview.surface)) && (d.kind !== 'trim' || (preview.status === 'ok' && !!preview.trim && manualTrimCanCommit(d)))
+  // Tools that work a solid's wall, opened on a surface body: said in the
+  // box at once, with the way on, in place of a build that refuses (1.4.0).
+  const onSurface = 'body' in d && d.body !== null && !!bodies.find((b) => b.id === d.body)?.surface
+  const needsSolid = onSurface && (d.kind === 'shell' || d.kind === 'hole' || d.kind === 'thread' || d.kind === 'draft' || d.kind === 'moveFace')
+  const canCommit = !needsSolid && ready && edgePreviewReady && (d.kind !== 'surface' || (preview.status === 'ok' && !!preview.surface)) && (d.kind !== 'trim' || (preview.status === 'ok' && !!preview.trim && manualTrimCanCommit(d)))
   const canRequest = (!edgeTool || !invalidSize) && (canCommit || (edgeTool && ready && preview.status === 'building'))
   const confirm = (stay = false) => {
     if (edgeTool && Object.keys(useFinishingInput.getState().errors).length) return
@@ -342,7 +346,7 @@ export function FeatureEditor() {
           <div className="field">
             <span>Faces</span>
             <span className="picked" data-test="delete-face-faces">
-              {d.faces.length === 0 ? 'Click a face of the round, the hole or the boss to take off' : `${d.faces.length} face${d.faces.length === 1 ? '' : 's'} picked`}
+              {d.faces.length === 0 ? (onSurface ? 'Click the faces of the surface to take off' : 'Click a face of the round, the hole or the boss to take off') : `${d.faces.length} face${d.faces.length === 1 ? '' : 's'} picked`}
               {d.faces.length > 0 && <ClearPicks kind={d.kind} />}
             </span>
           </div>
@@ -358,7 +362,9 @@ export function FeatureEditor() {
             </span>
           </label>
           <p className="hint" data-test="delete-face-hint">
-            The faces are taken off and the faces round them run on to close the gap, each on its own surface. Pick every face of what is to go — a chamfer's faces one by one, or Shift+drag a window over them.
+            {onSurface
+              ? 'On a surface the faces are taken off and the rest stays as it is: a patch out of the sheet, nothing run on over the gap.'
+              : 'The faces are taken off and the faces round them run on to close the gap, each on its own surface.'} Pick every face of what is to go — a chamfer's faces one by one, or Shift+drag a window over them.
           </p>
         </>
       )
@@ -1296,12 +1302,18 @@ export function FeatureEditor() {
       break
     }
   }
+  const bodyNamedNow = ('body' in d && d.body !== null ? bodies.find((b) => b.id === d.body)?.name : null) ?? 'This body'
   const bodyNamed = 'body' in d && d.body !== null ? (bodies.find((b) => b.id === d.body)?.name ?? features.find((f) => f.id === d.body)?.name) : null
   return (
     <div className="draftbox" data-test={`${testKind}-editor`}>
       <div className="sec-head">{d.kind === 'trim' ? (d.sewOnly ? 'Sew surfaces' : 'Trim selected objects') : d.featureId !== undefined ? `Edit ${d.name ?? title[d.kind]}` : d.kind === 'fillet' || d.kind === 'chamfer' ? 'Fillet / Chamfer' : d.kind === 'import' || d.kind === 'moveBody' ? title[d.kind] : `New ${title[d.kind].toLowerCase()}`}</div>
       {d.featureId !== undefined && <NameField value={d.name ?? ''} testId={`${testKind}-name`} onChange={(name) => set({ name })} />}
       {fields}
+      {needsSolid && (
+        <p className="hint warn" role="status" data-test="needs-solid">
+          {bodyNamedNow} is a surface, and {title[d.kind]} works on a solid. Thicken makes a surface a solid of a thickness; Sew closes surfaces that meet all round into one.
+        </p>
+      )}
       {edgeTool && errors.grip && <p className="hint warn" role="status" data-test="grip-size-error">{errors.grip}</p>}
       {edgeTool && <div className="toolrow">
         <button type="button" data-test={`${d.kind}-reset`} onClick={() => { re.getState().clearDraftPicks(); setAppliedDraft(null) }}>Reset</button>

@@ -17,6 +17,7 @@ import type { SceneManager } from '../viewer/SceneManager'
 import { captureProjectView, readProjectView } from '../viewer/projectView'
 import { useStore } from '../state/store'
 import { creaseSetting } from '../core/geometry/crease'
+import { unpackHidden } from '../core/hiddenTriangles'
 import { useDeviation } from '../state/deviationStore'
 import { useThickness } from '../state/thicknessStore'
 import { useFlat } from '../state/flatStore'
@@ -243,6 +244,15 @@ export function createProjectIo(deps: ProjectIoDeps) {
       useStore.setState({ appliedAlignment: alignment, ...(manifest.scan ? { fileName: manifest.scan.fileName } : {}) })
       elementScope.current = scope
       applyState()
+      // The triangles the project left hidden, put away again now the scan
+      // is on the stage. A mask that is not this scan's is let go: the scan
+      // opens whole, and the project says so no longer. With no viewport
+      // (a headless session) the record is kept as read, to be written back.
+      const hid = useStore.getState().scanHiddenTriangles
+      if (hid && sceneRef.current) {
+        const mask = unpackHidden(hid, hid.triangles)
+        if (!mask || sceneRef.current.setHiddenTriangleMask(mask) === 0) useStore.setState({ scanHiddenTriangles: null })
+      }
       useDeviation.setState((s) => ({ scopeVersion: s.scopeVersion + 1 }))
       // What of the project no section here owns is kept, to be written back.
       const unowned = keepUnownedParts(manifest, members)

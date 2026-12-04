@@ -88,6 +88,15 @@ function sheet(value: unknown, path: string): void {
 }
 
 function datums(s: RecordValue): void {
+  if (s.scanTint !== undefined) {
+    const tint = array(s.scanTint, 'scan.scanTint')
+    if (tint.length !== 3 || tint.some((c) => typeof c !== 'number' || !Number.isFinite(c) || c < 0 || c > 255)) invalid('scan.scanTint')
+  }
+  if (s.hiddenTriangles !== undefined) {
+    const hid = object(s.hiddenTriangles, 'scan.hiddenTriangles')
+    fields(hid, 'triangles hidden', 'number', 'scan.hiddenTriangles')
+    fields(hid, 'mask', 'string', 'scan.hiddenTriangles')
+  }
   fields(s, 'nextId nextNumber nextDimensionId', 'number', 'scan')
   fields(s, 'selectMode', 'string', 'scan')
   fields(s, 'showOverlays', 'boolean', 'scan')
@@ -148,6 +157,9 @@ export function validateProjectParts(raw: unknown): void {
   const d = object(m.deviation, 'deviation')
   fields(d, 'localMaxDistance range maxDistance tolerance nextProbeId targetSide', 'number', 'deviation')
   fields(d, 'rangeAuto maxDistanceAuto showElement showHistogram showNominal showScan showMap split', 'boolean', 'deviation')
+  if (d.mapOn !== undefined && d.mapOn !== 'scan' && d.mapOn !== 'reference') invalid('deviation.mapOn')
+  for (const key of ['nominalSeeThrough', 'nominalMesh', 'nominalBackfaces']) if (d[key] !== undefined) fields(d, key, 'boolean', 'deviation')
+  if (d.animScale !== undefined) fields(d, 'animScale', 'number', 'deviation')
   if (!['reference', 'element'].includes(d.source as string) || !['all', 'marked'].includes(d.targetScope as string)) invalid('deviation source or scope')
   if (d.mapFacingDeg !== undefined && d.mapFacingDeg !== null && typeof d.mapFacingDeg !== 'number') invalid('deviation.mapFacingDeg')
   file(d.reference, 'deviation.reference')

@@ -268,6 +268,28 @@ if (fromRibbon) {
   await new Promise((r) => setTimeout(r, 600))
   check(shut && readdirSync(out).length === before, 'Enter on Cancel closes the window and writes nothing')
 }
+// The window opens on its first step whatever its last export left it at
+// (1.3.98): Escape pressed the moment it is up, with no wait for it to
+// settle, closes it. Until then the first frame after a good export was
+// still the "working" step, deaf to Escape and Cancel (1.3.97's first CI run).
+{
+  let shut = 0
+  let live = 0
+  const ROUNDS = 4
+  for (let i = 0; i < ROUNDS; i++) {
+    const wrote = await exportAs('step-ap214')
+    if (!wrote.file) break
+    await click(page, '[data-app-menu-button]')
+    await click(page, '[data-test="menu-export-model"]:not([disabled])')
+    await page.waitForSelector('[data-test="export-model-dialog"]', { timeout: 10_000 })
+    if (await page.$eval('[data-test="export-model-cancel"]', (b) => !b.disabled).catch(() => false)) live++
+    await page.keyboard.press('Escape')
+    const gone = await page.waitForFunction(() => document.querySelector('[data-test="export-model-dialog"]') === null, { timeout: 2_000 }).then(() => true).catch(() => false)
+    if (gone) shut++
+    else await click(page, '[data-test="export-model-cancel"]:not([disabled])').catch(() => {})
+  }
+  check(shut === ROUNDS && live === ROUNDS, `after an export the window opens on its first step: Escape at once closes it (${shut} of ${ROUNDS}, Cancel live ${live})`)
+}
 // ---- fitted primitives go out with the model, as the reference's do ---------------------
 // A cylinder and a plane as Extract Primitives leaves them: elements, not bodies.
 await page.evaluate(() => {

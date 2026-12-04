@@ -44,9 +44,12 @@ export function cadImportText(name: string, text: string): CadImportText {
       const r = igesToStep(text, cadImportName(name))
       const left = Object.entries(r.skipped)
       const parts: string[] = []
-      if (left.length > 0) parts.push(`${left.reduce((n, [, k]) => n + k, 0)} surface${left.reduce((n, [, k]) => n + k, 0) === 1 ? '' : 's'} left out (${left.map(([why, k]) => `${k} with ${why}`).join('; ')})`)
+      // Solids given whole (by topology) are not counted among the faces.
+      const read = [...(r.solids > 0 ? [`${r.solids} solid${r.solids === 1 ? '' : 's'}`] : []), ...(r.faces > 0 || r.solids === 0 ? [`${r.faces} face${r.faces === 1 ? '' : 's'}`] : [])]
+      if (left.length > 0) parts.push(`${left.reduce((n, [, k]) => n + k, 0)} left out (${left.map(([why, k]) => `${k} with ${why}`).join('; ')})`)
+      if (r.blanked > 0) parts.push(r.blanked === 1 ? '1 was hidden in the file (blanked) and is shown here' : `${r.blanked} were hidden in the file (blanked) and are shown here`)
       if (r.looseCurves > 0) parts.push(`${r.looseCurves} loose curve${r.looseCurves === 1 ? '' : 's'} not imported`)
-      return { text: r.step, from: 'iges', ...(parts.length > 0 ? { note: `${name}: ${r.faces} face${r.faces === 1 ? '' : 's'} read; ${parts.join(', ')}.` } : {}) }
+      return { text: r.step, from: 'iges', ...(parts.length > 0 ? { note: `${name}: ${read.join(' and ')} read; ${parts.join(', ')}.` } : {}) }
     } catch (e) {
       if (e instanceof IgesImportError) throw new CadImportError(`${name} could not be imported — ${e.message}`)
       throw new CadImportError(`${name} could not be read as an IGES file — ${e instanceof Error ? e.message : String(e)}`)

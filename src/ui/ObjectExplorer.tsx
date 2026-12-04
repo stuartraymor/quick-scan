@@ -20,7 +20,7 @@ import { panelAllows, panelRefusal, usePanelAccess, type PanelOperation } from '
 import { useUnits } from '../app/useUnits'
 import { sectionRefElement } from '../core/section/frame'
 import { dependencyCard, dependencyCascade, dimensionsOn, historyTree } from '../core/explorerDependencies'
-import { publishExplorerEntries, registerExplorerIsolate, useExplorer } from '../state/explorerStore'
+import { endOfModelActions, publishExplorerEntries, registerExplorerIsolate, useExplorer } from '../state/explorerStore'
 import { ExplorerDeleteConfirm, ExplorerMenu, ExplorerProperties, explorerMenuAt, pickColor, type ExplorerMenuAt, type ExplorerMenuItem, type PropertyRow } from './ExplorerMenu'
 import './object-explorer.css'
 
@@ -574,6 +574,7 @@ export function ObjectExplorer({ pluginObjects, pluginHistoryEntries = [], plugi
     return <ExplorerMenu at={menu.at} head="End of Model" onClose={close} note={note} testId="explorer-end-menu" items={[
       { label: 'Place at Start', testId: 'explorer-end-start', ...off('structure'), onSelect: () => { if (!refuses('structure')) placeEndOfModelAtStart() } },
       { label: 'Place at End', testId: 'explorer-end-end', ...off('structure', rollbackAt === null), onSelect: () => { if (!refuses('structure')) documentHistoryToEnd() } },
+      ...endOfModelActions().flatMap((a, i): (ExplorerMenuItem | 'separator')[] => [...(i === 0 ? ['separator' as const] : []), { label: a.label, testId: a.testId, disabled: a.disabled || access.structure !== null, title: access.structure ?? a.title, onSelect: () => { if (!refuses('structure')) a.onSelect() } }]),
     ]} />
   })() : null
 

@@ -55,7 +55,7 @@ const chipsAt = async (p) => {
   const keys = await page.$$eval('[data-test=context-chips] button', (bs) => bs.map((b) => (b.getAttribute('data-test') ?? '').replace(/^chip-/, '')))
   return { sel, keys }
 }
-const SOLID_ONLY = ['move-face', 'snap', 'shell', 'delete-face', 'hole', 'thread', 'draft']
+const SOLID_ONLY = ['move-face', 'snap', 'shell', 'hole', 'thread', 'draft']
 
 // The block's top face.
 const solid = await chipsAt([20, 10, 10])
@@ -69,5 +69,88 @@ check(sheet.sel?.kind === 'bodyFace' && !!bodies.find((b) => b.id === sheet.sel.
 check(sheet.keys.length > 0 && SOLID_ONLY.every((k) => !sheet.keys.includes(k)), `the sheet's face offers none of what needs a solid (${sheet.keys.join(', ')})`)
 check(['sketch-here', 'extrude-face', 'mirror', 'move-body'].every((k) => sheet.keys.includes(k)), `and still offers Sketch, Extrude, Mirror and Move (${sheet.keys.join(', ')})`)
 await page.screenshot({ path: shotPath('sheet-chips-sheet.png') })
+
+// ---- 1.4.0: Delete face on the sheet takes the face off and leaves the rest --------------
+check(sheet.keys.includes('delete-face'), 'the sheet’s face offers Delete face')
+const sheetId = sheet.sel.body
+const facesOf = (id) => re((id) => window.__re.store.getState().bodies.find((b) => b.id === id)?.faces ?? null, id)
+check((await facesOf(sheetId)) === 2, 'the L is two faces')
+await page.click('[data-test=chip-delete-face]')
+await page.waitForSelector('[data-test=delete-face-editor]')
+const box = await page.evaluate(() => ({ hint: document.querySelector('[data-test=delete-face-hint]')?.textContent ?? '', picked: document.querySelector('[data-test=delete-face-faces]')?.textContent ?? '' }))
+check(/On a surface the faces are taken off and the rest stays/.test(box.hint) && /1 face picked/.test(box.picked), `the box says what Delete face does on a surface, one face picked (${box.picked})`)
+await page.click('[data-test=delete-face-create]:not([disabled])')
+await page.waitForFunction(() => !window.__re.store.getState().featureDraft && !window.__re.store.getState().building, { timeout: 60_000 })
+await sleep(500)
+const after = await re(() => { const s = window.__re.store.getState(); return { bodies: s.bodies.map((b) => ({ id: b.id, surface: !!b.surface, faces: b.faces })), last: s.features.at(-1)?.kind, failed: Object.values(s.featureStatus ?? {}).filter((r) => r?.status === 'failed').length } })
+console.log('after Delete face:', JSON.stringify(after))
+const left = after.bodies.find((b) => b.surface)
+check(after.last === 'deleteFace' && left?.faces === 1 && after.bodies.length === 2, 'built: the sheet is the one face left, still a surface, the solid untouched')
+await page.screenshot({ path: shotPath('sheet-chips-deleted.png') })
+
+// ---- Shell opened on a surface says at once that it needs a solid ------------------------
+await re((id) => window.__re.store.getState().startFeature('shell', { body: id, faces: [] }), left.id)
+await page.waitForSelector('[data-test=shell-editor]')
+const shell = await page.evaluate(() => ({ note: document.querySelector('[data-test=needs-solid]')?.textContent ?? '', create: document.querySelector('[data-test=shell-create]')?.disabled ?? null }))
+check(/is a surface, and Shell works on a solid\. Thicken/.test(shell.note) && shell.create === true, `Shell on the surface: "${shell.note.trim()}", and Create is off`)
+// The solid picked instead: the note goes and Create is there.
+await page.select('[data-test=shell-body]', String(after.bodies.find((b) => !b.surface).id))
+await sleep(300)
+const onSolid = await page.evaluate(() => ({ note: document.querySelector('[data-test=needs-solid]') !== null, create: document.querySelector('[data-test=shell-create]')?.disabled ?? null }))
+check(!onSolid.note && onSolid.create === false, 'with the solid picked the note goes and Create is on')
+await re(() => window.__re.store.getState().cancelFeature())
+
+// ---- Suppress from the History tree's own menu -------------------------------------------------
+const del = await re(() => window.__re.store.getState().features.at(-1).id)
+const row = await page.$(`[data-test=explorer-history-row-${del}]`)
+if (row) {
+  await row.click({ button: 'right' })
+  await page.waitForSelector('[data-test=explorer-feature-suppress]')
+  check((await page.$eval('[data-test=explorer-feature-suppress]', (b) => b.textContent)).includes('Suppress'), 'the History tree’s menu offers Suppress')
+  await page.click('[data-test=explorer-feature-suppress]')
+  await page.waitForFunction((id) => window.__re.store.getState().features.find((f) => f.id === id)?.suppressed === true && !window.__re.store.getState().building, { timeout: 60_000 }, del)
+  await sleep(400)
+  check((await facesOf(left.id)) === 2 || (await re(() => window.__re.store.getState().bodies.find((b) => b.surface)?.faces)) === 2, 'suppressed, the sheet has both faces again')
+  await (await page.$(`[data-test=explorer-history-row-${del}]`)).click({ button: 'right' })
+  await page.waitForSelector('[data-test=explorer-feature-suppress]')
+  check((await page.$eval('[data-test=explorer-feature-suppress]', (b) => b.textContent)).includes('Build Again'), 'and then offers Build Again')
+  await page.click('[data-test=explorer-feature-suppress]')
+  await page.waitForFunction((id) => !window.__re.store.getState().features.find((f) => f.id === id)?.suppressed && !window.__re.store.getState().building, { timeout: 60_000 }, del)
+  await sleep(400)
+  check((await re(() => window.__re.store.getState().bodies.find((b) => b.surface)?.faces)) === 1, 'built again, the face is off again')
+} else check(false, `the History tree has a row for the Delete face (explorer-history-row-${del})`)
+
+// ---- the ribbon's Shell opens at the Thickness map's wall, as the panel's does (1.4.2) ----
+await page.evaluate(async () => {
+  const { useThickness } = await import('/src/state/thicknessStore.ts')
+  const { thicknessStats } = await import('/src/core/thickness/thickness.ts')
+  // A map's reading as the measurement leaves it: every point 2.337 mm thick.
+  useThickness.setState({ status: 'ready', stats: thicknessStats(new Float32Array(64).fill(2.337), 1) })
+})
+await page.click('[data-test=tab-cad]').catch(() => {})
+const shellKey = await page.$('[data-test=ribbon-shell]')
+if (shellKey) {
+  await shellKey.click()
+  await page.waitForSelector('[data-test=shell-editor]')
+  const wall = await re(() => { const d = window.__re.store.getState().featureDraft; return d && { thickness: d.thickness, from: d.thicknessFrom } })
+  check(wall?.from === 'map' && Math.abs(wall.thickness - 2.35) < 1e-9, `the ribbon’s Shell opens at the map’s mean to the twentieth: ${JSON.stringify(wall)}`)
+  await re(() => window.__re.store.getState().cancelFeature())
+} else check(false, 'the CAD ribbon has a Shell key (ribbon-shell)')
+
+// ---- Play History from the End of Model marker's menu (1.4.2) -----------------------------------
+const marker = await page.$('[data-test=explorer-end-model]')
+if (marker) {
+  await marker.click({ button: 'right' })
+  await page.waitForSelector('[data-test=explorer-end-play]')
+  check(await page.$eval('[data-test=explorer-end-play]', (b) => !b.disabled && /Play History/.test(b.textContent ?? '')), 'End of Model’s menu offers Play History')
+  await page.click('[data-test=explorer-end-play]')
+  await page.waitForFunction(() => window.__re.store.getState().playback !== null, { timeout: 10_000 })
+  await page.waitForSelector('[data-test=playback-bar]', { timeout: 10_000 })
+  check(true, 'the playback runs and its keys are on the CAD panel')
+  await page.click('[data-test=playback-stop]')
+  await page.waitForFunction(() => window.__re.store.getState().playback === null && !window.__re.store.getState().building, { timeout: 60_000 })
+  const end = await re(() => { const s = window.__re.store.getState(); return { rolled: s.rolledBack.length, features: s.features.length } })
+  check(end.rolled === 0 && end.features >= 4, `stopped, the model is whole again (${JSON.stringify(end)})`)
+} else check(false, 'the History tree has the End of Model marker (explorer-end-model)')
 
 await finish(browser, consoleErrors)

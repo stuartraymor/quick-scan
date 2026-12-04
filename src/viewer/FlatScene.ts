@@ -1899,9 +1899,10 @@ export class FlatScene {
    * seen: a white card behind the cut would be a page the cut is not on, so
    * the plane is there to be clicked and framed and the stage shows through.
    * With `flyMs` the view flies to the new framing rather than jumping —
-   * for a sheet whose cut came in after it was first laid.
+   * for a sheet whose cut came in after it was first laid. With null the
+   * sheet is laid and the view left where the operator has it.
    */
-  setBlankSheet(min: Vec2, max: Vec2, flyMs = 0): void {
+  setBlankSheet(min: Vec2, max: Vec2, flyMs: number | null = 0): void {
     this.texture?.dispose()
     this.texture = null
     this.material.map = null
@@ -1914,7 +1915,8 @@ export class FlatScene {
     this.sheet.visible = true
     this.bounds = { x0: min[0], y0: min[1], x1: max[0], y1: max[1] }
     this.layoutSheet()
-    this.frame(flyMs)
+    if (flyMs === null) this.viewport.invalidate()
+    else this.frame(flyMs)
   }
 
   /** The calibration changed: same pixels, different millimetres. A bare

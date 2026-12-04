@@ -25,6 +25,7 @@ import { useAutoFreeformDialog } from './AutoFreeformDialog'
 import { openWrapSurface } from './WrapSurfaceDialog'
 import { useFreeformSketchDialog } from './FreeformSketchDialog'
 import { reverseSession } from '../app/reSession'
+import { shellWallFromMap } from '../app/shellWall'
 import { useMark } from '../../../src/state/markStore'
 import { bodiesOfPick } from '../core/bodyFolders'
 import { selectionItems } from '../state/reTypes'
@@ -226,7 +227,7 @@ export function useReverseRibbonActions(onExport: () => void, onCompare: () => v
     patternCircular: action(() => state.startFeature('pattern', { mode: 'circular' }), state.bodies.length > 0, 'Create or import a body first.'),
     patternLinear: action(() => state.startFeature('pattern', { mode: 'linear' }), state.bodies.length > 0, 'Create or import a body first.'),
     mirror: action(() => state.startFeature('mirror'), state.bodies.length > 0, 'Create or import a body first.'),
-    shell: action(() => state.startFeature('shell'), state.bodies.length > 0, 'Create or import a body first.'),
+    shell: action(() => state.startFeature('shell', shellWallFromMap()), state.bodies.length > 0, 'Create or import a body first.'),
     draft: action(() => state.startFeature('draft'), state.bodies.length > 0, 'Create or import a body first.'),
     moveBody: action(() => state.startFeature('moveBody', { bodies: state.bodies.filter((b) => b.visible).map((b) => b.id) }), state.bodies.length > 0, 'Create or import a body first.'),
     scaleBody: action(() => { state.startFeature('moveBody', { bodies: state.bodies.filter((b) => b.visible).map((b) => b.id) }); useReverse.setState((s) => (s.featureDraft?.kind === 'moveBody' ? { featureDraft: { ...s.featureDraft, scale: 1 } } : {})); useStore.getState().setStatus('Scale body: type the factor in Scale — 2 doubles every size, 0.5 halves it — then Create.') }, state.bodies.length > 0, 'Create or import a body first.'),

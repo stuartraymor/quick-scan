@@ -2970,6 +2970,7 @@ export class Builder {
       case 'deleteFace': {
         const found = this.findFaces(step.body, step.faces, step.id, { asked: step.facesWhere })
         if ('lost' in found) throw new Error(`A face this feature deletes is gone (was: ${found.lost}).`)
+        if (body.surface) return this.deleteSheetFaces(body, found.hashes)
         const before = k.faces(body.shape)
         const shape = k.deleteFaces(body.shape, found.hashes)
         // The faces round the gap ran on over it, each on its own surface:
@@ -3736,6 +3737,30 @@ export class Builder {
     } finally {
       k.release(...copies)
     }
+  }
+
+  /**
+   * Delete faces on a surface body (1.4.0): the faces are taken off and the
+   * rest stay as they are — a patch out of a sheet, nothing run on to close
+   * the gap as on a solid, for a surface has no gap to close. The faces left
+   * are sewn again where they still meet; where taking a face from the
+   * middle leaves them apart, the body is those pieces and the step says so.
+   */
+  private deleteSheetFaces(body: Body, hashes: readonly number[]): Tracked & { patches?: Map<number, number> } {
+    const k = this.kernel
+    const gone = new Set(hashes)
+    const all = k.facesOf(body.shape)
+    const rest = all.filter((f) => !gone.has(k.faceHashes(f)[0]))
+    let sewn: { shape: Shape; pieces: number }
+    try {
+      if (rest.length === 0) throw new Error(`These are all the faces ${body.name} has: delete the body itself instead.`)
+      if (rest.length === all.length) throw new Error('None of the faces picked is on this surface.')
+      sewn = rest.length === 1 ? { shape: rest[0], pieces: 1 } : k.sewSheet(rest, SHEET_SEW_MM)
+    } finally {
+      for (const f of all) if (rest.length !== 1 || f !== rest[0]) k.release(f)
+    }
+    if (sewn.pieces > 1) this.stepWarnings.push(this.apartWords(body.name, sewn.pieces))
+    return { shape: sewn.shape, ...this.sheetHistory([body], sewn.shape) }
   }
 
   /** A sheet trimmed or sewn: its faces traced to the faces of the sheets
@@ -4529,7 +4554,7 @@ export class Builder {
       const before = new Map(body.origins)
       const intoPieces = step.kind === 'boolean' ? this.bodyFamily(step).slice(1) : []
       for (const id of step.kind === 'boolean' ? [...this.toolFamily(step), ...intoPieces] : []) for (const [h, o] of this.bodies.get(id)?.origins ?? []) before.set(h, o)
-      if (body.surface && !['offsetBody', 'pattern', 'split', 'boolean', 'fillet', 'chamfer'].includes(step.kind)) {
+      if (body.surface && !['offsetBody', 'pattern', 'split', 'boolean', 'fillet', 'chamfer', 'deleteFace'].includes(step.kind)) {
         fail(step.id, 'This operation requires a solid. Thicken the sheet or join and close its boundaries first.')
         return
       }

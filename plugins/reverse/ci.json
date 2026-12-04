@@ -4,6 +4,8 @@
     "scripts/e2e-agent-reverse.mjs",
     "scripts/e2e-reverse-import-move.mjs",
     "scripts/e2e-export-model.mjs",
+    "scripts/e2e-iges-subfigures.mjs",
+    "scripts/e2e-sketch-box.mjs",
     "scripts/e2e-reverse-body-tree.mjs",
     "scripts/e2e-cad-shader-reuse.mjs",
     "scripts/e2e-reverse-sample.mjs",
@@ -66,6 +68,7 @@
     "scripts/e2e-sketch-audit.mjs",
     "scripts/e2e-agent-sketch.mjs",
     "scripts/e2e-save-open-work.mjs",
-    "scripts/e2e-sketch-overlay-redraw.mjs"
+    "scripts/e2e-sketch-overlay-redraw.mjs",
+    "scripts/e2e-sketch-reference-view.mjs"
   ]
 }

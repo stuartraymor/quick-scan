@@ -1,3 +1,35 @@
+## Quick Scan 1.4.2 | Shell opens at the measured wall from the ribbon, and Play is in the History tree
+
+- **CAD › Shell on the ribbon opens at the wall the Thickness map measured,** as the Shell key on the CAD panel already did. From the ribbon it opened at the default wall.
+- **Play History is in the End of Model marker's right-click menu.** It plays the part being built step by step. The Play key was only on the CAD panel.
+
+## Quick Scan 1.4.1 | IGES files built from repeated parts, and hollow solids, come in whole
+
+- **An IGES file that places its parts by subfigure comes in with every copy in its place.** Some programs write a part once and then say where each copy goes. Quick Scan read the part once, where it was written, and ignored the copies. Each copy is now read where the file puts it, including copies inside other copies. A copy placed at a scale other than 1 is left out, and the import note says so.
+- **A hollow solid in an IGES file comes in hollow.** A solid written with inner shells was read as a full block.
+- **The import note says when faces were hidden in the file.** They are read and shown all the same, so nothing is lost without a word.
+
+## Quick Scan 1.4.0 | Delete faces works on surfaces, and tools that need a solid say so at once
+
+- **Delete face on a surface takes the face off and leaves the rest.** Click a face of a surface body and Delete face is offered; the patch goes and the other faces stay as they are. If that leaves the surface in separate pieces, the step says so. On a solid nothing changes: the faces round the gap still run on to close it. Before, every Delete face on a surface was refused.
+- **Shell, Hole, Thread, Draft and Move face say at once when the body is a surface.** The box names the body, says the tool works on a solid, and points to Thicken and Sew; Create stays off until a solid is picked. Before, the box could be filled in and the build then refused it.
+- **Suppress and Build Again are in the History tree's right-click menu.** They were only on the CAD panel's rows, which are there only on the CAD tabs.
+- A different sketch put on a sheet that is already up is framed like a newly opened one. Since 1.3.99 it could be left out of view.
+
+## Quick Scan 1.3.99 | The sketch view stays where you put it when the reference changes
+
+- **The sketch view no longer leaves on its own.** A sketch opened on a scan is framed on its slice, as before. After that, moving the plane to a level, Clear, or putting another section's curves under the sketch lays the sheet again and leaves the view where it is. Each of those used to fly the view back out to the whole sheet, off the corner being worked on.
+- **An AI save cannot leave half a file.** A file an assistant writes over another is written beside it, read back, and only then put in its place. A project it replaces is kept beside it as `.bak`, as File › Save keeps it, and the answer says where.
+- The three ways edge detection on an image can end without edges (the detection fails, the image is closed while it runs, a newer detection overtakes it) now have tests.
+
+## Quick Scan 1.3.98 | A project opens with the scan as you left it: hidden triangles, its colour, and how the comparison was shown
+
+- **Hidden triangles are saved with the project.** What Hide Selected, Isolate and Invert Hidden put away stays away when the project is opened again, and Show Hidden brings it back. Before, every project opened with the whole scan showing. Export Scan Data still writes the whole scan.
+- **The scan's colour is saved with the project.** A colour from Auto colorize, or one picked on the scan's row in Objects, comes back when the project opens. Set Default Color takes it off again.
+- **The comparison opens as it was shown.** Which part wears the deviation map (the scan or the reference), the reference drawn see-through, with its triangle edges or with its far side told apart, and an animation scale you set yourself are saved with the project. Projects saved before 1.3.98 open as they always did.
+- **Hiding triangles or colouring the scan counts as a change to save,** so Quick Scan asks before you close without saving them.
+- **The Export Model window always opens on its first step.** After a finished export it could, for an instant on opening again, ignore Escape and Cancel.
+
 ## Quick Scan 1.3.97 | A tube of surfaces comes back from IGES as a surface, and STEP files name Quick Scan
 
 Found by driving the installed 1.3.96: its own IGES file, imported again, lost a surface on the way back out.

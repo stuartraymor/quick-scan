@@ -9,6 +9,7 @@
 // navigation, the colour scheme, the export forms, the sharp edges.
 
 import type { Extent } from '../core/geometry/bounds'
+import type { HiddenTrianglesJson } from '../core/hiddenTriangles'
 import { create } from 'zustand'
 import { elementKindInfo, elementNameStem } from '../core/elements/kinds'
 import {
@@ -177,6 +178,14 @@ interface AppState {
   translucent: boolean
   /** Draw the triangle edges on the scan. */
   wireframe: boolean
+  /** The colour the scan wears by the operator's choice (Auto colorize, the
+   *  scan row's colour), 0-255 a channel, or null for the stage's own.
+   *  Saved with the project since 1.3.98. */
+  scanTint: [number, number, number] | null
+  /** The scan's triangles put away with Hide Selected / Isolate, as the
+   *  project keeps them (core/hiddenTriangles), or null when none is. The
+   *  viewport holds what is drawn; this follows it. */
+  scanHiddenTriangles: HiddenTrianglesJson | null
   /** The scan came with colours of its own — a textured OBJ — which bare
    *  surface wears in place of the stage's scan colour. */
   scanColors: boolean
@@ -409,6 +418,7 @@ interface AppState {
   setShowBackfaces: (v: boolean) => void
   setTranslucent: (v: boolean) => void
   setWireframe: (v: boolean) => void
+  setScanTint: (rgb: [number, number, number] | null) => void
   setShowScanColors: (v: boolean) => void
   setNavScheme: (id: string) => void
   setViewTheme: (id: string) => void
@@ -598,6 +608,8 @@ export const useStore = create<AppState>()((set, get) => ({
   showBackfaces: true,
   translucent: false,
   wireframe: false,
+  scanTint: null,
+  scanHiddenTriangles: null,
   scanColors: false,
   showScanColors: true,
   navScheme: storedNavScheme(),
@@ -620,6 +632,8 @@ export const useStore = create<AppState>()((set, get) => ({
       modelBounds: null,
       statusText: 'Reading file…',
       errorText: null,
+      // What was hidden was hidden on the scan there was.
+      scanHiddenTriangles: null,
       ...freshScanState(),
     }),
 
@@ -1802,6 +1816,7 @@ export const useStore = create<AppState>()((set, get) => ({
   setShowBackfaces: (showBackfaces) => set({ showBackfaces }),
   setTranslucent: (translucent) => set({ translucent }),
   setWireframe: (wireframe) => set({ wireframe }),
+  setScanTint: (scanTint) => set({ scanTint }),
   setShowScanColors: (showScanColors) => set({ showScanColors }),
   setNavScheme: (navScheme) => {
     try {

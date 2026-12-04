@@ -18,7 +18,6 @@ import { SuppressedRow, SuppressKey, useFeatureMenu } from './FeatureMenu'
 import { SweepIcon } from './SweepFields'
 import { useStore } from '../../../src/state/store'
 import { useDocumentOrder } from '../../../src/state/documentOrderStore'
-import { useThickness } from '../../../src/state/thicknessStore'
 import { useLength } from '../../../src/app/useUnits'
 import type { SketchChains } from '../app/useReverseWorkspace'
 import { ElementRow } from '../../../src/ui/ElementRow'
@@ -35,6 +34,7 @@ import { bodiesOfPick } from '../core/bodyFolders'
 import { ThreadIcon } from './ThreadIcon'
 import { bodyFeatureReading, FEATURE_ICONS, keyParameter } from './featureReading'
 import { PlaybackBar, PlaybackKey } from './Playback'
+import { shellWallFromMap } from '../app/shellWall'
 import { KeyIcon } from './reIcons'
 import { StepFileKey } from './featureFields'
 import { cadImportName } from '../core/exchange/cadFile'
@@ -110,14 +110,9 @@ export function ReversePanel({ onOpenScan, onExportStep, onCompare, chainsOf }: 
     return met.length > 0 ? `Cuts ${met.map(bodyNames).join(', ')}` : 'Cut'
   }
   /** The shell's wall from the Thickness map's reading of the part, when
-   *  one was measured: its mean, to the twentieth of a millimetre — or, in
-   *  inches, to the round inch step beside it (0.005 in). */
+   *  one was measured (shellWallFromMap). */
   const startShell = (init?: Partial<FeatureDraft>) => {
-    const t = useThickness.getState()
-    const mean = t.status === 'ready' && t.stats && Number.isFinite(t.stats.mean) && t.stats.mean > 0 ? t.stats.mean : null
-    const inchStep = len.step(0.05)
-    const wall = mean === null ? null : len.units === 'mm' ? Math.round(mean * 20) / 20 : len.fromDisplay(Math.round(len.toDisplay(mean) / inchStep) * inchStep)
-    re.getState().startFeature('shell', { ...(wall !== null ? { thickness: wall, thicknessFrom: 'map' as const } : {}), ...init })
+    re.getState().startFeature('shell', { ...shellWallFromMap(), ...init })
   }
   const ready = kernelStatus === 'ready'
   const sketches = features.filter((f): f is SketchFeature => f.kind === 'sketch')
@@ -313,7 +308,7 @@ export function ReversePanel({ onOpenScan, onExportStep, onCompare, chainsOf }: 
               <Icon name="moveFace" />
               <span>Move face</span>
             </button>
-            <button data-test="feature-delete-face" disabled={!hasBody} title="Delete faces of the body and heal the gap — a fillet, a chamfer, a hole or a boss taken out, the faces round it run on to close over where it was: click a face of it, and the rest of the round or hole comes with it" onClick={() => re.getState().startFeature('deleteFace')}>
+            <button data-test="feature-delete-face" disabled={!hasBody} title="Delete faces of the body and heal the gap — a fillet, a chamfer, a hole or a boss taken out, the faces round it run on to close over where it was: click a face of it, and the rest of the round or hole comes with it. On a surface the faces are taken off and the rest stays" onClick={() => re.getState().startFeature('deleteFace')}>
               <KeyIcon name="deleteFace" />
               <span>Delete face</span>
             </button>

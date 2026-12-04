@@ -9,7 +9,8 @@
 // image, and which is written to a file only when it gives a path — or, in
 // a batch, where it cannot be shown, always.
 
-import { readdir, readFile, stat, writeFile, mkdir } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { copyFile, readdir, readFile, rename, rm, stat, writeFile, mkdir } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 
 export const toolName = (command) => command.name.replace(/\./g, '_')
@@ -391,11 +392,48 @@ export async function saveFileResult(result, args, { cwd, outDir }) {
   const given = args?.path ? absolute(String(args.path), cwd) : null
   const folder = given === null ? outDir : /[\\/]$/.test(String(args.path)) || (await stat(given).catch(() => null))?.isDirectory() ? given : null
   let target
+  let backup = null
   if (folder !== null) target = await writeNew(folder, name, file.bytes)
   else {
     target = given
     await mkdir(dirname(target), { recursive: true })
-    await writeFile(target, file.bytes)
+    backup = await replaceFile(target, file.bytes)
   }
-  return { ...result, file: { name: file.name, mimeType: file.mimeType, size: file.bytes.byteLength, path: target } }
+  return { ...result, file: { name: file.name, mimeType: file.mimeType, size: file.bytes.byteLength, path: target, ...(backup ? { backup } : {}) } }
+}
+
+/** `bytes` put in `target`'s place whole or not at all (1.3.99): written
+ *  beside it under a name of its own, read back, and only then renamed over
+ *  it, so a write that fails — a full disk, a killed process — leaves the
+ *  file that was there as it was. A project (`.scanruler`) it replaces is
+ *  kept beside it as `<name>.bak`, as the desktop's Save keeps it; returns
+ *  that backup's path, or null. */
+export async function replaceFile(target, bytes) {
+  const before = await stat(target).catch((e) => {
+    if (e?.code === 'ENOENT') return null
+    throw e
+  })
+  if (before && !before.isFile()) throw { code: 'failed', message: `${target} is not a file: nothing was written.` }
+  const id = randomUUID()
+  const temp = join(dirname(target), `.quickscan-${id}.tmp`)
+  const kept = join(dirname(target), `.quickscan-${id}.bak.tmp`)
+  let backup = null
+  try {
+    await writeFile(temp, bytes, { flag: 'wx' })
+    const back = await readFile(temp)
+    if (back.length !== bytes.byteLength || Buffer.compare(back, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)) !== 0) {
+      throw { code: 'failed', message: `The file did not read back as it was written; ${before ? 'the one already there is unchanged' : 'nothing was written'}.` }
+    }
+    if (before && extname(target).toLowerCase() === '.scanruler') {
+      // Copied, then renamed into place, so a backup is never half written.
+      await copyFile(target, kept)
+      backup = `${target}.bak`
+      await rename(kept, backup)
+    }
+    await rename(temp, target)
+  } finally {
+    await rm(temp, { force: true }).catch(() => {})
+    await rm(kept, { force: true }).catch(() => {})
+  }
+  return backup
 }

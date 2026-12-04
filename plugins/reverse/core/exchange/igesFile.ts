@@ -188,6 +188,8 @@ export interface IgesOut {
   subordinate?: boolean
   /** A member of a group: logically dependent, '02' in digits 3-4. */
   member?: boolean
+  /** Hidden in the program that wrote it: '01' in digits 1-2. */
+  blank?: boolean
   /** The entity use flag, digits 5-6: 5 for a curve in a surface's parameter space. */
   use?: number
   label?: string
@@ -255,7 +257,7 @@ export function writeIges(entities: readonly IgesOut[], meta: { product: string;
   const f8 = (v: number | string) => String(v).padStart(8)
   const dLines: string[] = []
   entities.forEach((e, index) => {
-    const status = `00${e.subordinate ? '01' : e.member ? '02' : '00'}${String(e.use ?? 0).padStart(2, '0')}00`
+    const status = `${e.blank ? '01' : '00'}${e.subordinate ? '01' : e.member ? '02' : '00'}${String(e.use ?? 0).padStart(2, '0')}00`
     const xf = e.transform !== undefined ? deOf(e.transform) : 0
     const a = f8(e.type) + f8(firstP[index]) + f8(0) + f8(0) + f8(e.level ?? 0) + f8(0) + f8(xf) + f8(0) + status
     const b = f8(e.type) + f8(0) + f8(e.color ?? 0) + f8(countP[index]) + f8(e.form ?? 0) + f8('') + f8('') + (e.label ?? '').slice(0, 8).padStart(8) + f8(0)

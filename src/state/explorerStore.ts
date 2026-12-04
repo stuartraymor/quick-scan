@@ -44,6 +44,16 @@ export function hideAllBut(show: () => void, label = 'Hide all but this'): boole
   return isolate ? isolate(show, label) : false
 }
 
+/** What a plugin adds to the End of Model marker's right-click menu (the
+ *  CAD workspace's Play). Read when the menu opens. */
+export interface EndOfModelAction { label: string; testId: string; disabled?: boolean; title?: string; onSelect: () => void }
+const endActions = new Set<() => EndOfModelAction[]>()
+export function registerEndOfModelActions(fn: () => EndOfModelAction[]): () => void {
+  endActions.add(fn)
+  return () => { endActions.delete(fn) }
+}
+export const endOfModelActions = (): EndOfModelAction[] => [...endActions].flatMap((fn) => fn())
+
 /** Whether the browser is up to show a delete's confirmation. */
 export const explorerConfirms = (): boolean => isolate !== null
 

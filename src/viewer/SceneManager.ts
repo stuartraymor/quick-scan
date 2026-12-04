@@ -19,6 +19,7 @@ import { DatumStage, type StagePlanes } from './datumStage'
 import { RegionColors } from './regionColors'
 import { fieldRampUniforms, setFieldRamp } from './fieldRamp'
 import { paintField, type Colormap, type FieldScale } from '../core/field/colormap'
+import { hiddenMaskOf, shownTriangles } from '../core/hiddenTriangles'
 import { SurfaceMarking, colorToRgb, type PaintBrush } from './marking'
 import { ExtendGrips, isPluginSide, isSectionSide, type GripSide, type PluginGrip } from './extendGrips'
 import { liftPoint } from '../core/section/lift'
@@ -463,6 +464,9 @@ export class SceneManager {
   onWorldPlanePick: ((axis: WorldAxis) => void) | null = null
   /** How many vertices the brush has marked, reported when a stroke ends. */
   onPaintChange: ((count: number) => void) | null = null
+  /** Called when what Hide Selected / Isolate put away changes, with how
+   *  many of the scan's triangles are now hidden (none once a scan goes). */
+  onHiddenChange: ((hidden: number) => void) | null = null
   /** A grip being dragged: which side, and how many millimetres it has been
    *  pulled out (negative in) since the drag began — or, for a section plane's
    *  grip, how far along its normal it has been moved. */
@@ -2296,7 +2300,9 @@ export class SceneManager {
     geometry.disposeBoundsTree?.()
     geometry.computeBoundsTree()
     this.invalidate()
-    return (this.fullIndex.count - kept.length) / 3
+    const hidden = (this.fullIndex.count - kept.length) / 3
+    this.onHiddenChange?.(hidden)
+    return hidden
   }
 
   /** Swap what is hidden for what is shown. Returns how many triangles are
@@ -2316,7 +2322,54 @@ export class SceneManager {
     geometry.disposeBoundsTree?.()
     geometry.computeBoundsTree()
     this.invalidate()
-    return (this.fullIndex.count - kept.length) / 3
+    const hidden = (this.fullIndex.count - kept.length) / 3
+    this.onHiddenChange?.(hidden)
+    return hidden
+  }
+
+  /** The scan's triangles in the order its file gives them, whatever is
+   *  hidden and however the picking BVH has since reordered the drawn
+   *  ones: what a saved mask of the hidden triangles counts along. */
+  private scanFileTriangles(): ArrayLike<number> | null {
+    const geometry = this.mesh?.geometry as THREE.BufferGeometry | undefined
+    const index = geometry?.getIndex()
+    if (!geometry || !index || geometry.groups.length > 1) return null
+    const full = this.fullIndex ?? index
+    return this.scanTriangleOrder.get(full) ?? null
+  }
+
+  /** Which triangles are hidden, a byte each (1 hidden) in the order of
+   *  the scan's file — or null when none is, or the scan keeps no such
+   *  order. What the project saves (core/hiddenTriangles). */
+  hiddenTriangleMask(): Uint8Array | null {
+    const index = (this.mesh?.geometry as THREE.BufferGeometry | undefined)?.getIndex()
+    const file = this.scanFileTriangles()
+    if (!index || !file || !this.fullIndex) return null
+    return hiddenMaskOf(file, index.array as ArrayLike<number>)
+  }
+
+  /** Hide the triangles a saved mask names — the scan as a project left
+   *  it. Returns how many are now hidden: 0, and nothing changed, when
+   *  the mask is not this scan's or would hide all of it or none. */
+  setHiddenTriangleMask(mask: Uint8Array): number {
+    const geometry = this.mesh?.geometry as THREE.BufferGeometry | undefined
+    const index = geometry?.getIndex()
+    const file = this.scanFileTriangles()
+    if (!geometry || !index || !file || mask.length * 3 !== file.length) return 0
+    const kept = shownTriangles(file, mask)
+    if (kept.length === 0 || kept.length === file.length) return 0
+    if (!this.fullIndex) {
+      this.fullIndex = index.clone()
+      const order = this.scanTriangleOrder.get(index)
+      if (order) this.scanTriangleOrder.set(this.fullIndex, order)
+    }
+    geometry.setIndex(new THREE.BufferAttribute(kept, 1))
+    geometry.disposeBoundsTree?.()
+    geometry.computeBoundsTree()
+    this.invalidate()
+    const hidden = (file.length - kept.length) / 3
+    this.onHiddenChange?.(hidden)
+    return hidden
   }
 
   /** Every triangle of the scan — the ones Hide Selected / Isolate took out
@@ -2336,6 +2389,7 @@ export class SceneManager {
     geometry.disposeBoundsTree?.()
     geometry.computeBoundsTree()
     this.invalidate()
+    this.onHiddenChange?.(0)
   }
 
   /** How far along the pick ray the scan is met, or null off it. */
@@ -3740,7 +3794,10 @@ export class SceneManager {
     this.sparseValues = null
     this.fieldWritten = null
     this.setAlignMirror(null)
-    this.fullIndex = null
+    if (this.fullIndex) {
+      this.fullIndex = null
+      this.onHiddenChange?.(0)
+    }
     this.setEditedMesh(null)
     this.regions.detach()
     this.marking.meshDisposed()
