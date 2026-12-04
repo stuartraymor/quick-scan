@@ -128,3 +128,19 @@ test('a failed copy leaves no partial preferences behind', () => {
     assert.equal(fsys.existsSync(pth.join(dir, 'QuickScan-v1.1.94', 'Local Storage')), false);
   } finally { fsys.rmSync(dir, { recursive: true, force: true }); }
 });
+test('recovery checkpoints come over with the preferences; a failed checkpoint copy keeps the preferences', () => {
+  const dir = profiles({ 'QuickScan-v1.3.73': 'prefs', 'QuickScan-v1.3.73-verification': 'smoke' });
+  const idb = (name) => pth.join(dir, name, 'IndexedDB', 'scanruler_app_0.indexeddb.leveldb');
+  fsys.mkdirSync(idb('QuickScan-v1.3.73'), { recursive: true });
+  fsys.writeFileSync(pth.join(idb('QuickScan-v1.3.73'), '000005.ldb'), 'checkpoint');
+  fsys.writeFileSync(pth.join(idb('QuickScan-v1.3.73'), 'LOCK'), '');
+  try {
+    assert.equal(seedProfile({ appData: dir, version: '1.3.74', fs: fsys, path: pth }), 'QuickScan-v1.3.73');
+    assert.equal(fsys.readFileSync(pth.join(idb('QuickScan-v1.3.74'), '000005.ldb'), 'utf8'), 'checkpoint');
+    assert.equal(fsys.existsSync(pth.join(idb('QuickScan-v1.3.74'), 'LOCK')), false);
+    const broken = { ...fsys, cpSync: (from, to, o) => { if (/IndexedDB/.test(from)) { fsys.mkdirSync(to, { recursive: true }); throw Object.assign(new Error('busy'), { code: 'EBUSY' }); } return fsys.cpSync(from, to, o); } };
+    assert.equal(seedProfile({ appData: dir, version: '1.3.75', fs: broken, path: pth }), 'QuickScan-v1.3.74');
+    assert.equal(prefs(dir, 'QuickScan-v1.3.75'), 'prefs');
+    assert.equal(fsys.existsSync(pth.join(dir, 'QuickScan-v1.3.75', 'IndexedDB')), false);
+  } finally { fsys.rmSync(dir, { recursive: true, force: true }); }
+});

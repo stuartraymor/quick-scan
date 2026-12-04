@@ -65,6 +65,11 @@ export function partAlignment({ clientRef, sceneRef, imports, maps, clearPreview
       // The real transform goes on and the preview of it comes off together.
       sceneRef.current?.applyTransform(m)
       sceneRef.current?.setAlignPreview(null)
+      if (useStore.getState().modelBounds) {
+        const scene = sceneRef.current
+        const modelBounds = scene ? scene.scanBounds() : await clientRef.current!.bounds().catch(() => null)
+        useStore.setState({ modelBounds })
+      }
       withAlignmentScope(scope,()=>useStore.getState().applyAlignment(m,scope.features))
       if (reset) useStore.getState().clearAppliedAlignment()
       // Thickness is invariant under a rigid move; its pins move with the scan.

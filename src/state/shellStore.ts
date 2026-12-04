@@ -19,6 +19,9 @@ export const CORE_WORKSPACES: readonly CoreWorkspace[] = ['elements', 'deviation
  *  plugins/api.ts. */
 export type Workspace = CoreWorkspace | (string & {})
 
+/** The workspaces the Analysis ribbon tab opens: see setRibbonTab. */
+const ANALYSIS_WORKSPACES: readonly Workspace[] = ['deviation', 'thickness', 'flat']
+
 interface ShellState {
   workspace: Workspace
   ribbonTab: string
@@ -27,6 +30,9 @@ interface ShellState {
   inspectorOpen: boolean
   /** The application menu opened from the Quick Scan mark (ui/AppMenu). */
   appMenuOpen: boolean
+  /** File › Export Model's dialog (ui/ExportModelDialog) is up. */
+  exportModelOpen: boolean
+  setExportModelOpen: (open: boolean) => void
   /** The Extract primitives dialog (ui/ExtractPrimitives) is open. */
   extractOpen: boolean
   /** What is selected in the Objects tree and by a box drawn on the stage:
@@ -69,6 +75,8 @@ export const useShell = create<ShellState>()((set) => ({
   // opens it, and the reopen key brings the dashboard back.
   inspectorOpen: false,
   appMenuOpen: false,
+  exportModelOpen: false,
+  setExportModelOpen: (exportModelOpen) => set({ exportModelOpen }),
   extractOpen: false,
   selection: [],
   multipleSectionsOpen: false,
@@ -93,7 +101,14 @@ export const useShell = create<ShellState>()((set) => ({
   setInspectorMode: (inspectorMode) => set({ inspectorMode, inspectorOpen: true }),
   // A tab shows its commands and nothing else, as QUICKSURFACE's do: the tool
   // panel stays as it was until a command opens it.
-  setRibbonTab: (ribbonTab, workspace) => set({ ribbonTab, ...(workspace ? { workspace } : {}) }),
+  // The Analysis tab holds three workspaces: Compare's deviation map, Wall
+  // thickness and 2D Measure. Coming back to the tab, or clicking it while
+  // there, keeps the one in use, as QUICKSURFACE keeps a command open across
+  // its ribbon tabs; the tab's Compare key is the way to the deviation map.
+  setRibbonTab: (ribbonTab, workspace) => set((s) => ({
+    ribbonTab,
+    ...(workspace && !(ANALYSIS_WORKSPACES.includes(workspace) && ANALYSIS_WORKSPACES.includes(s.workspace)) ? { workspace } : {}),
+  })),
   // Starting a command keeps the ribbon tab it was started from, as in QUICKSURFACE.
   setWorkspace: (workspace) => set({ workspace, inspectorOpen: true, editScanOpen: false, prepareStep: null }),
 }))

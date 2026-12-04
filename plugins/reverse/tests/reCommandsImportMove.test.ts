@@ -76,7 +76,7 @@ describe('a STEP file imported and moved through the commands', () => {
 
     // What the box would refuse, the command refuses with why.
     expect((await refused('reverse.feature.add', { feature: { kind: 'moveBody', bodies: ['Bracket'] } })).message).toMatch(/moves nothing/)
-    expect((await refused('reverse.import.step', { bytes: new TextEncoder().encode('solid stl'), name: 'part.stl' })).message).toMatch(/not a STEP file/)
+    expect((await refused('reverse.import.step', { bytes: new TextEncoder().encode('solid stl'), name: 'part.stl' })).message).toMatch(/not a STEP or IGES file/)
     expect((await refused('reverse.feature.add', { feature: { kind: 'import' } })).message).toMatch(/reverse.import.step/)
   }, 60_000)
 })

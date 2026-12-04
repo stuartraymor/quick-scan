@@ -235,10 +235,10 @@ export function measureWorkspace({ clientRef, sceneRef }: MeasureDeps) {
 
   /** Create the element the draft holds — or write the edit back. Returns the
    *  element's id, or null when the draft was not ready. */
-  const confirmDraft = (): number | null => {
+  const confirmDraft = (stay?: boolean): number | null => {
     const region = draftRegion.current
     const editing = useStore.getState().draft?.editId !== undefined
-    const id = useStore.getState().commitDraft()
+    const id = useStore.getState().commitDraft(stay)
     if (id === null) return null
     clearPreview()
     // The marking hands its surface over to the element that was made from it:
@@ -289,10 +289,11 @@ export function measureWorkspace({ clientRef, sceneRef }: MeasureDeps) {
     const s = useStore.getState()
     const d = s.draft
     if (!d || d.method !== 'plane-symmetry' || d.status === 'fitting') return
+    const seq = ++draftSeq.current
     const seedEl = d.seed != null && d.seed >= 0 ? dimensionRefsOf(s.elements, s.sections).find((e) => e.id === d.seed) : undefined
     const seedFit = seedEl?.fit?.kind === 'plane' ? seedEl.fit : null
     const seedBase = d.seed != null && d.seed < 0 ? baseSeedPlane(d.seed, s.modelCenter, s.modelSize) : null
-    const seedName = seedFit ? seedEl!.name : seedBase ? `the ${seedBase.name}` : null
+    const seedName = manualSeed ? 'the displayed plane' : seedFit ? seedEl!.name : seedBase ? `the ${seedBase.name}` : null
     s.setDraftWorking('Searching the scan for its mirror plane…')
     try {
       const marked = d.selection ?? null
@@ -301,7 +302,7 @@ export function measureWorkspace({ clientRef, sceneRef }: MeasureDeps) {
         marked,
       )
       const now = useStore.getState().draft
-      if (!now || now.method !== 'plane-symmetry') return
+      if (seq !== draftSeq.current || !now || now.method !== 'plane-symmetry' || now.status !== 'fitting') return
       const loose = r.rms > 0.1
       useStore.getState().setDraftParams(
         [...r.normal, ...r.point, r.rms, r.matched, r.sampled],
@@ -324,9 +325,17 @@ export function measureWorkspace({ clientRef, sceneRef }: MeasureDeps) {
       )
     } catch (e) {
       const now = useStore.getState().draft
-      if (now && now.method === 'plane-symmetry')
+      if (seq === draftSeq.current && now && now.method === 'plane-symmetry')
         useStore.getState().failDraft(e instanceof Error ? e.message : 'The symmetry search failed.')
     }
+  }
+
+  const symmetryPreview = {
+    analyze: (plane: { normal: Vec3; point: Vec3 }) =>
+      clientRef.current!.analyzeSymmetry(plane, useStore.getState().draft?.selection ?? undefined),
+    draw: (...args: Parameters<SceneManager['setSymmetryMirror']>) => sceneRef.current?.setSymmetryMirror(...args),
+    through: (a: {x: number; y: number}, b: {x: number; y: number}) =>
+      sceneRef.current?.symmetryPlaneThroughLine(a, b, useStore.getState().modelCenter) ?? null,
   }
 
   /** A centroid draft measures itself the moment it is opened: its numbers
@@ -389,6 +398,7 @@ export function measureWorkspace({ clientRef, sceneRef }: MeasureDeps) {
     confirmDraft,
     cancelDraft,
     findSymmetry,
+    symmetryPreview,
     measureCentroid,
     watch,
   }

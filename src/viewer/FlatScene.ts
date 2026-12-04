@@ -46,6 +46,16 @@ import { labelSpot } from '../core/flat/drawing'
 /** An axis-aligned box in document units. */
 interface DocBox { x0: number; y0: number; x1: number; y1: number }
 
+/** A run of draft marks drawn in its own colour, screen width and layer
+ *  (pieces are 4–4.6), instead of the draft colour under the pieces. */
+export interface DraftStroke {
+  fits: readonly FlatFit[]
+  color: string
+  width: number
+  drawOrder: number
+  opacity?: number
+}
+
 /** A sketch dimension for setSketchDimensions: what it measures and where
  *  its number sits, the number as written, and the id its edits go under —
  *  without one the number is only shown, and a click goes through it to the
@@ -187,6 +197,7 @@ export class FlatScene {
    *  own rather than with the curves: they are what the curves were fitted
    *  to, and a hair under a heavy curve is how the two read apart. */
   private edgeSegments: LineSegments2 | null = null
+  private edgePoints: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null
   private edgeMaterial = new LineMaterial({
     color: 0x11b5a5,
     linewidth: EDGE_LINE_DEFAULT,
@@ -504,7 +515,7 @@ export class FlatScene {
       kept.set(key, part)
     })
     for (const part of this.dimLabelPool.values()) {
-      if (part.id !== null && this.hoveredDimension === part.id && ![...kept.values()].some((k) => k.id === part.id)) {
+      if (part.id !== null && this.hoveredDimension === part.id) {
         this.hoveredDimension = null
         this.onDimensionHover?.(null)
       }
@@ -1466,6 +1477,7 @@ export class FlatScene {
     color = '#8b95a3',
     handles: readonly SplineHandle[] = [],
     interactivePins = true,
+    strokes: readonly DraftStroke[] = [],
   ): void {
     for (const dispose of this.draftCleanup) dispose()
     this.draftCleanup = []
@@ -1560,6 +1572,12 @@ export class FlatScene {
     for (const f of fits) {
       this.addPolylines(this.draftGroup, this.draftCleanup, this.fitPolyline(f), color, 0.9, 0.18)
     }
+    // Marks with their own colour, width and layer: a guide that must read
+    // over the lit pieces it lies along.
+    for (const s of strokes) {
+      const lines = s.fits.flatMap((f) => this.fitPolyline(f))
+      if (lines.length > 0) this.addPolylines(this.draftGroup, this.draftCleanup, lines, s.color, s.opacity ?? 1, 0.18, s.width, s.drawOrder)
+    }
     this.viewport.invalidate()
   }
 
@@ -1567,6 +1585,12 @@ export class FlatScene {
    *  null. One instanced LineSegments2 holds every chain — tens of thousands
    *  of segments are one draw call. */
   setEdgeChains(chains: EdgeChains | null): void {
+    if (this.edgePoints) {
+      this.edgePoints.removeFromParent()
+      this.edgePoints.geometry.dispose()
+      this.edgePoints.material.dispose()
+      this.edgePoints = null
+    }
     if (this.edgeSegments) {
       this.edgeGroup.remove(this.edgeSegments)
       this.edgeSegments.geometry.dispose()
@@ -1574,8 +1598,20 @@ export class FlatScene {
     }
     if (chains && chains.offsets.length > 1) {
       let segments = 0
+      const points: number[] = []
       for (let c = 0; c + 1 < chains.offsets.length; c++) {
-        segments += Math.max(0, chains.offsets[c + 1] - chains.offsets[c] - 1)
+        const start = chains.offsets[c], count = chains.offsets[c + 1] - start
+        if (count === 1) points.push(chains.points[start * 2], chains.points[start * 2 + 1], 0.05)
+        segments += Math.max(0, count - 1)
+      }
+      if (points.length) {
+        const geometry = new THREE.BufferGeometry()
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
+        const material = new THREE.PointsMaterial({ color: this.edgeMaterial.color, size: 2, sizeAttenuation: false,
+          depthTest: false, depthWrite: false, transparent: true, opacity: this.edgeMaterial.opacity })
+        this.edgePoints = new THREE.Points(geometry, material)
+        this.edgePoints.renderOrder = 2
+        this.edgeGroup.add(this.edgePoints)
       }
       const positions = new Float32Array(segments * 6)
       let at = 0
@@ -1589,11 +1625,13 @@ export class FlatScene {
           positions[at++] = 0.05
         }
       }
-      const geometry = new LineSegmentsGeometry()
-      geometry.setPositions(positions)
-      this.edgeSegments = new LineSegments2(geometry, this.edgeMaterial)
-      this.edgeSegments.renderOrder = 2
-      this.edgeGroup.add(this.edgeSegments)
+      if (segments) {
+        const geometry = new LineSegmentsGeometry()
+        geometry.setPositions(positions)
+        this.edgeSegments = new LineSegments2(geometry, this.edgeMaterial)
+        this.edgeSegments.renderOrder = 2
+        this.edgeGroup.add(this.edgeSegments)
+      }
     }
     this.layoutEdges()
     this.viewport.invalidate()
@@ -1861,9 +1899,10 @@ export class FlatScene {
    * seen: a white card behind the cut would be a page the cut is not on, so
    * the plane is there to be clicked and framed and the stage shows through.
    * With `flyMs` the view flies to the new framing rather than jumping —
-   * for a sheet whose cut came in after it was first laid.
+   * for a sheet whose cut came in after it was first laid. With null the
+   * sheet is laid and the view left where the operator has it.
    */
-  setBlankSheet(min: Vec2, max: Vec2, flyMs = 0): void {
+  setBlankSheet(min: Vec2, max: Vec2, flyMs: number | null = 0): void {
     this.texture?.dispose()
     this.texture = null
     this.material.map = null
@@ -1876,7 +1915,8 @@ export class FlatScene {
     this.sheet.visible = true
     this.bounds = { x0: min[0], y0: min[1], x1: max[0], y1: max[1] }
     this.layoutSheet()
-    this.frame(flyMs)
+    if (flyMs === null) this.viewport.invalidate()
+    else this.frame(flyMs)
   }
 
   /** The calibration changed: same pixels, different millimetres. A bare
@@ -2022,6 +2062,17 @@ export class FlatScene {
     this.viewport.setNavScheme(scheme)
   }
 
+  /** Settings → Navigation → Reverse zoom direction, as the main view
+   *  (SceneManager.setReverseZoom). Not passed to the sheets before 1.3.89. */
+  setReverseZoom(on: boolean): void {
+    this.viewport.nav.reverseWheel = on
+  }
+
+  /** Settings → Navigation → Mouse wheel sensitivity, as the main view. */
+  setWheelSensitivity(v: number): void {
+    this.viewport.nav.wheelSensitivity = v
+  }
+
   setViewTheme(theme: ViewTheme): void {
     this.viewport.setTheme(theme)
   }
@@ -2036,6 +2087,10 @@ export class FlatScene {
   /** The colour of the edge chains — the sketch draws its slice in one
    *  that reads against the cut part under it. */
   setEdgeColor(color: THREE.ColorRepresentation, opacity = 0.85): void {
+    if (this.edgePoints) {
+      this.edgePoints.material.color.set(color)
+      this.edgePoints.material.opacity = opacity
+    }
     this.edgeMaterial.color.set(color)
     this.edgeMaterial.opacity = opacity
     this.viewport.invalidate()

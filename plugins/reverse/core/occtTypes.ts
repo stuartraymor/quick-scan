@@ -15,6 +15,11 @@ export interface OcctLike {
   makeBSplineEdge(poles: number[], weights: number[], knots: number[], multiplicities: number[], degree: number, periodic?: boolean): number
   makeWire(edges: number[]): number
   makeFace(wire: number): number
+  makeFaceOnSurface(face: number, wire: number): number
+  fixWireOnFace(wire: number, face: number, tolerance: number): number
+  outerWire(face: number): number
+  shapeOrientation(shape: number): 'forward' | 'reversed' | 'internal' | 'external'
+  reverseShape(shape: number): number
   addHolesInFace(face: number, holes: number[]): number
   extrude(shape: number, dx: number, dy: number, dz: number): number
   draftPrism(shape: number, dx: number, dy: number, dz: number, angleDeg: number): number
@@ -38,7 +43,7 @@ export interface OcctLike {
   makeVertex(x: number, y: number, z: number): number
   makeCompound(shapes: number[]): number
   unifySameDomain(shape: number): number
-  getSubShapes(shape: number, type: 'solid' | 'shell' | 'face' | 'edge'): number[]
+  getSubShapes(shape: number, type: 'solid' | 'shell' | 'face' | 'edge' | 'wire'): number[]
   /** A solid closed by a shell. */
   makeSolid(shell: number): number
   subShapeCount(shape: number, type: 'solid' | 'shell' | 'face' | 'wire' | 'edge'): number
@@ -59,6 +64,10 @@ export interface OcctLike {
   curveParameters(edge: number): { first: number; last: number }
   curvePointAtParam(edge: number, t: number): XYZ
   curveTangent(edge: number, t: number): XYZ
+  getNurbsCurveData(edge: number): {
+    degree: number; periodic: boolean; rational: boolean
+    knots: ArrayLike<number>; multiplicities: ArrayLike<number>; poles: ArrayLike<number>; weights: ArrayLike<number>
+  }
   curveSplit(edge: number, parameter: number): [number, number]
   curveLength(edge: number): number
   edgeToFaceMap(shape: number, upper: number): number[]
@@ -122,8 +131,9 @@ export interface OcctLike {
 /** An OCCT document of named, coloured shapes — what a STEP file keeps a
  *  body's name and colour in. */
 interface XcafLike {
-  addShape(shape: number, options?: { name?: string; color?: [number, number, number] }): number
-  exportSTEP(): string
+  addShape(shape: number, options?: { name?: string; color?: [number, number, number]; assembly?: boolean }): number
+  /** `schema`: the second kernel build's alone (ReKernel.writeStepAs). */
+  exportSTEP(options?: { schema?: string }): string
   close(): void
 }
 

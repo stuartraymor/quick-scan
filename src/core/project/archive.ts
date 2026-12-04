@@ -47,7 +47,11 @@ export interface UnpackedProject {
   members: Map<string, Uint8Array>
 }
 
-const PROJECT_LIMITS = { members: 16, manifestBytes: 64 * 1024 * 1024, totalBytes: 1024 * 1024 * 1024 }
+// Members: the manifest, the scan with what came beside it (an OBJ's
+// material library and every texture it names), the reference, the image,
+// and each tool's own files. Sixteen was reached by a textured scan with a
+// handful of maps, and the project then could not be saved at all.
+const PROJECT_LIMITS = { members: 128, manifestBytes: 64 * 1024 * 1024, totalBytes: 1024 * 1024 * 1024 }
 class ArchiveLimitError extends Error {}
 
 // Two local scan-editor builds wrote selection geometry under a directory.
@@ -76,10 +80,10 @@ export function unpackProject(bytes: Uint8Array, limits = PROJECT_LIMITS): Unpac
     } })
   } catch (error) {
     if (error instanceof ArchiveLimitError) throw error
-    throw new Error('Not a ScanRuler project file.')
+    throw new Error('Not a Quick Scan project file.')
   }
   const raw = files[MANIFEST_NAME]
-  if (!raw) throw new Error('Not a ScanRuler project file.')
+  if (!raw) throw new Error('Not a Quick Scan project file.')
   let parsed: unknown
   try {
     parsed = JSON.parse(strFromU8(raw))

@@ -11,10 +11,11 @@
 import type { Vec3 } from '../../../src/core/types'
 import { WorkerRpc } from '../../../src/core/workerRpc'
 import type { Rigid } from '../../../src/core/deviation/rigid'
-import type { KernelMesh, StepCheck, StepLabel, StepMend } from './kernel'
+import type { KernelMesh, StepCheck, StepExtra, StepLabel, StepMend, StepSchema } from './kernel'
 import type { BodyCheck, BuiltBody, EdgeInfo, FaceInfo, FeatureResult, FilletTries, Overlap, PreviewResult, PreviewStep } from './build'
 import type { CompareDetail, PatchRequest } from './compareDetail'
 import type { BuildStep } from './features'
+import type { ExtendBoundaryEdge } from './extend'
 import type { ScanSide, SparseField } from './liveMap'
 import { isKernelEvent, type ReWorkerEvent } from './reEvents'
 import type { ConvertReport, PatchSet } from './freeform/convert'
@@ -288,6 +289,13 @@ export class ReClient {
     return res.stage
   }
 
+  async extendBoundary(bodyId: number): Promise<ExtendBoundaryEdge[]> {
+    const result = await this.request<Extract<ReWorkerResponse, { type: 'extend-boundary-ok' }>>(
+      { type: 'extend-boundary', requestId: this.nextId++, bodyId }, [], READ_MS,
+    )
+    return result.edges
+  }
+
   /** Hand the worker the scan for the live map — the positions are
    *  transferred, so pass a copy — or only a new transform for the scan it
    *  has; null puts the scan away. The normals, when there are no
@@ -357,9 +365,9 @@ export class ReClient {
 
   /** The given solid bodies of the last build, meshed to a chord — with
    *  `sheets`, the sheets among them too. */
-  async referenceMeshes(bodyIds: number[], chord: number, sheets = false, analysisGrid = false): Promise<KernelMesh[]> {
+  async referenceMeshes(bodyIds: number[], chord: number, sheets = false, analysisGrid = false, extras?: readonly StepExtra[]): Promise<KernelMesh[]> {
     const requestId = this.nextId++
-    const res = await this.request<Extract<ReWorkerResponse, { type: 'reference-ok' }>>({ type: 'reference', requestId, bodyIds, chord, ...(sheets ? { sheets } : {}), ...(analysisGrid ? { analysisGrid } : {}) }, [], HEAVY_MS)
+    const res = await this.request<Extract<ReWorkerResponse, { type: 'reference-ok' }>>({ type: 'reference', requestId, bodyIds, chord, ...(sheets ? { sheets } : {}), ...(analysisGrid ? { analysisGrid } : {}), ...(extras?.length ? { extras: [...extras] } : {}) }, [], HEAVY_MS)
     return res.meshes
   }
 
@@ -416,7 +424,7 @@ export class ReClient {
   /** The same file, and with `verify` read back and held against the
    *  bodies (ReKernel.verifyStep); `mended`, the parts that read back open
    *  by hairs and were mended (ReKernel.exportStepMended). */
-  async exportStepChecked(bodyIds: number[], labels: StepLabel[] | undefined, verify: boolean): Promise<{ text: string; check?: StepCheck; mended?: StepMend[] }> {
+  async exportStepChecked(bodyIds: number[], labels: StepLabel[] | undefined, verify: boolean, schema?: StepSchema, matrix?: readonly number[], extras?: readonly StepExtra[]): Promise<{ text: string; check?: StepCheck; mended?: StepMend[] }> {
     const requestId = this.nextId++
     const res = await this.request<Extract<ReWorkerResponse, { type: 'step-ok' }>>({
       type: 'export-step',
@@ -424,6 +432,9 @@ export class ReClient {
       bodyIds,
       ...(labels ? { labels } : {}),
       ...(verify ? { verify } : {}),
+      ...(schema ? { schema } : {}),
+      ...(matrix ? { matrix: [...matrix] } : {}),
+      ...(extras?.length ? { extras: [...extras] } : {}),
     }, [], HEAVY_MS)
     return { text: res.text, ...(res.check ? { check: res.check } : {}), ...(res.mended ? { mended: res.mended } : {}) }
   }

@@ -212,19 +212,23 @@ const GAUSS_X = [0, 0.5384693101056831, -0.5384693101056831, 0.906179845938664, 
 const GAUSS_W = [0.5688888888888889, 0.4786286704993665, 0.4786286704993665, 0.2369268850561891, 0.2369268850561891]
 const PANELS = 4
 
+export function integrateCurveSpeed(speed: (t: number) => number, end = 1): number {
+  let total = 0
+  const width = end / PANELS
+  for (let panel = 0; panel < PANELS; panel++) {
+    const center = width * (panel + 0.5)
+    const half = width / 2
+    let sum = 0
+    for (let g = 0; g < GAUSS_X.length; g++) sum += GAUSS_W[g] * speed(center + half * GAUSS_X[g])
+    total += sum * half
+  }
+  return total
+}
+
 export function arcLength(fit: FlatSplineFit): number {
   let total = 0
   for (let k = 0; k < splineSegmentCount(fit.points.length, fit.closed); k++) {
-    for (let panel = 0; panel < PANELS; panel++) {
-      const u0 = panel / PANELS
-      const half = 1 / (2 * PANELS)
-      let sum = 0
-      for (let g = 0; g < GAUSS_X.length; g++) {
-        const d = evalSplineDerivative(fit, k, u0 + half * (1 + GAUSS_X[g]))
-        sum += GAUSS_W[g] * Math.hypot(d[0], d[1])
-      }
-      total += sum * half
-    }
+    total += integrateCurveSpeed(u => Math.hypot(...evalSplineDerivative(fit, k, u)))
   }
   return total
 }

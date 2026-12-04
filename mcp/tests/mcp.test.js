@@ -2,6 +2,7 @@
 // The MCP server end to end, with a real MCP client over an in-memory
 // transport and a fake page on a real socket.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -218,7 +219,12 @@ test('a session someone left: the status says what it holds, scan_open with save
     assert.equal(opened.json.savedTo, join(dir, 'kept'))
     assert.deepEqual([...(await readFile(join(dir, 'kept')))], [0x50, 0x4b, 3, 4], 'the project as it was')
     const runs = page.page.runs.map((r) => r.name)
-    assert.deepEqual(runs.slice(runs.indexOf('project.save')), ['project.save', 'scan.open'], 'saved, then opened')
+    // 1.3.95: the file written is read back and its hash said to the page
+    // (project.saved), which counts the session saved only then.
+    assert.deepEqual(runs.slice(runs.indexOf('project.save')), ['project.save', 'project.saved', 'scan.open'], 'saved, confirmed, then opened')
+    const confirmed = page.page.runs.find((r) => r.name === 'project.saved').input
+    assert.equal(confirmed.sha256, createHash('sha256').update(Buffer.from([0x50, 0x4b, 3, 4])).digest('hex'), 'the hash of the file as read back')
+    assert.equal(confirmed.path, join(dir, 'kept'))
     assert.equal(page.page.runs.find((r) => r.name === 'scan.open').input.discard, true)
     assert.equal(page.page.runs.find((r) => r.name === 'scan.open').input.saveTo, undefined, 'the page is not told the path')
     assert.deepEqual((await on('scanruler_status')).json.session, { scan: null, unsaved: false })

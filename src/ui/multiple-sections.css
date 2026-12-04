@@ -1,0 +1,64 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+.qs-dialog.multiple-sections {
+  z-index: 60;
+  box-sizing: border-box;
+  width: min(300px, 100vw);
+  gap: 0;
+  padding: 0;
+  border-color: var(--line-strong);
+  border-radius: 7px;
+  color: var(--ink);
+  background: var(--chassis);
+  font: 11.5px/1.35 'Segoe UI', var(--ui);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.qs-dialog.multiple-sections > header {
+  padding: 5px 8px;
+  min-height: 27px;
+  box-sizing: border-box;
+  background: var(--panel);
+  touch-action: none;
+  user-select: none;
+}
+.multiple-sections .ms-body { display: flex; flex-direction: column; padding: 10px; gap: 7px; }
+.multiple-sections .ms-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.multiple-sections .ms-tiles > button {
+  display: flex; align-items: center; justify-content: space-around; min-width: 0; height: 56px;
+  padding: 2px 5px; color: var(--ink); border: 1px solid transparent; border-radius: 0; background: transparent; box-shadow: none;
+}
+.multiple-sections .ms-tiles > button[aria-pressed='true'] { border-color: var(--ink); background: var(--panel); }
+.multiple-sections .plane-tile-icon path, .multiple-sections .plane-tile-icon polygon { stroke: var(--dim); }
+.multiple-sections .plane-tile-icon text { fill: var(--ink); }
+.multiple-sections .ms-body :is(select, input[type='number']) {
+  box-sizing: border-box; width: 100%; min-width: 0; height: 22px; padding: 1px 4px; border: 1px solid var(--line);
+  border-bottom-color: var(--line-strong); border-radius: 2px; color: var(--ink); background: var(--panel); font: inherit;
+}
+.multiple-sections .ms-body input[type='number']::-webkit-inner-spin-button { -webkit-appearance: none; }
+.multiple-sections .ms-body button:not(.ms-tiles button) { min-height: 22px; padding: 1px 5px; font: inherit; }
+.multiple-sections .ms-guided { display: flex; justify-content: space-between; align-items: center; min-height: 24px; margin: 1px 0; }
+.multiple-sections .ms-body label:has(input[type='checkbox']), .multiple-sections .ms-fit label {
+  display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
+}
+.multiple-sections .ms-body :is(input[type='checkbox'], input[type='radio']) { margin: 0; width: 14px; height: 14px; accent-color: var(--accent); }
+.multiple-sections .ms-guided button, .multiple-sections .ms-fields button { min-width: 72px; }
+.multiple-sections .ms-guided button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); }
+.multiple-sections .ms-fields { display: grid; gap: 5px; }
+.multiple-sections .ms-fields > div { display: grid; grid-template-columns: minmax(60px, 1fr) 46px 33px 73px; gap: 4px; align-items: center; min-height: 22px; }
+.multiple-sections .ms-fields select { grid-column: 2 / -1; }
+.multiple-sections .ms-checks { display: grid; gap: 6px; padding: 1px 0 7px; border-bottom: 1px solid var(--line-strong); }
+.multiple-sections .ms-checks label { min-height: 18px; }
+.multiple-sections .ms-body label:has(:disabled), .multiple-sections .ms-fit:has(:disabled) > span { color: var(--dim); }
+.multiple-sections .ms-body :disabled { opacity: .52; }
+.multiple-sections .ms-reconstruction { border: 0; padding: 0; margin: 0; min-width: 0; }
+.multiple-sections .ms-reconstruction legend { padding: 0; margin: 3px 0 2px; }
+.multiple-sections .ms-fit { display: grid; grid-template-columns: minmax(0, 1fr) 52px 45px; align-items: center; gap: 6px; min-height: 25px; }
+.multiple-sections .ms-body > .ms-preview { align-self: flex-end; width: 105px; }
+.qs-dialog.multiple-sections footer {
+  display: flex; justify-content: flex-end; gap: 6px; padding-top: 7px; border-top: 1px solid var(--line-strong);
+}
+.qs-dialog.multiple-sections footer > button, .qs-dialog.multiple-sections footer > button:last-child { width: 74px; min-width: 0; }
+.multiple-sections .ms-message { margin: 0; color: var(--ink); font-size: 11px; }
+
+/* This modeless command occupies the inspector's place without closing it. */
+body:has(> .multiple-sections) :is(.tool-inspector[data-command='dashboard'], .inspector-reopen, .stage .hintchip) { display: none; }

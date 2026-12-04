@@ -9,6 +9,7 @@
 // the stores themselves — drafts, busy flags and readouts never enter it.
 
 import type { MeshUnits } from '../meshUnits'
+import type { HiddenTrianglesJson } from '../hiddenTriangles'
 import type { Element, Section, SelectMode } from '../../state/store'
 import type { Dimension } from '../dimensions'
 import type { AlignResult, PointPair } from '../deviation/align'
@@ -59,7 +60,7 @@ export type ElementJson = Omit<Element, 'source'> & {
   source:
     | { type: 'fitted'; seeds: number[]; selection?: number[]; settings?: FitSettings }
     | { type: 'picked' }
-    | { type: 'constructed'; method: string; refs: number[]; params: number[]; selection?: number[] }
+    | { type: 'constructed'; method: string; refs: number[]; params: number[]; selection?: number[]; constructPanel?: true }
 }
 
 export function elementToJson(e: Element): ElementJson {
@@ -119,7 +120,7 @@ export function alignFromJson(a: AlignResultJson): AlignResult {
 }
 
 /** The Measure workspace and the scan it shares with the other 3D ones. */
-export interface ScanPart {
+export interface ScanPart extends DatumPart {
   fileName: string
   /** Archive member holding the original file bytes. */
   member: string
@@ -134,6 +135,10 @@ export interface ScanPart {
   /** The datum alignment baked into the scan. Elements are saved in the
    *  aligned frame, so the same transform goes onto the raw scan first. */
   appliedAlignment: RigidJson | null
+}
+
+/** Reference geometry can also be constructed on a CAD-only project. */
+export interface DatumPart {
   elements: ElementJson[]
   dimensions: Dimension[]
   nextId: number
@@ -156,6 +161,12 @@ export interface ScanPart {
    *  shown, as then. */
   scanHidden?: boolean
   elementsHidden?: boolean
+  /** The colour the scan wears by choice, 0-255 a channel. Absent when it
+   *  wears the stage's own, and in projects saved before 1.3.98. */
+  scanTint?: [number, number, number]
+  /** The scan's triangles put away with Hide Selected / Isolate. Absent
+   *  when none is, and in projects saved before 1.3.98: those open whole. */
+  hiddenTriangles?: HiddenTrianglesJson
   /** The scan cut with planes, for the 2D workspace. Absent in projects
    *  saved before sections existed. */
   sections?: SectionJson[]
@@ -192,6 +203,17 @@ export interface DeviationPart {
   showScan: boolean
   showMap: boolean
   split: boolean
+  /** How the comparison is looked at: which part wears the map, and the
+   *  reference drawn see-through, with its triangle edges, its far side
+   *  told apart. Absent in projects saved before 1.3.98, which open on
+   *  the app's own. */
+  mapOn?: 'scan' | 'reference'
+  nominalSeeThrough?: boolean
+  nominalMesh?: boolean
+  nominalBackfaces?: boolean
+  /** How many times the animation exaggerates the deviation, when the
+   *  operator set it: absent, it follows the measurement. */
+  animScale?: number
   probes: Probe[]
   nextProbeId: number
 }
@@ -260,6 +282,7 @@ export interface ProjectManifest {
   name?: string
   workspace: string
   scan: ScanPart | null
+  datums?: DatumPart
   deviation: DeviationPart
   thickness: ThicknessPart
   flat: FlatPart
@@ -272,11 +295,11 @@ export interface ProjectManifest {
 export function validateManifest(raw: unknown): ProjectManifest {
   const m = raw as Partial<ProjectManifest> | null
   if (!m || typeof m !== 'object' || m.app !== PROJECT_APP || typeof m.schemaVersion !== 'number') {
-    throw new Error('Not a ScanRuler project file.')
+    throw new Error('Not a Quick Scan project file.')
   }
   if (!Number.isInteger(m.schemaVersion) || m.schemaVersion < 1) throw new Error('Unsupported project schema version.')
   if (m.schemaVersion > PROJECT_SCHEMA) {
-    throw new Error('This project was saved by a newer version of ScanRuler — please reload the app to open it.')
+    throw new Error('This project was saved by a newer version of Quick Scan — please reload the app to open it.')
   }
   if (m.scan !== null && (typeof m.scan !== 'object' || typeof m.scan.fileName !== 'string')) {
     throw new Error('Malformed project: scan entry.')
@@ -286,14 +309,22 @@ export function validateManifest(raw: unknown): ProjectManifest {
   return m as ProjectManifest
 }
 
-/** The file stem a project is saved under: its name, else the scan's,
- *  else the image's. A name is kept whole — a dot in it is no extension —
- *  but for what a file name cannot hold. */
-export function projectStem(projectName: string | null, scanName: string | null, imageName: string | null): string {
+/** The file stem a project is saved under: its name, else the file it was
+ *  opened from or last saved to (`documentName`, from 1.3.74), else the
+ *  scan's, else the image's. A name is kept whole — a dot in it is no
+ *  extension — but for what a file name cannot hold. */
+export function projectStem(projectName: string | null, scanName: string | null, imageName: string | null, documentName: string | null = null): string {
   const named = projectName === null ? '' : fileSafe(projectName)
   if (named !== '') return named
+  const file = documentStem(documentName)
+  if (file !== '') return file
   const base = scanName ?? imageName ?? 'project'
   return base.replace(/\.[^.]+$/, '')
+}
+
+/** A project file's name without its extension, as a file stem; '' for none. */
+export function documentStem(documentName: string | null): string {
+  return documentName ? fileSafe(documentName.replace(/\.[^.]+$/, '')) : ''
 }
 
 /** A name as a file can carry it: what Windows, macOS or Linux refuse in a

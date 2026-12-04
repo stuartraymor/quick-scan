@@ -5,6 +5,13 @@
 import { registerBusy, registerCommands, registerMapReport, registerSectionLayers, registerSettle, registerSheetPlanes, registerStateSection, registerViewToggles, type ScanRulerPlugin } from '../../src/plugins/api'
 import { onScan } from '../../src/app/scanEvents'
 import { pick, registerHistory } from '../../src/state/historyStore'
+import { registerPanelTools } from '../../src/state/panelAccess'
+import { useFreeformEditor } from './state/freeformEditorStore'
+import { useAutoFreeformDialog } from './ui/AutoFreeformDialog'
+import { useFreeformSketchDialog } from './ui/FreeformSketchDialog'
+import { useWrapSurfaceDialog } from './ui/WrapSurfaceDialog'
+import { useExtendDialog } from './ui/ExtendSurfaceDialog'
+import { usePipeDialog } from './ui/PipeDialog'
 import { registerDocumentOrderProvider } from '../../src/state/documentOrderStore'
 import { reverseDocumentOrderProvider } from './state/reDocumentOrder'
 import { registerProjectSection } from '../../src/app/projectSections'
@@ -202,14 +209,39 @@ const plugin: ScanRulerPlugin = {
     registerBusy('reverse', () => playbackBusy() ?? reverseSession()?.busy() ?? (useReverse.getState().kernelStatus === 'loading' ? 'the CAD kernel is loading' : null), [useReverse], async (done) => {
       await reverseSession()?.stop('discard', done)
     })
+    // What the Objects and History panels wait on here: the box open in the
+    // panel, by its title, for what would change the model under it — and
+    // nothing else. Showing, hiding and selecting go on inside every tool.
+    registerPanelTools('reverse', {
+      tool: () => {
+        const r = useReverse.getState()
+        if (r.sketchDraft) return r.sketchDraft.placing ? 'Create Sketch' : '2D Sketch'
+        if (r.extrudeDraft) return 'Extrude'
+        if (r.revolveDraft) return 'Revolve'
+        if (r.featureDraft) return r.featureDraft.kind[0].toUpperCase() + r.featureDraft.kind.slice(1)
+        // The dialogs that keep their own state, by their titles.
+        const freeform = useFreeformEditor.getState()
+        if (freeform.open) return freeform.targetId === null ? 'New Freeform' : 'Edit Surface'
+        if (useAutoFreeformDialog.getState().open) return 'Auto Freeform'
+        if (useFreeformSketchDialog.getState().open) return 'Freeform from 3D Sketch'
+        if (useWrapSurfaceDialog.getState().selection !== null) return 'Wrap Surface'
+        if (useExtendDialog.getState().open) return 'Extend Surface'
+        if (usePipeDialog.getState().open) return 'Pipe'
+        return null
+      },
+      hold: () => playbackBusy(),
+      stores: [useReverse, useFreeformEditor, useAutoFreeformDialog, useFreeformSketchDialog, useWrapSurfaceDialog, useExtendDialog, usePipeDialog],
+    })
     registerHistory({
       sections: [
         {
           key: 'reverse',
           // Body eyes too (1.2.14): hiding a body, the scan or every body is
           // undone as a sketch's or a datum's eye is (Hide All But This is
-          // one step), and a body's eye is saved with the project.
-          capture: () => pick(useReverse.getState(), ['features', 'rolledBack', 'nextFeatureId', 'nextOfKind', 'parameters', 'nextParameterId', 'bodyStyles', 'bodyFolders', 'scanSeeThrough', 'bodiesSeeThrough', 'elementsShown', 'hiddenBodies', 'scanHidden', 'bodiesHidden']),
+          // one step), and a body's eye is saved with the project. Overlaps
+          // since 1.3.90: setOverlapsShown was named an undo step below but
+          // not captured, so it made none and Ctrl+Z took the step before.
+          capture: () => pick(useReverse.getState(), ['features', 'rolledBack', 'nextFeatureId', 'nextOfKind', 'parameters', 'nextParameterId', 'bodyStyles', 'bodyFolders', 'scanSeeThrough', 'bodiesSeeThrough', 'elementsShown', 'overlapsShown', 'hiddenBodies', 'scanHidden', 'bodiesHidden']),
           // The feature list as it was, built again; whatever the sketch had
           // of its own history, and whatever was selected, goes. The
           // parameters come back with it, their table read again.
@@ -218,12 +250,12 @@ const plugin: ScanRulerPlugin = {
               const v = value as Partial<typeof s>
               // Only bodies' eyes, names or colours differ: no rebuild — the
               // bodies there are shown, hidden and named again in place.
-              const cosmetic = (Object.keys(v) as (keyof typeof s)[]).every((k) => k === 'hiddenBodies' || k === 'bodyStyles' || k === 'scanHidden' || k === 'bodiesHidden' || v[k] === s[k])
+              const cosmetic = (Object.keys(v) as (keyof typeof s)[]).every((k) => k === 'hiddenBodies' || k === 'bodyStyles' || k === 'scanHidden' || k === 'bodiesHidden' || k === 'overlapsShown' || v[k] === s[k])
               if (cosmetic) {
                 const hiddenBodies = v.hiddenBodies ?? s.hiddenBodies
                 const bodyStyles = v.bodyStyles ?? s.bodyStyles
                 const hidden = new Set(hiddenBodies)
-                return { hiddenBodies, bodyStyles, scanHidden: v.scanHidden ?? s.scanHidden, bodiesHidden: v.bodiesHidden ?? s.bodiesHidden, bodies: nameBodies(s.bodies, s.features, bodyStyles).map((b) => ({ ...b, visible: !hidden.has(b.id) })) }
+                return { hiddenBodies, bodyStyles, scanHidden: v.scanHidden ?? s.scanHidden, bodiesHidden: v.bodiesHidden ?? s.bodiesHidden, overlapsShown: v.overlapsShown ?? s.overlapsShown, bodies: nameBodies(s.bodies, s.features, bodyStyles).map((b) => ({ ...b, visible: !hidden.has(b.id) })) }
               }
               return { ...v, parameterTable: evaluateParameters(v.parameters ?? s.parameters), past: [], future: [], selection: null, buildVersion: s.buildVersion + 1 }
             }),
@@ -233,11 +265,11 @@ const plugin: ScanRulerPlugin = {
         {
           store: useReverse,
           label: 'Reverse engineer',
-          names: ['commitSketch', 'commitExtrude', 'commitRevolve', 'commitFeature', 'addConvertedFreeform', 'mergeFreeforms', 'removeFeature', 'toggleFeatureVisible', 'setSuppressed', 'setKeyParameter', 'rollTo', 'setScanSeeThrough', 'setBodiesSeeThrough', 'setOverlapsShown', 'setElementsShown', 'extrudeFace', 'addParameter', 'setParameter', 'removeParameter', 'addBodyFolder', 'renameBodyFolder', 'removeBodyFolder', 'moveToBodyFolder', 'renameFeature', 'setBodyStyle', 'toggleBodyVisible', 'setBodiesVisible', 'setAllBodiesVisible'],
+          names: ['commitSketch', 'commitExtrude', 'commitRevolve', 'commitFeature', 'addExtend', 'addConvertedFreeform', 'mergeFreeforms', 'removeFeature', 'toggleFeatureVisible', 'setSuppressed', 'setKeyParameter', 'rollTo', 'setScanSeeThrough', 'setBodiesSeeThrough', 'setOverlapsShown', 'setElementsShown', 'extrudeFace', 'addParameter', 'setParameter', 'removeParameter', 'addBodyFolder', 'renameBodyFolder', 'removeBodyFolder', 'moveToBodyFolder', 'renameFeature', 'setBodyStyle', 'toggleBodyVisible', 'setBodiesVisible', 'setAllBodiesVisible'],
           labels: {
             renameFeature: 'rename feature', setBodyStyle: 'rename or recolour body', toggleBodyVisible: 'show or hide body', setBodiesVisible: 'show or hide bodies', setAllBodiesVisible: 'show or hide all bodies',
             commitSketch: 'finish sketch', commitExtrude: 'save extrusion', commitRevolve: 'save revolution',
-            commitFeature: 'save feature', addConvertedFreeform: 'convert Freeform to CAD body', mergeFreeforms: 'merge Freeform surfaces', rollTo: 'move rollback bar', setKeyParameter: 'edit feature parameter',
+            commitFeature: 'save feature', addExtend: 'extend surface', addConvertedFreeform: 'convert Freeform to CAD body', mergeFreeforms: 'merge Freeform surfaces', rollTo: 'move rollback bar', setKeyParameter: 'edit feature parameter',
             addParameter: 'add parameter', setParameter: 'edit parameter', removeParameter: 'remove parameter',
             setSuppressed: 'suppress or build features',
             addBodyFolder: 'new component', renameBodyFolder: 'rename component', removeBodyFolder: 'remove component', moveToBodyFolder: 'move into a component',

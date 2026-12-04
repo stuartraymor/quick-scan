@@ -112,10 +112,15 @@ await drag([70, 10], [45, 0], {
 check(band !== null && band.crossing && !band.window, 'dragged leftward the box is a crossing box')
 check(same(await selection(), [ids.bottom, ids.right, ids.lone].sort((a, b) => a - b)), 'the crossing box takes the bottom and right sides it touches and the lone line')
 
-// ---- Shift adds -------------------------------------------------------------------------
-await drag([5, 0], [55, 30], { shift: true })
-check(same(await selection(), [...ids.square, ids.lone].sort((a, b) => a - b)), 'a window with Shift held adds the rectangle to the selection')
-check(same(await centre(), startCentre), 'the Shift+drag did not pan the sheet')
+// ---- Ctrl+drag is the corner brush, not a box ----------------------------------------------
+// In the Select tool a drag with Ctrl (or Shift) held paints the corner-join
+// and instant-fit brush, as QUICKSURFACE's does: it draws no box and leaves
+// the selection. (It once added a window to the selection, which this
+// check still asked for; a click with Ctrl held adds one piece.)
+const beforeBrush = await selection()
+await drag([5, 0], [55, 30], { key: 'Control' })
+check(same(await selection(), beforeBrush), 'a drag with Ctrl held is the brush: the selection is as it was')
+check(same(await centre(), startCentre), 'the Ctrl+drag did not pan the sheet')
 
 // ---- Command, as a Mac presses it ----------------------------------------------------------
 await drag([70, 10], [45, 0])
@@ -160,7 +165,9 @@ await re(() => window.__re.store.getState().setSketchTool('line'))
 await sleep(200)
 const before = await centre()
 await drag([30, 15], [10, 15])
-check((await centre())[0] > before[0] + 10, 'with the Line tool in hand a left-drag pans')
+const lineDrag = { centre: await centre(), pieces: await re(() => window.__re.store.getState().sketchDraft.sketch.entities.length), pending: await re(() => window.__re.store.getState().sketchDraft.pending.length) }
+console.log('Line tool, left-drag:', JSON.stringify({ before, ...lineDrag }))
+check(Math.abs(lineDrag.centre[0] - before[0]) < 1e-6, 'with the Line tool in hand a left-drag does not move the view')
 check((await re(() => document.querySelector('[data-test=sketch-viewport] .flat-band'))) === null, 'and draws no box')
 
 await finish(browser, consoleErrors)

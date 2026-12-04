@@ -38,6 +38,8 @@ export function dimensionText(c: Dimension, units: DisplayUnits = 'mm'): string 
  *  sheet's own rounding of the held number is what is shown. */
 export function dimensionFieldText(c: Dimension, units: DisplayUnits = 'mm'): string | undefined {
   if (c.expr) return c.expr
-  if (units === 'mm' || dimensionKind(c.kind) !== 'length') return undefined
+  if (c.kind === 'angle') return c.value.toFixed(4)
+  if (dimensionKind(c.kind) !== 'length') return undefined
+  if (units === 'mm') return c.value.toFixed(4)
   return bareLength(c.value, units)
 }

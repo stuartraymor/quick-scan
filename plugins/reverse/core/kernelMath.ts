@@ -45,10 +45,12 @@ export function cadEdgeLength(o: Pick<OcctLike, 'curveType' | 'curveLength' | 'c
 
 /** A part's name as a file gives it, or undefined where it says nothing: a
  *  blank, a bare number, an instance tag a CAD system writes for a
- *  component nobody named. */
+ *  component nobody named, or the product name Open CASCADE writes for a
+ *  shape given none ("Open CASCADE STEP translator 8.0 1"), which would
+ *  otherwise stand in the body list as the body's name. */
 export function partName(name: string): string | undefined {
   const n = name.trim()
-  return n === '' || /^\d+$/.test(n) || /^NAUO\d*$/i.test(n) || n.startsWith('=>') ? undefined : n
+  return n === '' || /^\d+$/.test(n) || /^NAUO\d*$/i.test(n) || n.startsWith('=>') || /^Open CASCADE STEP translator [\d.]+(?: \d+)?$/i.test(n) ? undefined : n
 }
 
 /** A #rgb or #rrggbb colour as the kernel takes it — linear 0–1 channels,

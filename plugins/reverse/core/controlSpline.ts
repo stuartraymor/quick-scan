@@ -4,10 +4,19 @@
 // Fixed section-length weights avoid favoring densely tessellated regions.
 import type { Vec2 } from '../../../src/core/flat/types'
 
-export function validControlSpline(e: { pts?: unknown; controlKnots?: unknown; closed?: unknown; startDir?: unknown; endDir?: unknown }): boolean {
-  if (e.controlKnots === undefined) return true
-  const p = e.pts, k = e.controlKnots
-  return !e.closed && e.startDir === undefined && e.endDir === undefined && Array.isArray(p) && p.length >= 4 && p.every((v) => Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'number' && Number.isFinite(x))) && Array.isArray(k) && k.length === p.length - 2 && k.every((x, i) => typeof x === 'number' && Number.isFinite(x) && (i === 0 || x > k[i - 1]))
+export function validControlSpline(e: { pts?: unknown; controlKnots?: unknown; controlMults?: unknown; periodicControl?: unknown; closed?: unknown; startDir?: unknown; endDir?: unknown }): boolean {
+  if (e.controlKnots === undefined && e.periodicControl === undefined) return e.controlMults === undefined
+  const p = e.pts, k = e.controlKnots, m = e.controlMults
+  if (e.startDir !== undefined || e.endDir !== undefined || !Array.isArray(p) ||
+      !p.every(v => Array.isArray(v) && v.length === 2 && v.every(x => typeof x === 'number' && Number.isFinite(x)))) return false
+  const increasing = Array.isArray(k) && k.length >= 2 && k.every((x, i) =>
+    typeof x === 'number' && Number.isFinite(x) && (i === 0 || x > k[i - 1]))
+  if (e.periodicControl !== undefined) return e.periodicControl === true && e.closed === true && m === undefined &&
+    p.length >= 3 && (k === undefined || (increasing && k.length === p.length + 1))
+  if (!increasing) return false
+  if (m === undefined) return !e.closed && p.length >= 4 && k.length === p.length - 2
+  return Array.isArray(m) && m.length === k.length && m.every((v, i) => i === 0 || i === m.length - 1 ? v === 4 : Number.isInteger(v) && v >= 1 && v <= 3)
+    && m.reduce((sum, value) => sum + value, 0) === p.length + (e.closed ? 1 : 0) + 4
 }
 
 function basis(knots: number[], count: number, t: number, order = 3): number[] {

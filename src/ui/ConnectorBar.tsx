@@ -19,7 +19,7 @@ export function ConnectorBar() {
   const which = server?.version ?? 'old'
   if (hidden === which) return null
   return (
-    <aside className="connector-bar" data-test="connector-bar" aria-label="ScanRuler connector out of date">
+    <aside className="connector-bar" data-ai-theme="" data-test="connector-bar" aria-label="ScanRuler connector out of date">
       <p>
         <b>Your ScanRuler connector is out of date.</b> Your AI app started scanruler-mcp{' '}
         {server?.version ? server.version : `older than ${WANTS_SERVER}`}; this ScanRuler needs {WANTS_SERVER} or newer, so some of what the

@@ -111,7 +111,19 @@ record(await page.evaluate(id=>window.__re.store.getState().features.some(f=>f.i
  await page.waitForFunction(()=>/Project opened/.test(document.querySelector('.strip')?.textContent??''),{timeout:120000});await settle();await page.waitForFunction(async()=>{const s=(await import('/src/state/documentOrderStore.ts')).useDocumentOrder.getState();return s.rollbackAt===4&&s.coreArchive?.elements.length===2},{timeout:15000})
  record(JSON.stringify(await keys())===JSON.stringify(expected),'save/reopen retains common model-history order including future records')
  record(await page.evaluate(async()=>{const s=(await import('/src/state/documentOrderStore.ts')).useDocumentOrder.getState();return s.rollbackAt===4&&s.coreArchive.elements.length===2&&window.__scanruler.measure.getState().elements.length===1}),'save/reopen retains real rolled boundary and parked core recipes')
- await page.focus('[data-test=explorer-end-model]');await page.keyboard.press('End');await settle()
+ // 1.4.0: a project with CAD features loads the CAD kernel as it opens,
+ // and End of Model does not move while it loads ("Wait a moment: the CAD
+ // kernel is loading." in the status line). The key waits for that, as a
+ // hand would; pressed at once it was refused, and this check failed.
+ // Then it builds the bodies, and says so the same way. The key is pressed
+ // again until the status line stops refusing it, 30 s at most.
+ await page.waitForFunction(()=>window.__re.store.getState().kernelStatus!=='loading',{timeout:180000})
+ for(let n=0;n<20;n++){
+  await page.focus('[data-test=explorer-end-model]');await page.keyboard.press('End');await settle()
+  if(!/Wait a moment/.test(await page.$eval('.strip',el=>el.textContent)))break
+  await new Promise(done=>setTimeout(done,1500))
+ }
+ await page.waitForFunction(()=>window.__scanruler.measure.getState().elements.length===2,{timeout:15000}).catch(()=>{})
  record(await page.evaluate(()=>window.__scanruler.measure.getState().elements.length===2),'End restores archived plane after project reopen')
  await page.setDragInterception(true)
  {const [from,at]=await page.evaluate(key=>{const m=document.querySelector('[data-test=explorer-end-model]'),row=document.querySelector(`[data-order-key="${key}"]`);m.scrollIntoView({block:'nearest'});row.scrollIntoView({block:'nearest'});const a=m.getBoundingClientRect(),b=row.getBoundingClientRect();return[{x:a.left+a.width/2,y:a.top+a.height/2},{x:b.left+b.width/2,y:b.top+b.height*0.2}]},`core:element:${p2}`);await page.mouse.dragAndDrop(from,at)}

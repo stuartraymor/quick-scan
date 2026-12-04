@@ -12,6 +12,7 @@ import { entityPolyline, type SketchEntity } from '../core/sketch'
 import { readQsfContainer } from '../core/qsfContainer'
 import { decodeQsfSketch } from '../core/qsfSketch'
 import { decodeQsfFitSurface } from '../core/qsfFitSurface'
+import { solveSketch } from '../core/solver'
 import type { Vec2 } from '../../../src/core/flat/types'
 
 type El = { kind: string; name: string; visible: boolean; fit: Record<string, unknown> & { center?: number[]; axis?: number[]; radius?: number; length?: number; sigma?: number } }
@@ -183,5 +184,66 @@ describe.skipIf(!real('native-preserved.qsf').exists)('a full model with freefor
     const report = inspectQsfProject(new Uint8Array(readFileSync(f.path)), 'reference-baseline.qsf')
     expect(qsfLeftOut(report)).toEqual([])
     expect(report.supported).toBe(true)
+  })
+})
+
+// 1.3.66: sketches with arcs. A native arc is its start, end and a point on
+// it with its centre and radius; before 1.3.66 every such sketch (37% of the
+// 836 native sketches surveyed) was left out whole.
+describe.skipIf(!real('auto-fillet-arc.qsf').exists)('QUICKSURFACE sketches with arcs', () => {
+  const arcAt = (e: SketchEntity, t: number): Vec2 => e.kind === 'arc' ? [e.c[0] + e.r * Math.cos(e.start + e.sweep * t), e.c[1] + e.r * Math.sin(e.start + e.sweep * t)] : [NaN, NaN]
+  it('an Auto Fillet corner: the arc, its radius and both tangent joints, nothing left out', async () => {
+    const { features, asked } = await open('auto-fillet-arc.qsf')
+    expect(asked).toEqual([])
+    const sk = features.find(f => f.kind === 'sketch') as unknown as { sketch: { entities: SketchEntity[]; constraints: { kind: string; a?: number; b?: number; value?: number }[] } }
+    const arc = sk.sketch.entities.find(e => e.kind === 'arc')!
+    if (arc.kind !== 'arc') throw Error('no arc')
+    // As QUICKSURFACE stored it: centre, radius, ends at its two lines' ends.
+    close(arc.c, [234.02961978090138, 127.24446381198024], 1e-9)
+    expect(arc.r).toBeCloseTo(2.6910147056467792, 12)
+    const ends = [arcAt(arc, 0), arcAt(arc, 1)]
+    for (const p of [[232.62020136859076, 129.53686427547837], [236.3731217386802, 128.5671726687942]]) expect(Math.min(...ends.map(q => Math.hypot(q[0] - p[0], q[1] - p[1])))).toBeLessThan(1e-9)
+    // The short way round, through QUICKSURFACE's own point on it.
+    expect(arc.sweep).toBeLessThan(Math.PI)
+    const mid = arcAt(arc, 0.5)
+    expect(Math.hypot(mid[0] - 234.7028236656919, mid[1] - 129.84991131202892)).toBeLessThan(1e-9)
+    const kinds = sk.sketch.constraints.map(c => c.kind).sort()
+    expect(kinds).toEqual(['coincident', 'coincident', 'radius', 'tangent', 'tangent'])
+    expect(sk.sketch.constraints.find(c => c.kind === 'radius')!.value).toBeCloseTo(2.6910147056467437, 12)
+  })
+  it('Quick Scan’s solver leaves an imported arc sketch where QUICKSURFACE drew it', async () => {
+    const { features } = await open('auto-fillet-arc.qsf')
+    const sk = (features.find(f => f.kind === 'sketch') as unknown as { sketch: Parameters<typeof solveSketch>[0] }).sketch
+    const before = JSON.parse(JSON.stringify(sk.entities))
+    solveSketch(sk)
+    sk.entities.forEach((e, i) => {
+      if (e.kind === 'arc') { close(e.c, before[i].c, 1e-9); expect(Math.abs(e.r - before[i].r)).toBeLessThan(1e-9) }
+      if (e.kind === 'line') { close(e.a, before[i].a, 1e-9); close(e.b, before[i].b, 1e-9) }
+    })
+  })
+  it.skipIf(!real('profile-three-point-arc.qsf').exists)('a three-point arc keeps its through-point where it was drawn', async () => {
+    const { features } = await open('profile-three-point-arc.qsf')
+    const arc = features.flatMap(f => (f as unknown as { sketch?: { entities: SketchEntity[] } }).sketch?.entities ?? []).find(e => e.kind === 'arc')!
+    if (arc.kind !== 'arc') throw Error('no arc')
+    expect(arc.r).toBeCloseTo(15.000344665736323, 9)
+    expect(arc.gripT).toBeDefined()
+    expect(Math.abs(arc.gripT! - 0.5)).toBeGreaterThan(1e-3)
+  })
+})
+describe.skipIf(!real('fit-surface-grid.qsf').exists)('a Fit Surface QUICKSURFACE saved with its point grid', () => {
+  // 05-aerosol_knob marked-input.qsf: one 5 × 5 Fit Surface saved without
+  // a grid, and one saved with a 6 × 6 grid and a cubic surface of as many
+  // poles (35 of 1,744 native Fit Surfaces carry a grid).
+  it('reads the net, the settings and the grid, and the surface as fitted', () => {
+    const recs = readQsfContainer(new Uint8Array(readFileSync(real('fit-surface-grid.qsf').path))).records.filter(r => r.type === 25)
+    const fits = recs.map(r => decodeQsfFitSurface(r.bytes))
+    expect(fits.map(s => [s.net.u, s.net.v, s.settings, s.grid?.length ?? 0, s.surface.u.count, s.surface.u.degree]))
+      .toEqual([[5, 5, [40, 1], 0, 5, 4], [5, 5, [40, 1], 3 * 6 * 6, 6, 3]])
+    expect([...fits[1].grid!].every(Number.isFinite)).toBe(true)
+  })
+  it('opens with nothing left out', async () => {
+    const { features, asked } = await open('fit-surface-grid.qsf')
+    expect(asked).toEqual([])
+    expect(features.some(f => f.kind === 'surface')).toBe(true)
   })
 })

@@ -50,7 +50,7 @@ export interface SketchLine {
   b: Vec2
   /** The slice points the piece was fitted to, or none for free geometry. */
   points?: Vec2[]
-  /** Relative section lengths for brush-fit samples, in the same order as
+  /** Relative solve weights for brush-fit samples, in the same order as
    * points. Optional so older, point-counted fits keep their meaning. */
   pointWeights?: number[]
   /** The scatter of those points, millimetres — the weight the soft data
@@ -117,9 +117,14 @@ export interface SketchSpline {
   id: number
   kind: 'spline'
   pts: Vec2[]
-  /** Distinct knots of an open clamped cubic (end multiplicity 4, inner 1).
+  /** Distinct knots of a clamped cubic or the boundaries of one full periodic cycle.
    * When present, pts are control poles; absent preserves legacy interpolation. */
   controlKnots?: number[]
+  /** Interior knot multiplicities for an exact composite cubic. On a closed
+   * chain the clamped terminal pole is the first pole, stored only once. */
+  controlMults?: number[]
+  /** pts are the distinct poles of a periodic cubic B-spline. Knots default to uniform. */
+  periodicControl?: boolean
   closed?: boolean
   startDir?: number
   endDir?: number
@@ -296,6 +301,8 @@ export interface Sketch {
   /** Frozen section data in this sketch's own (u,v) coordinates. Undefined
    *  keeps legacy live-section behavior; [] explicitly clears reference data. */
   referenceChains?: Vec2[][]
+  /** Projected cloud samples occupy independent positions in the sketch. */
+  referencePointsOnly?: boolean
 }
 
 export function emptySketch(): Sketch {
@@ -636,8 +643,16 @@ export function damagedPiece(sketch: Sketch, ids: readonly number[]): string | n
   return null
 }
 
+/** A sketch to edit: its pieces and relations copied, its reference chains
+ *  shared. Those are only ever replaced whole (Clear, a new cut, a stack),
+ *  never changed in place, and the sketch view reads a new array as a new
+ *  slice: copied on every edit it was laid again and the view flew to it,
+ *  so a Mirror (any edit that grew the sketch) moved the view (1.3.87). */
 export function cloneSketch(sketch: Sketch): Sketch {
-  return JSON.parse(JSON.stringify(sketch)) as Sketch
+  const { referenceChains, ...rest } = sketch
+  const copy = JSON.parse(JSON.stringify(rest)) as Sketch
+  if (referenceChains !== undefined) copy.referenceChains = referenceChains
+  return copy
 }
 
 /** A rectangle from two opposite corners: four lines, horizontal and

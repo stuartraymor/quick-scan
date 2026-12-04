@@ -7,7 +7,7 @@
 
 import type { Vec2 } from '../../../src/core/flat/types'
 import { add2, sub2 } from '../../../src/core/flat/vec2'
-import { addConstraint, addEntity, anchorPoint, anchorsOf, arcThrough, constraintEntities, entityOf, isQuadrant, quadrantsOf, splinePointIndex, type Anchor, type AnchorAt, type Constraint, type Sketch, type SketchArc, type SketchEntity } from './sketch'
+import { addConstraint, addEntity, anchorPoint, anchorsOf, arcThrough, constraintEntities, entityOf, isQuadrant, quadrantsOf, splinePointIndex, type Anchor, type AnchorAt, type Constraint, type Sketch, type SketchArc, type SketchCircle, type SketchEntity } from './sketch'
 import { solveSketch } from './solver'
 
 const TWO_PI = 2 * Math.PI
@@ -30,6 +30,37 @@ export function reshapeArc(e: SketchArc, at: AnchorAt, p: Vec2): SketchArc {
   if (!fit || !fit.startsAtP) return e
   const gripT = arcGripFraction(fit, through)
   return { ...e, c: fit.c, r: fit.r, start: fit.start, sweep: fit.sweep, gripT }
+}
+
+/** An arc's end taken to `p`, as SOLIDWORKS takes it (2026, observed
+ *  2026-12-01): the other end stays, the radius stays, and the centre goes
+ *  where those three put it — of the two places, the one nearer where it
+ *  was. A hand farther from the other end than the arc is across makes it a
+ *  half circle, the least radius that reaches. */
+export function arcEndKeepRadius(e: SketchArc, at: 'a' | 'b', p: Vec2): SketchArc {
+  const q = anchorPoint(e, at === 'a' ? 'b' : 'a')
+  const chord = sub2(p, q)
+  const d = Math.hypot(chord[0], chord[1])
+  if (!(d > 1e-9)) return e
+  const r = Math.max(Math.abs(e.r), d / 2)
+  const h = Math.sqrt(Math.max(r * r - (d * d) / 4, 0))
+  const mid: Vec2 = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]
+  const n: Vec2 = [-chord[1] / d, chord[0] / d]
+  const one: Vec2 = [mid[0] + n[0] * h, mid[1] + n[1] * h]
+  const two: Vec2 = [mid[0] - n[0] * h, mid[1] - n[1] * h]
+  const c = Math.hypot(one[0] - e.c[0], one[1] - e.c[1]) <= Math.hypot(two[0] - e.c[0], two[1] - e.c[1]) ? one : two
+  const angle = (x: Vec2) => Math.atan2(x[1] - c[1], x[0] - c[0])
+  const [a, b] = at === 'a' ? [p, q] : [q, p]
+  const start = angle(a)
+  return { ...e, c, r, start, sweep: positiveSweep(angle(b) - start) }
+}
+
+/** A circle taken by its rim to `p`: the centre stays and the rim goes
+ *  through the hand (SOLIDWORKS, observed 2026-12-01 — the radius is the
+ *  hand's distance from the centre, not its reach along an axis). */
+export function circleThrough(e: SketchCircle, p: Vec2): SketchCircle {
+  const r = Math.hypot(p[0] - e.c[0], p[1] - e.c[1])
+  return r > 1e-6 ? { ...e, r } : e
 }
 
 export function sketchGrips(e: SketchEntity, selected = false): { at: AnchorAt | 'body'; point: Vec2 }[] {
@@ -214,6 +245,9 @@ export function rigidCluster(sketch: Sketch, grab: { entity: number; at: AnchorA
       grew = true
     }
   }
+  // One piece taken by its body is not a shape to carry: a line goes square
+  // to itself, an arc bends through the hand, a circle's rim follows it.
+  if (shape.size === 1 && grab.at === 'body') return null
   const pieces = sketch.entities.filter((e) => shape.has(e.id))
   if (pieces.some((e) => e.fixed || e.projected || ('points' in e && e.points && e.points.length > 0))) return null
   const own = sketch.constraints.filter((c) => constraintEntities(c).some((i) => shape.has(i)))

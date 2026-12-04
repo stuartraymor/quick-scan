@@ -1,3 +1,4 @@
+import { useConstructReferenceActions } from '../app/reConstruct'
 import { useFreeformEditor } from '../state/freeformEditorStore'
 import { change } from '../app/reCommandCore'
 import { cagePatches } from '../core/freeform/patches'
@@ -6,9 +7,9 @@ import type { FreeformFeature } from '../core/features'
 // SPDX-License-Identifier: AGPL-3.0-only
 // The CAD workspace exposes its own actions; the shell knows no plugin state.
 import { fittedSheetsToTrim, startSurfaceFit, trimFittedSheets } from '../app/startSurfaceFit'
-import { useShell } from '../../../src/state/shellStore'
 import { useZebra } from '../state/zebraStore'
 import type { ReactNode } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { Icon, type IconName } from '../../../src/ui/icons'
 import { useStore } from '../../../src/state/store'
 import { useDeviation } from '../../../src/state/deviationStore'
@@ -24,7 +25,10 @@ import { useAutoFreeformDialog } from './AutoFreeformDialog'
 import { openWrapSurface } from './WrapSurfaceDialog'
 import { useFreeformSketchDialog } from './FreeformSketchDialog'
 import { reverseSession } from '../app/reSession'
+import { shellWallFromMap } from '../app/shellWall'
 import { useMark } from '../../../src/state/markStore'
+import { bodiesOfPick } from '../core/bodyFolders'
+import { selectionItems } from '../state/reTypes'
 import { flattenSheet } from '../core/flattenSheet'
 import { projectFaceOutline } from '../core/project'
 import { addEntity, emptySketch } from '../core/sketch'
@@ -72,13 +76,26 @@ async function convertFreeform(source: FreeformFeature) {
 }
 
 /** Shared workflow buttons still call plugin-owned verbs and prerequisites. */
-export function useReverseRibbonActions(onExport: () => void): NonNullable<PluginRuntime['ribbonActions']> {
-  const state = useReverse()
+export function useReverseRibbonActions(onExport: () => void, onCompare: () => void): NonNullable<PluginRuntime['ribbonActions']> {
+  // Only what the keys read: this hook runs in the host's render, so a
+  // whole-store subscription re-rendered the application on every CAD-store
+  // write — a hover, a grip or a sketch point dragged (1.3.75). The drafts
+  // are read as flags: an open sketch changes on every edit.
+  const state = useReverse(useShallow((s) => ({
+    bodies: s.bodies, bodyFolders: s.bodyFolders, building: s.building, features: s.features,
+    kernelStatus: s.kernelStatus, listSelection: s.listSelection, playback: s.playback, selection: s.selection,
+    editing: reEditorOpen(s), featureBoxOpen: !!s.extrudeDraft || !!s.revolveDraft || !!s.featureDraft,
+    sheetsToTrim: fittedSheetsToTrim(s).length,
+    startFeature: s.startFeature, startExtrude: s.startExtrude, startRevolve: s.startRevolve, startSketchOn: s.startSketchOn,
+  })))
   useMark(s => s.count)
+  const agentLink = usePrefs((s) => s.agentLink)
+  const primitivesToTrim = useStore((s) => s.elements.some((e) => ['plane', 'cylinder', 'cone', 'sphere'].includes(e.fit?.kind ?? '')))
   const busy = useStore((s) => s.busy)
   const fileName = useStore((s) => s.fileName)
+  const extractable = useStore((s) => s.elements.some((e) => e.fit && ['plane', 'cylinder', 'cone', 'sphere', 'torus'].includes(e.fit.kind)) || s.sections.some((x) => x.kind === 'shadow'))
   const picking = useDeviation((s) => s.picking)
-  const locked = busy || state.building || state.playback !== null || picking || reEditorOpen(state)
+  const locked = busy || state.building || state.playback !== null || picking || state.editing
   const ready = state.kernelStatus === 'ready'
   const sketches = state.features.filter((f) => f.kind === 'sketch').length
   const editorOpen = useFreeformEditor(s => s.open)
@@ -99,74 +116,9 @@ export function useReverseRibbonActions(onExport: () => void): NonNullable<Plugi
     disabled: locked || !ready || !requirement,
     title: locked ? 'Finish the current operation first.' : !ready ? 'Open the CAD workspace to load the CAD kernel.' : !requirement ? reason : undefined,
   })
+  const construction = useConstructReferenceActions(busy || state.building || state.playback !== null || picking || state.featureBoxOpen)
   return {
-    // Construct → Plane from 2D sketch: the Plane editor opened on the open
-    // sketch's plane, or else the last sketch's, to confirm as a typed plane.
-    planeFromSketch: {
-      run: () => {
-        const now = useReverse.getState()
-        const last = [...now.features].reverse().find((f) => f.kind === 'sketch' && 'frame' in f && f.frame) as { frame: { origin: number[]; normal: number[] } } | undefined
-        const frame = now.sketchDraft?.frame ?? last?.frame
-        if (!frame) { useStore.getState().setStatus('Make a 2D sketch first — its plane becomes the new plane.'); return }
-        useShell.getState().setWorkspace('elements')
-        const st = useStore.getState()
-        st.startDraft('plane')
-        st.setDraftMethod('plane-coords')
-        st.setDraftParams([...frame.normal, ...frame.origin], 'The plane of the sketch — check it, then confirm.')
-      },
-      disabled: !state.sketchDraft && !state.features.some((f) => f.kind === 'sketch'),
-      title: 'Plane from 2D sketch: a plane on the plane of a sketch',
-    },
-    // Construct → Plane through sketch line: the plane holding the one line
-    // selected in the open sketch, standing square to the sketch.
-    planeThroughSketchLine: {
-      run: () => {
-        const d = useReverse.getState().sketchDraft
-        const sel = d?.selection.length === 1 ? d.sketch.entities.find((e) => e.id === d.selection[0]) : undefined
-        if (!d || !sel || sel.kind !== 'line') { useStore.getState().setStatus('Select one line in an open 2D sketch first.'); return }
-        const { origin: o, basisU: u, basisV: v, normal: n } = d.frame
-        const at = (p: readonly number[]) => [0, 1, 2].map((i) => o[i] + u[i] * p[0] + v[i] * p[1])
-        const a = at(sel.a), b = at(sel.b)
-        const t = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
-        // Normal = line × sketch normal: square to both, so the plane holds the
-        // line and stands upright on the sketch.
-        const m = [t[1] * n[2] - t[2] * n[1], t[2] * n[0] - t[0] * n[2], t[0] * n[1] - t[1] * n[0]]
-        const l = Math.hypot(m[0], m[1], m[2])
-        if (!(l > 1e-9)) { useStore.getState().setStatus('The selected line has no length.'); return }
-        useShell.getState().setWorkspace('elements')
-        const st = useStore.getState()
-        st.startDraft('plane')
-        st.setDraftMethod('plane-coords')
-        st.setDraftParams([m[0] / l, m[1] / l, m[2] / l, ...a], 'The plane through the sketch line — check it, then confirm.')
-      },
-      disabled: !state.sketchDraft || state.sketchDraft.selection.length !== 1,
-      title: 'Plane through sketch line: select one line in the open sketch',
-    },
-    // Construct → Plane along path: a plane square to the one line or arc
-    // selected in the open sketch, at its start.
-    planeAlongPath: {
-      run: () => {
-        const d = useReverse.getState().sketchDraft
-        const sel = d?.selection.length === 1 ? d.sketch.entities.find((e) => e.id === d.selection[0]) : undefined
-        if (!d || !sel || (sel.kind !== 'line' && sel.kind !== 'arc')) { useStore.getState().setStatus('Select one line or arc in an open 2D sketch first.'); return }
-        // Where the path starts on the sheet, and which way it runs there.
-        const [p, t]: [[number, number], [number, number]] = sel.kind === 'line'
-          ? [sel.a, [sel.b[0] - sel.a[0], sel.b[1] - sel.a[1]]]
-          : [[sel.c[0] + sel.r * Math.cos(sel.start), sel.c[1] + sel.r * Math.sin(sel.start)], [-Math.sin(sel.start) * Math.sign(sel.sweep || 1), Math.cos(sel.start) * Math.sign(sel.sweep || 1)]]
-        const { origin: o, basisU: u, basisV: v } = d.frame
-        const at = [0, 1, 2].map((i) => o[i] + u[i] * p[0] + v[i] * p[1])
-        const dir = [0, 1, 2].map((i) => u[i] * t[0] + v[i] * t[1])
-        const l = Math.hypot(dir[0], dir[1], dir[2])
-        if (!(l > 1e-9)) { useStore.getState().setStatus('The selected piece has no length.'); return }
-        useShell.getState().setWorkspace('elements')
-        const st = useStore.getState()
-        st.startDraft('plane')
-        st.setDraftMethod('plane-coords')
-        st.setDraftParams([dir[0] / l, dir[1] / l, dir[2] / l, ...at], 'The plane square to the path at its start — check it, then confirm.')
-      },
-      disabled: !state.sketchDraft || state.sketchDraft.selection.length !== 1,
-      title: 'Plane along path: select one line or arc in the open sketch',
-    },
+    ...construction,
     rebuild: action(() => {
       useReverse.setState((s) => ({ buildVersion: s.buildVersion + 1 }))
       useStore.getState().setStatus('Rebuilding the whole history…')
@@ -206,19 +158,23 @@ export function useReverseRibbonActions(onExport: () => void): NonNullable<Plugi
     fillet: action(() => state.startFeature('fillet'), state.bodies.length > 0, 'Create or import a body first.'),
     chamfer: action(() => state.startFeature('chamfer'), state.bodies.length > 0, 'Create or import a body first.'),
     moveFace: action(() => state.startFeature('moveFace'), state.bodies.length > 0, 'Create or import a body first.'),
-    note: action(() => { useNotes.getState().setPinsShown(true); useNotes.getState().setPlacing(true) }, usePrefs.getState().agentLink, 'Switch the AI connection on first (AI tab).'),
-    notes: action(() => { useNotes.getState().setPinsShown(true); useStore.getState().setStatus('Notes for the AI are listed in the CAD panel, under Notes; their pins are on the part.') }, usePrefs.getState().agentLink, 'Switch the AI connection on first (AI tab).'),
-    trim: fittedSheetsToTrim(state).length >= 2 ? {
+    note: action(() => { useNotes.getState().setPinsShown(true); useNotes.getState().setPlacing(true) }, agentLink, 'Switch the AI connection on first (AI tab).'),
+    notes: action(() => { useNotes.getState().setPinsShown(true); useStore.getState().setStatus('Notes for the AI are listed in the CAD panel, under Notes; their pins are on the part.') }, agentLink, 'Switch the AI connection on first (AI tab).'),
+    trim: state.sheetsToTrim >= 2 ? {
       run: trimFittedSheets, disabled: busy || state.building || !ready || !!state.playback || picking,
       title: 'Trim the surfaces just created',
-    } : action(() => state.startFeature('trim', fileName ? undefined : { removed: [] }), state.bodies.filter(b => b.surface).length >= 2 || (!!fileName && (state.bodies.some((b) => b.surface) || useStore.getState().elements.some((e) => ['plane', 'cylinder', 'cone', 'sphere'].includes(e.fit?.kind ?? '')))), 'Fit surfaces or primitives first.'),
+    } : action(() => state.startFeature('trim', fileName ? undefined : { removed: [] }), state.bodies.filter(b => b.surface).length >= 2 || (!!fileName && (state.bodies.some((b) => b.surface) || primitivesToTrim)), 'Fit surfaces or primitives first.'),
     duplicateFace: action(() => state.startFeature('duplicateFace', selection?.kind === 'bodyFace'
       ? { body: selection.bodyId, faces: [selection.face] } : undefined), state.bodies.length > 0, 'Create or import a body first.'),
     sewSurfaces: action(() => {
-      const sheets = state.bodies.filter(b => b.surface)
-      const body = sheets.find(b => b.id === selectedId) ?? sheets[0]
-      state.startFeature('boolean', { op: 'join', body: body.id, tool: sheets.find(b => b.id !== body.id)!.id })
-    }, state.bodies.filter(b => b.surface).length >= 2, 'Create two sheets with matching edges first.'),
+      const selected = bodiesOfPick(state.bodyFolders, state.listSelection)
+      for (const item of selectionItems(state.selection)) selected.add(item.bodyId)
+      const sheets = state.bodies.filter(b => b.surface && selected.has(b.id))
+      state.startFeature('trim', {
+        name: 'Sew surfaces', sewOnly: true, removed: undefined, tolerance: 0.001, toleranceTyped: true,
+        tools: sheets.map(b => ({ kind: 'body' as const, id: b.id })),
+      })
+    }, state.bodies.some(b => b.surface), 'Create or import surfaces first.'),
     deleteFace: action(() => state.startFeature('deleteFace'), state.bodies.length > 0, 'Create or import a body first.'),
     thread: action(() => state.startFeature('thread'), state.bodies.length > 0, 'Create or import a body first.'),
     loft: action(() => state.startFeature('loft'), sketches >= 2, 'Create at least two sketches first.'),
@@ -240,15 +196,19 @@ export function useReverseRibbonActions(onExport: () => void): NonNullable<Plugi
         const edges = topology.edges.filter(e => e.faces.includes(face.hash))
         const outline = frame && edges.length ? projectFaceOutline(edges, frame) : null
         let sketch
+        let strain = 0
         if (outline && !outline.skipped && outline.entities.length === edges.length) {
           sketch = emptySketch()
           for (const e of outline.entities) addEntity(sketch, { ...e, fixed: false, projected: false })
         } else {
-          sketch = flattenSheet(mesh, face.hash).sketch
+          const developed = flattenSheet(mesh, face.hash)
+          sketch = developed.sketch
+          strain = developed.maxStrain
         }
         if (s.startSketchOn({ kind: 'world', axis: 'z', offset: 0 })) {
           s.setSketch(sketch)
-          useStore.getState().setStatus('Flattened outline in an XY sketch. Review it and finish the sketch to keep it.')
+          const distortion = strain ? ` Maximum edge length change: ${(100 * strain).toFixed(2)}%.` : ''
+          useStore.getState().setStatus('Flattened outline in an XY sketch.' + distortion + ' Finish the sketch to keep it.')
         }
       } catch (error) { useStore.getState().setStatus(error instanceof Error ? error.message : String(error)) }
     }, selection?.kind === 'bodyFace' || state.bodies.some(b => b.surface && b.visible), 'Select a CAD face to flatten.'),
@@ -267,13 +227,21 @@ export function useReverseRibbonActions(onExport: () => void): NonNullable<Plugi
     patternCircular: action(() => state.startFeature('pattern', { mode: 'circular' }), state.bodies.length > 0, 'Create or import a body first.'),
     patternLinear: action(() => state.startFeature('pattern', { mode: 'linear' }), state.bodies.length > 0, 'Create or import a body first.'),
     mirror: action(() => state.startFeature('mirror'), state.bodies.length > 0, 'Create or import a body first.'),
-    shell: action(() => state.startFeature('shell'), state.bodies.length > 0, 'Create or import a body first.'),
+    shell: action(() => state.startFeature('shell', shellWallFromMap()), state.bodies.length > 0, 'Create or import a body first.'),
     draft: action(() => state.startFeature('draft'), state.bodies.length > 0, 'Create or import a body first.'),
     moveBody: action(() => state.startFeature('moveBody', { bodies: state.bodies.filter((b) => b.visible).map((b) => b.id) }), state.bodies.length > 0, 'Create or import a body first.'),
     scaleBody: action(() => { state.startFeature('moveBody', { bodies: state.bodies.filter((b) => b.visible).map((b) => b.id) }); useReverse.setState((s) => (s.featureDraft?.kind === 'moveBody' ? { featureDraft: { ...s.featureDraft, scale: 1 } } : {})); useStore.getState().setStatus('Scale body: type the factor in Scale — 2 doubles every size, 0.5 halves it — then Create.') }, state.bodies.length > 0, 'Create or import a body first.'),
     split: action(() => state.startFeature('split'), state.bodies.length > 0, 'Create or import a body first.'),
+    // The panel's Extract, Hole and Cut by plane, on the CAD tab from 1.3.74;
+    // the same requirements as the panel's keys (ReversePanel).
+    extract: action(() => state.startFeature('extract'), Boolean(fileName) && extractable, 'Measure a plane, cylinder, cone, sphere or torus, or make a shadow section, first.'),
+    hole: action(() => state.startFeature('hole'), state.bodies.length > 0, 'Create or import a body first.'),
+    cutPlane: action(() => state.startFeature('cutPlane'), state.bodies.length > 0, 'Create or import a body first.'),
     offsetBody: action(() => state.startFeature('offsetBody'), state.bodies.length > 0, 'Create or import a body first.'),
-    export: action(onExport, state.bodies.some((b) => b.visible && (b.closed || b.surface)), 'Create a visible solid or surface first.'),
+    compareCad: action(onCompare, !!fileName && state.features.some(f => f.kind !== 'sketch'), 'Load a scan and show a CAD surface or solid first.'),
+    // Always there, as QUICKSURFACE's Export Model is: its window says so
+    // where the model holds nothing for the type picked.
+    export: action(onExport, true, ''),
   }
 }
 

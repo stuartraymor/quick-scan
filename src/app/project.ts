@@ -30,6 +30,7 @@ import {
   type FlatPart,
   type ProjectManifest,
   type ScanPart,
+  type DatumPart,
   type ThicknessPart,
 } from '../core/project/manifest'
 import type { ArchiveMember } from '../core/project/archive'
@@ -68,15 +69,16 @@ export function readAs(fileName: string, member: string): string {
   return extensionOf(fileName) === ext ? fileName : `${fileName.replace(/\.[^.]+$/, '')}.${ext}`
 }
 
+const sheetHasWork = (sheet: SheetState) =>
+  sheet.elements.length > 0 ||
+  sheet.dimensions.length > 0 ||
+  sheet.counts.length > 0 ||
+  sheet.notes.length > 0
+
 /** True when the session holds work worth a warning before it is replaced. */
 export function sessionIsDirty(): boolean {
   const s = useStore.getState()
   const f = useFlat.getState()
-  const sheetHasWork = (sheet: SheetState) =>
-    sheet.elements.length > 0 ||
-    sheet.dimensions.length > 0 ||
-    sheet.counts.length > 0 ||
-    sheet.notes.length > 0
   return (
     s.elements.length > 0 ||
     s.dimensions.length > 0 ||
@@ -141,11 +143,30 @@ export function watchUnsaved(probe: () => boolean): () => void {
 
 export const projectUnsaved = (): boolean | null => (unsavedProbe ? unsavedProbe() : null)
 
+/** Whether replacing the session would lose work: work held (`held`, the
+ *  session's by default) that is not saved, as the unsaved watch says — or,
+ *  where nothing watches (headless), any work at all. Opening a scan, an
+ *  image or a project asks on this one test (1.3.74; a scan opened over
+ *  work was let go of without a word before). A scan alone is no work: it
+ *  can be opened again. */
+export function workAtRisk(held: () => boolean = sessionIsDirty): boolean {
+  return held() && (projectUnsaved() ?? true)
+}
+
+/** Measurements on the 2D image sheet: what opening another image lets go
+ *  of (flatStore.finishImageLoad). The other sheets stay. */
+export function imageSheetHoldsWork(): boolean {
+  const f = useFlat.getState()
+  const sheet = f.subject.kind === 'image' ? f : f.sheets.image
+  return sheet ? sheetHasWork(sheet) : false
+}
+
 /** True when there is anything to save as a project: a scan, an image, or
  *  a plugin's work — or a part kept from the project opened last. */
 export function projectHasContent(sources: SourceFiles): boolean {
   return (
     !!sources.scan ||
+    useStore.getState().elements.length > 0 ||
     !!sources.image ||
     projectSections().some((p) => p.holdsWork?.()) ||
     Object.keys(keptParts().parts).length > 0
@@ -203,6 +224,29 @@ function coreProject(
 ): { manifest: ProjectManifest; members: ArchiveMember[] } {
   const members: ArchiveMember[] = []
 
+  const datums: DatumPart = {
+    elements: s.elements.map(elementToJson),
+    dimensions: s.dimensions,
+    nextId: s.nextId,
+    nextNumber: s.nextNumber,
+    nextOfKind: s.nextOfKind,
+    nextDimensionId: s.nextDimensionId,
+    nextOfDimGroup: s.nextOfDimGroup,
+    settings: s.settings,
+    selectMode: s.selectMode,
+    // The file keeps the switch's old name: it used to put away every overlay
+    // and now puts away the labels alone, which is the same choice as far as
+    // a saved project is concerned.
+    showOverlays: s.showLabels,
+    showBackfaces: s.showBackfaces,
+    ...(s.scanHidden ? { scanHidden: true } : {}),
+    ...(s.elementsHidden ? { elementsHidden: true } : {}),
+    ...(s.scanTint ? { scanTint: s.scanTint } : {}),
+    ...(s.scanHiddenTriangles ? { hiddenTriangles: s.scanHiddenTriangles } : {}),
+    sections: s.sections.map(sectionToJson),
+    nextSectionNumber: s.nextSectionNumber,
+  }
+
   let scan: ScanPart | null = null
   if (sources.scan && s.fileName) {
     const member = `${SCAN_STEM}.${extensionOf(sources.scan.name)}`
@@ -220,24 +264,7 @@ function coreProject(
       ...(companions.length > 0 ? { companions } : {}),
       ...(sources.scan.units && sources.scan.units !== 'mm' ? { units: sources.scan.units } : {}),
       appliedAlignment: s.appliedAlignment ? rigidToJson(s.appliedAlignment) : null,
-      elements: s.elements.map(elementToJson),
-      dimensions: s.dimensions,
-      nextId: s.nextId,
-      nextNumber: s.nextNumber,
-      nextOfKind: s.nextOfKind,
-      nextDimensionId: s.nextDimensionId,
-      nextOfDimGroup: s.nextOfDimGroup,
-      settings: s.settings,
-      selectMode: s.selectMode,
-      // The file keeps the switch's old name: it used to put away every overlay
-      // and now puts away the labels alone, which is the same choice as far as
-      // a saved project is concerned.
-      showOverlays: s.showLabels,
-      showBackfaces: s.showBackfaces,
-      ...(s.scanHidden ? { scanHidden: true } : {}),
-      ...(s.elementsHidden ? { elementsHidden: true } : {}),
-      sections: s.sections.map(sectionToJson),
-      nextSectionNumber: s.nextSectionNumber,
+      ...datums,
     }
   }
 
@@ -276,6 +303,13 @@ function coreProject(
     showScan: dev.showScan,
     showMap: dev.showMap,
     split: dev.split,
+    mapOn: dev.mapOn,
+    nominalSeeThrough: dev.nominalSeeThrough,
+    nominalMesh: dev.nominalMesh,
+    nominalBackfaces: dev.nominalBackfaces,
+    // Left to follow the measurement, the scale is the measurement's to
+    // say again on opening, and no change of the operator's when it does.
+    ...(dev.animScaleAuto ? {} : { animScale: dev.animScale }),
     probes: dev.probes,
     nextProbeId: dev.nextProbeId,
   }
@@ -339,6 +373,7 @@ function coreProject(
     ...(s.projectName ? { name: s.projectName } : {}),
     workspace: useShell.getState().workspace,
     scan,
+    ...(!scan && datums.elements.length > 0 ? { datums } : {}),
     deviation,
     thickness,
     flat,
@@ -349,7 +384,7 @@ function coreProject(
 /** The Measure state of a project, onto a freshly loaded (and aligned) scan.
  *  Fitted elements come back as `done` with their saved fits; the caller
  *  re-fits them to get their surface regions tinted. */
-function scanPartState(p: ScanPart): Partial<ReturnType<typeof useStore.getState>> {
+function scanPartState(p: DatumPart): Partial<ReturnType<typeof useStore.getState>> {
   return {
     // An element saved before the cut-off was its own was measured with the
     // project's — so it comes back measured the same way.
@@ -369,6 +404,10 @@ function scanPartState(p: ScanPart): Partial<ReturnType<typeof useStore.getState
     showBackfaces: p.showBackfaces ?? true,
     scanHidden: p.scanHidden === true,
     elementsHidden: p.elementsHidden === true,
+    scanTint: p.scanTint ? [p.scanTint[0], p.scanTint[1], p.scanTint[2]] : null,
+    // What the file says is hidden; the viewport takes it once the scan is
+    // on the stage, and says back what it could put away (projectIo).
+    scanHiddenTriangles: p.hiddenTriangles ?? null,
     // Planes only: the cuts are taken again once the scan is in the worker —
     // see sectionCuts.
     sections: (p.sections ?? []).map(sectionFromJson),
@@ -382,6 +421,7 @@ export function applyScanPart(p: ScanPart): void {
 }
 
 function deviationPartState(p: DeviationPart): Partial<ReturnType<typeof useDeviation.getState>> {
+  const initialDeviation = useDeviation.getInitialState()
   return {
     source: p.source,
     align: p.align ? alignFromJson(p.align) : null,
@@ -413,6 +453,14 @@ function deviationPartState(p: DeviationPart): Partial<ReturnType<typeof useDevi
     showScan: p.showScan,
     showMap: p.showMap,
     split: p.split,
+    // Projects from before these were kept open on the app's own.
+    mapOn: p.mapOn ?? initialDeviation.mapOn,
+    nominalSeeThrough: p.nominalSeeThrough ?? initialDeviation.nominalSeeThrough,
+    nominalMesh: p.nominalMesh ?? initialDeviation.nominalMesh,
+    nominalBackfaces: p.nominalBackfaces ?? initialDeviation.nominalBackfaces,
+    animScale: p.animScale ?? initialDeviation.animScale,
+    animScaleAuto: p.animScale === undefined,
+    animate: false,
     probes: p.probes,
     nextProbeId: p.nextProbeId,
   }
@@ -507,15 +555,16 @@ export function applyFlatPart(p: FlatPart): void {
  *  elements, alignments or plugin sections must fail while the old session is
  *  intact. */
 export function prepareProjectState(m: ProjectManifest, members: ReadonlyMap<string, Uint8Array> = new Map()): () => void {
+  const datums = m.scan ?? m.datums
   for (const [name, arrays] of [
-    ['scan', m.scan ? [m.scan.elements, m.scan.dimensions] : []],
+    ['scan', datums ? [datums.elements, datums.dimensions] : []],
     ['deviation', [m.deviation.pairs, m.deviation.probes]],
     ['thickness', [m.thickness.probes]],
     ['flat', [m.flat.elements, m.flat.dimensions, m.flat.counts]],
   ] as const) {
     if (arrays.some((a) => !Array.isArray(a))) throw new Error(`Malformed project: ${name} entries.`)
   }
-  const scan = m.scan ? scanPartState(m.scan) : null
+  const scan = datums ? scanPartState(datums) : null
   const deviation = deviationPartState(m.deviation)
   const thickness = thicknessPartState(m.thickness)
   const flat = flatPartState(m.flat, scan?.sections ?? [])
@@ -524,7 +573,8 @@ export function prepareProjectState(m: ProjectManifest, members: ReadonlyMap<str
   const sections = projectSections().map((section) => section.prepare(m[section.key], { manifest: m, members }))
   const projectName = typeof m.name === 'string' && m.name.trim() !== '' ? m.name.trim() : null
   return () => {
-    useStore.setState({ projectName })
+    // The scan's colour is the project's: one without a scan part has none.
+    useStore.setState({ projectName, scanTint: null })
     if (scan) useStore.setState(scan)
     useDeviation.setState(deviation)
     useThickness.setState(thickness)

@@ -14,7 +14,8 @@
 // each side is clamped so the element can never be given away entirely.
 
 import type { AxialWindow, ConeFit, CylinderFit, FitData, PlaneFit } from '../types'
-import { addScaled } from '../vec'
+import { addScaled, dot, scale } from '../vec'
+import { orthoBasis } from '../fit/linalg'
 
 /** A cylinder grows along its axis: `start` runs against it, `end` with it.
  *  A plane grows along its own in-plane axes, one value per edge.
@@ -110,24 +111,49 @@ export function carriesExtension(fit: FitData | undefined): fit is ExtendableFit
 }
 
 /** How far past the selected patch Extract primitives draws a new primitive,
- *  as a share of the measured size: each plane edge by this times the half
- *  extent on its axis, each cylinder end by this times the length, a cone's
+ *  as a share of the measured size: each plane edge by this times the longer
+ *  half extent, each cylinder end by this times the length, a cone's
  *  larger end by this times the length. Read off QUICKSURFACE's saved QSF
- *  geometry for plane, cylinder and cone extractions (parent measurement,
- *  2026-11-10); the plane's in-plane frame is QuickScan's own fitted one. */
+ *  geometry for plane, cylinder and cone extractions. */
 export const EXTRACT_EXTENT_FACTOR = 0.55
+
+interface SelectedPatch { positions: Float32Array; selection: Uint32Array }
+
+/** The native extracted rectangle is aligned to the coordinate axis least
+ *  parallel to its normal. Box the actual selection in that frame. Store
+ *  the difference from the measured rectangle in the ordinary editable grips. */
+function extractPlaneBoundary(fit: PlaneFit, { positions, selection }: SelectedPatch): Extension {
+  const [u0, v0] = orthoBasis(fit.normal)
+  const u = scale(u0, -1), v = scale(v0, -1)
+  let left = Infinity, right = -Infinity, bottom = Infinity, top = -Infinity
+  for (const id of selection) {
+    const j = 3 * id
+    const x = positions[j] - fit.center[0], y = positions[j+1] - fit.center[1], z = positions[j+2] - fit.center[2]
+    const a = x*u[0] + y*u[1] + z*u[2], b = x*v[0] + y*v[1] + z*v[2]
+    left = Math.min(left, a)
+    right = Math.max(right, a)
+    bottom = Math.min(bottom, b)
+    top = Math.max(top, b)
+  }
+  const margin = EXTRACT_EXTENT_FACTOR * Math.max(right-left, top-bottom) / 2
+  const rotation = Math.atan2(dot(u, fit.basisV), dot(u, fit.basisU)) * 180 / Math.PI
+  return { kind: 'plane', rotation,
+    uMin: margin - fit.extentU - left, uMax: margin - fit.extentU + right,
+    vMin: margin - fit.extentV - bottom, vMax: margin - fit.extentV + top }
+}
 
 /** The extension a fresh Extract primitives fit starts with — computed from
  *  the measured fit alone and replacing (never adding to) any other, so a
  *  refit under a constraint gives the same default again. Undefined for kinds
  *  that are not drawn past their surface. */
-export function defaultExtractExtension(fit: FitData | undefined): Extension | undefined {
+export function defaultExtractExtension(fit: FitData | undefined, patch?: SelectedPatch): Extension | undefined {
   const k = EXTRACT_EXTENT_FACTOR
   const ok = (v: number) => Number.isFinite(v) && v > 0
   if (fit?.kind === 'plane') {
     if (!ok(fit.extentU) || !ok(fit.extentV)) return undefined
-    const u = k * fit.extentU, v = k * fit.extentV
-    return { kind: 'plane', uMin: u, uMax: u, vMin: v, vMax: v }
+    if (patch?.selection.length) return extractPlaneBoundary(fit, patch)
+    const margin = k * Math.max(fit.extentU, fit.extentV)
+    return { kind: 'plane', uMin: margin, uMax: margin, vMin: margin, vMax: margin }
   }
   if (fit?.kind === 'cylinder') {
     if (!ok(fit.length)) return undefined

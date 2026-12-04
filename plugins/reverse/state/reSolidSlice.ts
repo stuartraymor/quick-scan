@@ -10,8 +10,9 @@ import { useStore } from '../../../src/state/store'
 import { dependentsOf, extentEndsOnPart, FULL_TURN_DEG, planeOffset, planeTakesOffset, revolveMaxDeg, withPlaneOffset, type SketchFeature } from '../core/features'
 import { extentThroughPoint } from '../core/preview'
 import { findRegions } from '../core/regions'
-import { extrudeDraftReady, extrudeHeightAt, extrudePickEnd, revolveDraftReady, startingPitch } from './reDrafts'
-import { autoRegions, CLOSE_OTHERS, coilOf, hideSketches, nameFor, remember, withExprs, withoutCoil, withoutTarget } from './reFeatureHelpers'
+import { extrudeHeightAt, extrudePickEnd, startingPitch } from './reDrafts'
+import { autoRegions, CLOSE_OTHERS, remember, withExprs } from './reFeatureHelpers'
+import { extrudeCommitOf, revolveCommitOf } from './reDraftCommits'
 import { faceExtrudeOp } from './reSketchDraft'
 import type { ReState } from './reStore'
 import type { PreviewInfo } from './reTypes'
@@ -216,59 +217,10 @@ export const solidSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'extrude
   },
   commitExtrude: () => {
     const s = get()
-    const d = s.extrudeDraft
-    if (!d || !extrudeDraftReady(d)) return null
-    if (d.featureId !== undefined) {
-      const id = d.featureId
-      set({
-        ...remember(s),
-        features: s.features.map((f) => {
-          if (f.id !== id || f.kind !== 'extrude') return f
-          const { face: _face, direction: _direction, ...kept } = withoutTarget(f)
-          void _face
-          void _direction
-          return withExprs({ ...kept, name: d.name?.trim() || f.name, sketchId: d.face ? 0 : d.sketchId!, regions: d.face ? [] : [...d.regions], ...(d.face ? { face: d.face } : {}), extent: d.extent, draftDeg: d.draftDeg, ...(d.direction ? { direction: d.direction } : {}), op: d.op }, d.exprs)
-        }),
-        extrudeDraft: null,
-        preview: { status: 'idle' },
-        gripField: null,
-        buildVersion: s.buildVersion + 1,
-      })
-      return id
-    }
-    const id = s.nextFeatureId
-    if (d.surface && d.sketchId !== null) {
-      // The Solid box unticked: the sketch's pieces swept as a surface.
-      const e = d.extent
-      const [from, to] = e.kind === 'symmetric' ? [-e.total / 2, e.total / 2] : e.kind === 'distance' ? [e.from, e.to] : [0, 0]
-      const sheet = nameFor(s, 'sheet')
-      set({
-        ...remember(s),
-        features: [...hideSketches(s.features, [d.sketchId]), { id, kind: 'sheet', name: d.name?.trim() || sheet.name, sketchId: d.sketchId, from, to, visible: true }],
-        nextFeatureId: id + 1,
-        nextOfKind: sheet.nextOfKind,
-        extrudeDraft: null,
-        preview: { status: 'idle' },
-        gripField: null,
-        buildVersion: s.buildVersion + 1,
-      })
-      return id
-    }
-    const { name, nextOfKind } = nameFor(s, 'extrude')
-    set({
-      ...remember(s),
-      features: [
-        ...hideSketches(s.features, d.face ? [] : [d.sketchId!]),
-        { id, kind: 'extrude', name: d.name?.trim() || name, sketchId: d.face ? 0 : d.sketchId!, regions: d.face ? [] : [...d.regions], ...(d.face ? { face: d.face } : {}), extent: d.extent, draftDeg: d.draftDeg, ...(d.direction ? { direction: d.direction } : {}), op: d.op, ...(d.exprs ? { exprs: d.exprs } : {}), visible: true },
-      ],
-      nextFeatureId: id + 1,
-      nextOfKind,
-      extrudeDraft: null,
-      preview: { status: 'idle' },
-      gripField: null,
-      buildVersion: s.buildVersion + 1,
-    })
-    return id
+    const c = extrudeCommitOf(s)
+    if (!c) return null
+    set({ ...remember(s), ...c.doc, extrudeDraft: null, preview: { status: 'idle' }, gripField: null, buildVersion: s.buildVersion + 1 })
+    return c.id
   },
 
   revolveDraft: null,
@@ -308,7 +260,7 @@ export const solidSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'extrude
         selection: null,
         gripField: null,
         buildVersion: s.buildVersion + 1,
-        revolveDraft: { featureId: f.id, name: f.name, ...(f.exprs ? { exprs: f.exprs } : {}), sketchId: f.sketchId, regions: [...f.regions], axis: f.axis, angleDeg: f.angleDeg, pitch: f.pitch ?? 0, leftHanded: f.leftHanded ?? false, op: f.op },
+        revolveDraft: { featureId: f.id, name: f.name, ...(f.exprs ? { exprs: f.exprs } : {}), sketchId: f.sketchId, regions: [...f.regions], axis: f.axis, angleDeg: f.angleDeg, pitch: f.pitch ?? 0, leftHanded: f.leftHanded ?? false, reversed: f.reversed ?? false, op: f.op },
       }
     }),
   setRevolve: (patch) =>
@@ -336,40 +288,10 @@ export const solidSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'extrude
   cancelRevolve: () => set((s) => ({ revolveDraft: null, preview: { status: 'idle' }, gripField: null, ...(s.revolveDraft?.featureId !== undefined ? { buildVersion: s.buildVersion + 1 } : {}) })),
   commitRevolve: () => {
     const s = get()
-    const d = s.revolveDraft
-    if (!d || !revolveDraftReady(d)) return null
-    if (d.featureId !== undefined) {
-      const id = d.featureId
-      set({
-        ...remember(s),
-        features: s.features.map((f) =>
-          f.id === id && f.kind === 'revolve'
-            ? withExprs({ ...withoutCoil(withoutTarget(f)), name: d.name?.trim() || f.name, sketchId: d.sketchId!, regions: [...d.regions], axis: d.axis!, angleDeg: d.angleDeg, ...coilOf(d), op: d.op }, d.exprs)
-            : f,
-        ),
-        revolveDraft: null,
-        preview: { status: 'idle' },
-        gripField: null,
-        buildVersion: s.buildVersion + 1,
-      })
-      return id
-    }
-    const id = s.nextFeatureId
-    const { name, nextOfKind } = nameFor(s, d.pitch ? 'coil' : 'revolve')
-    set({
-      ...remember(s),
-      features: [
-        ...hideSketches(s.features, [d.sketchId!]),
-        { id, kind: 'revolve', name: d.name?.trim() || name, sketchId: d.sketchId!, regions: [...d.regions], axis: d.axis!, angleDeg: d.angleDeg, ...coilOf(d), op: d.op, ...(d.exprs ? { exprs: d.exprs } : {}), visible: true },
-      ],
-      nextFeatureId: id + 1,
-      nextOfKind,
-      revolveDraft: null,
-      preview: { status: 'idle' },
-      gripField: null,
-      buildVersion: s.buildVersion + 1,
-    })
-    return id
+    const c = revolveCommitOf(s)
+    if (!c) return null
+    set({ ...remember(s), ...c.doc, revolveDraft: null, preview: { status: 'idle' }, gripField: null, buildVersion: s.buildVersion + 1 })
+    return c.id
   },
 
   toggleDraftRegion: (sketchId, key) =>

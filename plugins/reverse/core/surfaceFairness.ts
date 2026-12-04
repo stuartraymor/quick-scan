@@ -43,16 +43,24 @@ export function surfaceDerivativeGram(knots: ArrayLike<number>, count: number, d
  * per-point normalization. Full-domain boundary errors remain, including
  * a slight coarse-mesh maximum regression despite lower mean error.
  * Uniform2x scaling was verified for6x6 degree4 level3, zero expansion. */
-export function addSurfaceLevelFairness(system: Float64Array, knotsU: ArrayLike<number>, knotsV: ArrayLike<number>, nu: number, nv: number, degree: number, level: number): void {
+export function addSurfaceLevelFairness(system: Float64Array, knotsU: ArrayLike<number>, knotsV: ArrayLike<number>, nu: number, nv: number, degree: number, level: number, stabilizeMargin = false): void {
   if (!Number.isInteger(level) || level < 0 || level > 5 || system.length !== (nu * nv) ** 2) throw new Error('Invalid surface smoothing system.')
-  if (level === 0) return
+  if (level === 0 && !stabilizeMargin) return
   const u = [0, 1, 2].map(d => surfaceDerivativeGram(knotsU, nu, degree, d as 0 | 1 | 2))
   const v = [0, 1, 2].map(d => surfaceDerivativeGram(knotsV, nv, degree, d as 0 | 1 | 2))
   const factor = (level / 5) ** 3, size = nu * nv
   const weights = [0.0011680326785557216, 0.0010256799575500495, 0.003579877246636782]
+  const aspect = (knotsV[nv] - knotsV[degree]) / (knotsU[nu] - knotsU[degree])
+  // A bounded continuation for an unstable expanded fit. The Hessian
+  // energy has one mixed term in each direction. Correct for the aspect
+  // ratio so rotating a long patch does not change its physical fairness.
+  const continuation = stabilizeMargin ? 0.1 : 0
+  const uu = factor * weights[0] + continuation * aspect ** 2
+  const vv = factor * weights[1] + continuation / aspect ** 2
+  const uv = factor * weights[2] + 2 * continuation
   for (let i = 0; i < size; i++) for (let j = 0; j < size; j++) {
     const a = Math.floor(i / nv) * nu + Math.floor(j / nv), b = (i % nv) * nv + j % nv
-    system[i * size + j] += factor * (weights[0] * u[2][a] * v[0][b] + weights[1] * u[0][a] * v[2][b] + weights[2] * u[1][a] * v[1][b])
+    system[i * size + j] += uu * u[2][a] * v[0][b] + vv * u[0][a] * v[2][b] + uv * u[1][a] * v[1][b]
   }
 }
 

@@ -5,6 +5,14 @@
 
 export interface DependencyEntry { key: string; label?: string; parents?: readonly string[] }
 
+/** The names of the dimensions and tolerances that stand on any element
+ *  among `keys` ("core:element:3"): the store drops them with the element
+ *  (withoutRefs), so a delete confirmation names them too (1.3.74). */
+export function dimensionsOn(keys: readonly string[], dimensions: readonly { name: string; refs: readonly (number | null)[] }[]): string[] {
+  const ids = new Set(keys.map((key) => /^core:element:(\d+)$/.exec(key)).filter((m): m is RegExpExecArray => m !== null).map((m) => Number(m[1])))
+  return dimensions.filter((d) => d.refs.some((r) => r !== null && ids.has(r))).map((d) => d.name)
+}
+
 /** Entries built directly on `key`, in the order given. */
 export function childrenOf(key: string, entries: readonly DependencyEntry[]): DependencyEntry[] {
   return entries.filter((entry) => entry.key !== key && (entry.parents ?? []).includes(key))

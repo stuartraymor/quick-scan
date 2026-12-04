@@ -17,17 +17,21 @@ const FORMAT_LABEL: Record<MeshFormat, string> = {
   stl: 'STL in millimetres',
   'stl-in': 'STL in inches',
   '3mf': '3MF',
+  ply: 'PLY',
+  obj: 'OBJ',
 }
 
 const FORMAT_TITLE: Record<MeshFormat, string> = {
   stl: 'Binary STL in millimetres — every program reads it; the file does not say its units',
   'stl-in': 'Binary STL in inches, every vertex divided by 25.4 — for a program that reads an STL as inches; the file does not say its units',
   '3mf': '3MF — says it is in millimetres, keeps the part’s colours; slicers and most mesh editors read it',
+  ply: 'Binary PLY in millimetres — each vertex written once, with the part’s colours; scan and mesh programs read it',
+  obj: 'OBJ text in millimetres — each vertex written once; nearly every 3D program reads it',
 }
 
 /** The formats in the order offered: the STL in the display units first. */
 function formatsFor(units: DisplayUnits): readonly MeshFormat[] {
-  return units === 'in' ? ['stl-in', 'stl', '3mf'] : MESH_EXPORT_FORMATS
+  return units === 'in' ? ['stl-in', 'stl', 'ply', 'obj', '3mf'] : MESH_EXPORT_FORMATS
 }
 
 export function ExportMeshButton({

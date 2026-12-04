@@ -157,7 +157,7 @@ export const useRePrefs = create<RePrefsState>()((set) => ({
   fitOptions: storedFitOptions(),
   // Off until asked for, as QUICKSURFACE's Analysis box starts unticked;
   // an operator who turned it on keeps it on.
-  surfaceMap: read('scanruler.surfaceAnalysis') !== '0',
+  surfaceMap: read('scanruler.surfaceAnalysis') === '1',
   setSurfaceMap: (surfaceMap) => {
     write('scanruler.surfaceAnalysis', surfaceMap ? '1' : '0')
     set({ surfaceMap })

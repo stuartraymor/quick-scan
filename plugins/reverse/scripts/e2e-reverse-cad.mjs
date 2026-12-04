@@ -80,7 +80,7 @@ const look = await re(() => {
   return { bodyOpaque: !body.material.transparent, scanOpacity: scene.mesh.material.opacity, edges: bodies.bodyPicks.edgeLines.reduce((n, l) => n + l.geo.instanceCount, 0), edgeDepth: bodies.bodyPicks.edgeMaterial.depthTest, edgeWidth: bodies.bodyPicks.edgeMaterial.linewidth }
 })
 console.log('look:', JSON.stringify(look))
-check(look.bodyOpaque && look.scanOpacity < 1, 'the body is drawn solid and the scan see-through over it')
+check(look.bodyOpaque && look.scanOpacity === 1, 'the body and the scan are both drawn solid, each showing where it stands proud')
 check(look.edges === 12 && look.edgeDepth && look.edgeWidth < 2, 'the body’s twelve edges are drawn thin, behind what hides them')
 await page.screenshot({ path: shotPath('reverse-cad-body.png') })
 

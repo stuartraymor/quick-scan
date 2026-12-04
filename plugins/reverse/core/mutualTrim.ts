@@ -46,8 +46,8 @@ export function previewTrimPiece(k: ReKernel, shape: Shape, body: number, remove
 
 /** Keep topology references out of the file. A saved pick identifies a fragment
  * by its source body and a point inside it, even after the kernel renumbers faces. */
-export function mutualTrim(k: ReKernel, sheets: { id: number; shape: Shape }[], removed: { body: number; at: Vec3 }[], preview = false, mergeFaces = true) {
-  if (sheets.length < 2) throw new Error('Select at least two intersecting sheets.')
+export function mutualTrim(k: ReKernel, sheets: { id: number; shape: Shape }[], removed: { body: number; at: Vec3 }[], preview = false, mergeFaces = true, sketchCutters: Shape[] = []) {
+  if (sheets.length + Number(sketchCutters.length > 0) < 2) throw new Error('Select at least two intersecting sheets.')
   const owned: Shape[] = []
   const kept: Shape[] = []
   const fragments: TrimPiece[] = []
@@ -55,7 +55,8 @@ export function mutualTrim(k: ReKernel, sheets: { id: number; shape: Shape }[], 
   let split = false
   try {
     for (const sheet of sheets) {
-      const pieces = trimSheetPieces(k, sheet.shape, sheets.filter(s => s !== sheet).map(s => s.shape))
+      const others = sheets.filter(s => s !== sheet).map(s => s.shape)
+      const pieces = sketchCutters.length ? k.sheetPieces(sheet.shape, [...others, ...sketchCutters], 1e-5) : trimSheetPieces(k, sheet.shape, others)
       owned.push(...pieces)
       count += pieces.length
       split ||= pieces.length > 1
@@ -80,7 +81,10 @@ export function mutualTrim(k: ReKernel, sheets: { id: number; shape: Shape }[], 
     }
     if (!split) throw new Error('The sheets do not cut one another into pieces. Extend a sheet across its neighbour.')
     if (!kept.length) throw new Error('Keep at least one piece.')
-    const shape = mergeFaces ? k.sewFaces(kept, 1e-5) : k.sewPatches(kept, 1e-5, true)
+    // An unpicked sketch leaves the finite carrier whole when its faces are merged.
+    // Keep the fragments available for subsequent picks in the manual preview.
+    const whole = mergeFaces && sketchCutters.length > 0 && sheets.length === 1 && removed.length === 0
+    const shape = whole ? k.copy(sheets[0].shape) : mergeFaces ? k.sewFaces(kept, 1e-5) : k.sewPatches(kept, 1e-5, true)
     try {
       const closed = k.isClosedSolid(shape)
       const openEdges = closed ? [] : k.openEdgePolylines(shape, 0.05)

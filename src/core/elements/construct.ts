@@ -12,6 +12,7 @@ import {
   acuteAngle,
   add,
   addScaled,
+  closestBetweenLines,
   cross,
   dot,
   footOnLine,
@@ -22,6 +23,7 @@ import {
   sub,
 } from '../vec'
 import { orthoBasis } from '../fit/linalg'
+import { curvedStation, ellipsePathSpans, splinePathSpans, type CurveSpan } from './pathCurves'
 import { fmtLen, type DisplayUnits } from '../units'
 import type { RefRole } from './refs'
 import { refAxis, refPlane, refPoint } from './refs'
@@ -31,6 +33,7 @@ export class ConstructionError extends Error {}
 
 export interface SlotSpec {
   role: RefRole
+  also?: RefRole
   label: string
   /** Narrows the slot beyond its role to specific element kinds — an
    *  intersection with a cylinder needs the cylinder itself, not any axis. */
@@ -71,6 +74,7 @@ export interface CreationMethod {
    *  primitives come in through it (qsfProject), and it is offered in no
    *  list — the Cylinder panel's methods stay as they were. */
   listed?: false
+  defaults?: readonly number[]
 }
 
 /** Whether a method's draft can take a hand-marked surface: every fit, and
@@ -85,7 +89,51 @@ const XYZ: ParamSpec[] = [
   { key: 'z', label: 'Z', unit: 'mm' }, // units-ok: an id
 ]
 
+const coordinates = (prefix: string, label: string) =>
+  XYZ.map((p) => ({ ...p, key: prefix + p.key, label: label + ' ' + p.label }))
+const direction = (label: string): ParamSpec[] =>
+  XYZ.map((p) => ({ key: 'n' + p.key, label: label + ' ' + p.label }))
+const length = (key: string, label: string): ParamSpec => ({ key, label, unit: 'mm' }) // units-ok: canonical length parameter ID
+const plane = (label: string): SlotSpec => ({ label, role: 'plane' })
+const axis = (label: string): SlotSpec => ({ label, role: 'axis', kinds: ['line', 'cylinder', 'cone'] })
+const support = (label: string): SlotSpec => ({ ...axis(label), also: 'plane', kinds: ['plane', 'line', 'cylinder', 'cone'] })
+const centre = (label: string): SlotSpec => ({ label, role: 'point' })
+
+const basePoint = coordinates('p', 'Base point')
+const axisFields = direction('Direction')
+const planeFields = [...direction('Normal'), ...coordinates('p', 'Point')]
+const cylinderFields = [...basePoint, ...axisFields, length('d', 'Diameter'), length('length', 'Length'), found({ key: 'solid', label: 'Solid' })]
+const coneFields = [...basePoint, ...axisFields, { key: 'half', label: 'Semi-angle (°)' }, length('offset', 'Offset'), length('length', 'Length'), found({ key: 'solid', label: 'Solid' })]
+const make = (kind: ElementKind, id: string, label: string, slots: SlotSpec[], params: ParamSpec[], defaults?: readonly number[]): CreationMethod =>
+  ({ kind, id, label, slots, params, defaults, mode: 'construct', listed: false, hint: label })
+
+export const CONSTRUCT_METHODS = [
+  make('plane', 'plane-typed', 'Type In', [], planeFields, [0, 0, 1, 0, 0, 0, 0]),
+  make('plane', 'plane-from-view', 'Plane from current view', [], planeFields),
+  make('plane', 'plane-from-sketch', 'Plane from 2D sketch', [], planeFields),
+  make('plane', 'plane-from-cad', 'Plane from selected CAD face', [], planeFields),
+  make('plane', 'plane-relative', 'From another plane', [plane('Source plane')], [{ key: 'tilt', label: 'Tilt (°)' }, { key: 'turn', label: 'Rotate (°)' }, length('offset', 'Offset')], [0, 0, 0]),
+  make('plane', 'plane-perpendicular', 'Perpendicular to', [axis('Direction'), centre('Through point')], []),
+  make('plane', 'plane-primitives', 'From primitives', [support('Primitive'), centre('Through point')], []),
+  make('plane', 'plane-path', 'Plane along path', [], [{ key: 'station', label: 'Offset' }, found({ key: 'relative', label: 'Relative' })], [0, 1]),
+  make('plane', 'plane-sketch-line', 'Plane through sketch line', [], [{ key: 'angle', label: 'Rotation (°)' }], [90]),
+  make('cylinder', 'cylinder-typed', 'Type In', [], cylinderFields, [0, 0, 0, 0, 0, 1, 2, 10, 1]),
+  make('cylinder', 'cylinder-from-cad', 'Cylinder from selected CAD face', [], cylinderFields),
+  make('cylinder', 'cylinder-coincident', 'From another cylinder / cone', [{ ...axis('Coincident with'), kinds: ['cylinder', 'cone'] }], cylinderFields.slice(6), [2, 10, 1]),
+  make('cone', 'cone-typed', 'Type In', [], coneFields, [0, 0, 0, 0, 0, 1, 25, 10, 20, 0]),
+  make('cone', 'cone-from-cad', 'Cone from selected CAD face', [], coneFields),
+  make('sphere', 'sphere-typed', 'Type In', [], [...coordinates('c', 'Centre'), length('d', 'Diameter')], [0, 0, 0, 2]),
+  make('sphere', 'sphere-coincident', 'From another sphere', [{ ...centre('Coincident with'), kinds: ['sphere'] }], [length('d', 'New diameter')], [2]),
+  make('line', 'line-typed', 'Type In', [], [...coordinates('a', 'Start point'), ...coordinates('b', 'End point')], [0, 0, 0, 10, 0, 0]),
+  make('line', 'line-primitives', 'From primitives', [support('Primitive A'), support('Primitive B')], []),
+  make('line', 'line-average', 'From other primitives (average line)', [axis('Axis')], []),
+  make('point', 'point-typed', 'Type In', [], XYZ, [0, 0, 0]),
+  make('point', 'point-line-middle', 'Line middle point', [{ ...axis('Line'), kinds: ['line'] }], []),
+  make('point', 'point-three-planes', 'Three planes', [plane('Plane A'), plane('Plane B'), plane('Plane C')], []),
+]
+
 export const CREATION_METHODS: readonly CreationMethod[] = [
+  ...CONSTRUCT_METHODS,
   // ---- Point ---------------------------------------------------------------
   {
     id: 'pick',
@@ -411,6 +459,98 @@ export function creationMethod(kind: ElementKind, id: string): CreationMethod {
 /** Zero residual block for picked/constructed geometry. */
 const NO_FIT_STATS = { sigma: 0, usedPoints: 0, regionSize: 0 }
 
+export function rotateDirection(vector: Vec3, axis: Vec3, degrees: number): Vec3 {
+  const radians = degrees * Math.PI / 180
+  const cos = Math.cos(radians)
+  return addScaled(addScaled(scale(vector, cos), cross(axis, vector), Math.sin(radians)), axis, dot(axis, vector) * (1 - cos))
+}
+
+type PathStation = { point: Vec3; tangent: Vec3; length: number }
+
+function stationDistance(offset: number, relative: number, length: number): number {
+  if (!Number.isFinite(length) || !(length > 1e-9)) throw new ConstructionError('The curve has no length.')
+  const limit = relative ? 100 : length
+  if (offset < 0 || offset > limit + 1e-9) throw new ConstructionError('The offset is outside the path.')
+  return relative ? length * (Math.min(offset, 100) / 100) : Math.min(offset, length)
+}
+
+/** Shape 2 stores four world-space poles per cubic span. */
+function cubicPathStation(params: number[], offset: number, relative: number): PathStation {
+  if ((params.length - 3) % 12 !== 0) throw new ConstructionError('The curve data is incomplete.')
+  const spans: CurveSpan[] = []
+  for (let i = 3; i < params.length; i += 12) {
+    const a = params.slice(i, i + 3) as Vec3
+    const b = params.slice(i + 3, i + 6) as Vec3
+    const c = params.slice(i + 6, i + 9) as Vec3
+    const d = params.slice(i + 9, i + 12) as Vec3
+    const ab = sub(b, a), bc = sub(c, b), cd = sub(d, c)
+    const derivative = (u: number) => addScaled(addScaled(scale(ab, 3 * (1 - u) ** 2), bc, 6 * u * (1 - u)), cd, 3 * u * u)
+    const point = (u: number) => {
+      if (u === 1) return d
+      const v = 1 - u
+      return addScaled(addScaled(addScaled(a, ab, 1 - v ** 3), bc, u * u * (3 - 2 * u)), cd, u ** 3)
+    }
+    spans.push({ derivative, point })
+  }
+  return requireCurvedStation(spans, offset, relative)
+}
+
+function requireCurvedStation(spans: CurveSpan[], offset: number, relative: number): PathStation {
+  const station = curvedStation(spans, offset, relative)
+  if (!station) throw new ConstructionError('The curve or its offset is invalid.')
+  return station
+}
+
+export function pathStation(params: number[]): PathStation {
+  const [offset, relative, shape] = params
+  const a = params.slice(3, 6) as Vec3
+  const b = params.slice(6, 9) as Vec3
+  if (!Number.isFinite(offset) || b.length !== 3) throw new ConstructionError('Pick a curve and enter its offset.')
+  if (shape === 2) return cubicPathStation(params, offset, relative)
+  if (shape === 3) return requireCurvedStation(splinePathSpans(params.slice(3)), offset, relative)
+  if (shape === 4) return requireCurvedStation(ellipsePathSpans(params.slice(3)), offset, relative)
+  if (shape === 1) {
+    const axisValues = params.slice(9, 12)
+    const axis = axisValues.length === 3 && axisValues.every(Number.isFinite) ? normalize(axisValues as Vec3) : null
+    const sweep = params[12]
+    const length = len(b) * Math.abs(sweep)
+    const distance = stationDistance(offset, relative, length)
+    if (!axis) throw new ConstructionError('The curve has no axis.')
+    const fraction = distance / length
+    const radial = rotateDirection(b, axis, sweep * fraction * 180 / Math.PI)
+    const tangent = normalize(cross(axis, radial))
+    if (!tangent) throw new ConstructionError('The curve has no tangent at this offset.')
+    return { point: add(a, radial), tangent: scale(tangent, Math.sign(sweep)), length }
+  }
+  const segments: { a: Vec3; tangent: Vec3; length: number }[] = []
+  let start = a
+  let length = 0
+  for (let i = 6; i + 2 < params.length; i += 3) {
+    const end = params.slice(i, i + 3) as Vec3
+    const span = sub(end, start)
+    const tangent = normalize(span)
+    if (tangent) {
+      const size = len(span)
+      segments.push({ a: start, tangent, length: size })
+      length += size
+    }
+    start = end
+  }
+  let distance = stationDistance(offset, relative, length)
+  for (const segment of segments) {
+    if (distance <= segment.length + 1e-9) return { point: addScaled(segment.a, segment.tangent, Math.min(distance, segment.length)), tangent: segment.tangent, length }
+    distance -= segment.length
+  }
+  throw new ConstructionError('The offset is outside the path.')
+}
+
+function lineThrough(a: Vec3, b: Vec3): LineFit {
+  const delta = sub(b, a)
+  const dir = normalize(delta)
+  if (!dir) throw new ConstructionError('The two points coincide.')
+  return { kind: 'line', center: mid(a, b), dir, length: len(delta), ...NO_FIT_STATS }
+}
+
 /** A plane through `center` facing `normal`, drawn at a share of the
  *  part's size since nothing was measured to give it extents. */
 function planeAt(center: Vec3, normal: Vec3, fallbackSize: number) {
@@ -463,6 +603,7 @@ export function evaluateConstruction(
 ): FitData {
   switch (method) {
     case 'point-coords':
+    case 'point-typed':
     case 'point-centroid': {
       const [x, y, z] = params
       if (![x, y, z].every(Number.isFinite))
@@ -470,6 +611,49 @@ export function evaluateConstruction(
           method === 'point-centroid' ? 'The centroid has not been measured yet.' : 'Enter all three coordinates.',
         )
       return { kind: 'point', center: [x, y, z], ...NO_FIT_STATS } satisfies PointFit
+    }
+
+    case 'point-line-middle':
+      return { kind: 'point', center: need(refAxis(refs[0]), 'a line').origin, ...NO_FIT_STATS }
+
+    case 'point-three-planes': {
+      const [a, b, c] = refs.map((fit) => need(refPlane(fit), 'a plane'))
+      const bc = cross(b.normal, c.normal)
+      const d = dot(a.normal, bc)
+      if (Math.abs(d) < 1e-8) throw new ConstructionError('The planes do not meet at a unique point.')
+      const sum = addScaled(addScaled(scale(bc, dot(a.normal, a.center)), cross(c.normal, a.normal), dot(b.normal, b.center)), cross(a.normal, b.normal), dot(c.normal, c.center))
+      return { kind: 'point', center: scale(sum, 1 / d), ...NO_FIT_STATS }
+    }
+
+    case 'line-typed':
+      return lineThrough(params.slice(0, 3) as Vec3, params.slice(3, 6) as Vec3)
+
+    case 'line-primitives': {
+      const first = refs[0], second = refs[1]
+      if (first.kind === 'plane' && second.kind === 'plane') return evaluateConstruction('line-plane-plane', refs, [], fallbackSize)
+      if (first.kind === 'plane' || second.kind === 'plane') {
+        const p = need(refPlane(first) ?? refPlane(second), 'a plane')
+        const a = need(refAxis(first) ?? refAxis(second), 'an axis')
+        const dir = normalize(addScaled(a.dir, p.normal, -dot(a.dir, p.normal)))
+        if (!dir) throw new ConstructionError('The axis projects to a point on the plane.')
+        const center = addScaled(a.origin, p.normal, -dot(sub(a.origin, p.center), p.normal))
+        return { kind: 'line', center, dir, length: Math.max(2 * a.halfLength, fallbackSize * 0.1), ...NO_FIT_STATS }
+      }
+      const a = need(refAxis(first), 'the first axis'), b = need(refAxis(second), 'the second axis')
+      const points = closestBetweenLines(a.origin, a.dir, b.origin, b.dir)
+      if (len(sub(points.b, points.a)) > 1e-9) return lineThrough(points.a, points.b)
+      const dir = normalize(cross(a.dir, b.dir))
+      if (!dir) throw new ConstructionError('The axes coincide.')
+      return { kind: 'line', center: points.a, dir, length: Math.max(fallbackSize * 0.1, 1), ...NO_FIT_STATS }
+    }
+
+    case 'line-average': {
+      const axes = refs.map((fit) => need(refAxis(fit), 'an axis'))
+      if (!axes.length) throw new ConstructionError('Select at least one axis.')
+      const reference = axes[0].dir
+      const dir = normalize(axes.reduce<Vec3>((sum, a) => addScaled(sum, a.dir, dot(a.dir, reference) < 0 ? -1 : 1), [0, 0, 0]))!
+      const center = scale(axes.reduce<Vec3>((sum, a) => add(sum, a.origin), [0, 0, 0]), 1 / axes.length)
+      return { kind: 'line', center, dir, length: Math.max(...axes.map((a) => 2 * a.halfLength), fallbackSize * 0.1), ...NO_FIT_STATS }
     }
 
     case 'point-midpoint': {
@@ -616,16 +800,95 @@ export function evaluateConstruction(
       } satisfies PlaneFit
     }
 
+    case 'plane-relative': {
+      const p = need(refPlane(refs[0]), 'the source plane')
+      const [tilt, turn, offset] = params
+      const basisU = rotateDirection(p.basisU, p.normal, turn)
+      const normal = normalize(rotateDirection(p.normal, basisU, tilt))!
+      return { ...p, ...NO_FIT_STATS, center: addScaled(p.center, normal, offset), normal, basisU, basisV: cross(normal, basisU) }
+    }
+
+    case 'plane-primitives':
+    case 'plane-perpendicular': {
+      const source = refs[0]
+      const center = pointOf(refs[1], 'the point')
+      const axis = refAxis(source)
+      const normal = source.kind === 'plane' ? source.normal : axis && (method === 'plane-perpendicular' ? axis.dir : normalize(cross(axis.dir, sub(center, axis.origin))))
+      if (!normal) throw new ConstructionError('The references do not define a unique plane.')
+      return { ...planeAt(center, normal, fallbackSize), ...NO_FIT_STATS }
+    }
+
+    case 'plane-path': {
+      const { point, tangent } = pathStation(params)
+      return { ...planeAt(point, tangent, fallbackSize), ...NO_FIT_STATS }
+    }
+
+    case 'plane-sketch-line': {
+      const [angle] = params
+      const start = params.slice(1, 4) as Vec3, end = params.slice(4, 7) as Vec3
+      const base = params.slice(7, 10) as Vec3
+      if (base.length !== 3) throw new ConstructionError('Pick a line from a 2D sketch.')
+      const axis = normalize(sub(end, start))
+      if (!axis) throw new ConstructionError('The selected line has no length.')
+      const normal = normalize(rotateDirection(base, axis, angle))!
+      return { ...planeAt(mid(start, end), normal, fallbackSize), basisU: axis, basisV: cross(normal, axis), ...NO_FIT_STATS }
+    }
+
+    case 'plane-typed':
+    case 'plane-from-view':
+    case 'plane-from-sketch':
+    case 'plane-from-cad':
     case 'plane-coords': {
       const [nx, ny, nz, px, py, pz] = params
       if (![nx, ny, nz, px, py, pz].every(Number.isFinite))
         throw new ConstructionError('Enter the normal direction and a point on the plane.')
       const normal = normalize([nx, ny, nz])
       if (!normal) throw new ConstructionError('The normal direction must not be zero.')
+      const fit = planeAt([px, py, pz], normal, fallbackSize)
+      if (method === 'plane-typed' && params[6]) {
+        const world: Vec3 = Math.abs(normal[0]) > 0.9 ? [0, 1, 0] : [1, 0, 0]
+        fit.basisU = normalize(addScaled(world, normal, -dot(world, normal)))!
+        fit.basisV = cross(normal, fit.basisU)
+      }
+      if (method === 'plane-from-cad' && params[6] > 0 && params[7] > 0) {
+        fit.extentU = params[6]
+        fit.extentV = params[7]
+      }
       return {
-        ...planeAt([px, py, pz], normal, fallbackSize),
+        ...fit,
         ...NO_FIT_STATS,
       } satisfies PlaneFit
+    }
+
+    case 'cylinder-typed':
+    case 'cylinder-from-cad':
+    case 'cylinder-coincident': {
+      const linked = method === 'cylinder-coincident'
+      const source = linked ? need(refAxis(refs[0]), 'a cylinder or cone') : null
+      const [diameter, length, solid] = params.slice(linked ? 0 : 6)
+      const axis = source?.dir ?? normalize(params.slice(3, 6) as Vec3)
+      if (!axis || !(diameter > 0) || !(length > 0)) throw new ConstructionError('Enter a direction, a positive diameter and a positive length.')
+      const center = source?.origin ?? addScaled(params.slice(0, 3) as Vec3, axis, length / 2)
+      return { kind: 'cylinder', center, axis, radius: diameter / 2, length, coverage: 360, solid: !!solid, ...NO_FIT_STATS }
+    }
+
+    case 'cone-typed':
+    case 'cone-from-cad': {
+      const axis = normalize(params.slice(3, 6) as Vec3)
+      const [halfAngle, offset, length, solid] = params.slice(6)
+      if (!axis || !(halfAngle > 0 && halfAngle < 90) || !(offset >= 0) || !(length > 0)) throw new ConstructionError('Enter a direction, a semi-angle between 0° and 90°, a nonnegative offset and a positive length.')
+      const tangent = Math.tan(halfAngle * Math.PI / 180)
+      const center = addScaled(params.slice(0, 3) as Vec3, axis, offset + length / 2)
+      return { kind: 'cone', center, axis, halfAngle, radius1: offset * tangent, radius2: (offset + length) * tangent, radius: (offset + length / 2) * tangent, length, coverage: 360, solid: !!solid, ...NO_FIT_STATS }
+    }
+
+    case 'sphere-typed':
+    case 'sphere-coincident': {
+      const linked = method === 'sphere-coincident'
+      const center = linked ? pointOf(refs[0], 'the source sphere') : params.slice(0, 3) as Vec3
+      const diameter = params[linked ? 0 : 3]
+      if (!(diameter > 0)) throw new ConstructionError('Enter a positive diameter.')
+      return { kind: 'sphere', center, radius: diameter / 2, ...NO_FIT_STATS }
     }
 
     case 'cylinder-imported': {
@@ -770,6 +1033,7 @@ export function describeConstruction(
   const at = (vs: number[]): string => `(${vs.map(bare).join(', ')})`
   switch (method) {
     case 'point-coords':
+    case 'point-typed':
       return `at ${at(params)}`
     case 'point-centroid':
       return `centroid of the scan, at ${at(params)}`
@@ -790,7 +1054,14 @@ export function describeConstruction(
     case 'plane-midplane':
       return `midplane of ${a} and ${b}`
     case 'plane-coords':
+    case 'plane-typed':
       return `normal (${params.slice(0, 3).map((v) => v.toFixed(3)).join(', ')}) through ${at(params.slice(3))}`
+    case 'plane-relative':
+      return `from ${a}, tilted ${params[0]}°, rotated ${params[1]}°, offset ${fmtLen(params[2], units, 3)}`
+    case 'plane-path':
+      return `perpendicular to the path at ${params[1] ? params[0] + '%' : fmtLen(params[0], units, 3)}`
+    case 'plane-sketch-line':
+      return `through the sketch line at ${params[0]}°`
     case 'plane-symmetry': {
       const [, , , , , , rms, matched, sampled] = params
       const fit =
@@ -814,6 +1085,6 @@ export function describeConstruction(
         .map((v) => v.toFixed(3))
         .join(', ')}) at ${at(params.slice(4))}`
     default:
-      return method
+      return CONSTRUCT_METHODS.find(candidate => candidate.id === method)?.label ?? method
   }
 }

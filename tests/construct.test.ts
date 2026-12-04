@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest'
-import { ConstructionError, evaluateConstruction } from '../src/core/elements/construct'
+import { ConstructionError, evaluateConstruction, pathStation } from '../src/core/elements/construct'
+import { rigidApply, rigidFromAxisAngle, rigidRotate } from '../src/core/deviation/rigid'
+import { transformSource } from '../src/state/elementModel'
 import type { LineFit, PlaneFit, PointFit, SphereFit, CylinderFit, Vec3 } from '../src/core/types'
 
 const stats = { sigma: 0, usedPoints: 0, regionSize: 0 }
@@ -38,6 +40,98 @@ const planeZ = (center: Vec3, normal: Vec3, basisU: Vec3, basisV: Vec3): PlaneFi
 })
 
 const SIZE = 100
+
+describe('Construct ribbon recipes', () => {
+  it('constructs a solid cylinder from its base and a cone from its apex and offset', () => {
+    expect(evaluateConstruction('cylinder-typed', [], [1, 2, 3, 0, 0, 2, 8, 10, 1], SIZE))
+      .toMatchObject({ center: [1, 2, 8], axis: [0, 0, 1], radius: 4, length: 10, solid: true })
+    const cone = evaluateConstruction('cone-typed', [], [1, 2, 3, 0, 0, 1, 45, 2, 4, 0], SIZE)
+    expect(cone).toMatchObject({ center: [1, 2, 7], length: 4, halfAngle: 45, solid: false })
+    expect(cone.kind === 'cone' && cone.radius2).toBeCloseTo(6)
+    expect(() => evaluateConstruction('cone-typed', [], [0, 0, 0, 0, 0, 1, 90, 0, 5, 0], SIZE)).toThrow(ConstructionError)
+  })
+
+  it('keeps a constructed sphere concentric and solves a unique three-plane intersection', () => {
+    expect(evaluateConstruction('sphere-coincident', [sphere([2, 4, 6])], [8], SIZE))
+      .toMatchObject({ center: [2, 4, 6], radius: 4 })
+    const a = planeZ([1, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1])
+    const b = planeZ([0, 2, 0], [0, 1, 0], [0, 0, 1], [1, 0, 0])
+    const c = planeZ([0, 0, 3], [0, 0, 1], [1, 0, 0], [0, 1, 0])
+    expect(evaluateConstruction('point-three-planes', [a, b, c], [], SIZE).center).toEqual([1, 2, 3])
+    expect(() => evaluateConstruction('point-three-planes', [a, a, c], [], SIZE)).toThrow(ConstructionError)
+  })
+
+  it('takes absolute and relative stations on the same circular carrier', () => {
+    const arc = [1, 0, 0, 0, 2, 0, 0, 0, 0, 1, Math.PI / 2]
+    const relative = pathStation([50, 1, ...arc])
+    const absolute = pathStation([Math.PI / 2, 0, ...arc])
+    expect(relative).toEqual(absolute)
+    expect(relative.point[0]).toBeCloseTo(Math.SQRT2)
+    expect(relative.point[1]).toBeCloseTo(Math.SQRT2)
+    expect(relative.tangent[0]).toBeCloseTo(-Math.SQRT1_2)
+    expect(() => pathStation([101, 1, ...arc])).toThrow(ConstructionError)
+  })
+
+  it('places a plane at the arc-length station with the cubic spline tangent', () => {
+    const cubic = [2, 0, 0, 5, 0, 8, 5, 8, 8, 5, 8, 0, 5]
+    const start = pathStation([0, 1, ...cubic])
+    expect(start.point).toEqual([0, 0, 5])
+    expect(start.tangent).toEqual([0, 1, 0])
+    const half = pathStation([50, 1, ...cubic])
+    expect(half.length).toBeCloseTo(16, 8)
+    expect(half.point[0]).toBeCloseTo(4, 8)
+    expect(half.point[1]).toBeCloseTo(6, 8)
+    expect(half.tangent[0]).toBeCloseTo(1, 8)
+    expect(half.tangent[1]).toBeCloseTo(0, 8)
+    const end = evaluateConstruction('plane-path', [], [half.length, 0, ...cubic], SIZE)
+    expect(end).toMatchObject({ center: [8, 0, 5], normal: [0, -1, 0] })
+    expect(() => pathStation([50, 1, ...cubic.slice(0, -1)])).toThrow(ConstructionError)
+  })
+
+  it('keeps saved polyline carriers editable', () => {
+    expect(pathStation([50, 1, 0, 0, 0, 0, 2, 0, 0, 2, 6, 0]))
+      .toEqual({ point: [2, 2, 0], tangent: [0, 1, 0], length: 8 })
+  })
+
+  it('uses rational spline weights, trims, reverse direction and rigid transforms', () => {
+    const curve = [2, 3, 0.2, 0.8, 2,0,3, 2,2,3, 0,2,3, 1,Math.SQRT1_2,1, 0,0,0,1,1,1]
+    const params = [50, 1, 3, ...curve]
+    const station = pathStation(params)
+    expect(station.point[0]).toBeCloseTo(Math.SQRT2, 8)
+    expect(station.point[1]).toBeCloseTo(Math.SQRT2, 8)
+    expect(station.point[2]).toBeCloseTo(3, 8)
+    const start = pathStation([0, 1, 3, ...curve])
+    expect(station.length).toBeCloseTo(Math.PI - 4 * Math.atan2(start.point[1], start.point[0]), 8)
+    const reversed = [...params]
+    ;[reversed[5], reversed[6]] = [reversed[6], reversed[5]]
+    expect(pathStation(reversed).tangent[0]).toBeCloseTo(-station.tangent[0], 8)
+    const pose = rigidFromAxisAngle([1, 0, 0], 0.7)
+    pose.t.set([7, -3, 8])
+    const source = transformSource({ type: 'constructed', method: 'plane-path', refs: [], params }, pose)
+    if (source.type !== 'constructed') throw new Error('Missing path recipe')
+    const moved = pathStation(source.params), expected = new Float64Array(3)
+    rigidApply(pose, ...station.point, expected)
+    moved.point.forEach((v, i) => expect(v).toBeCloseTo(expected[i], 8))
+    rigidRotate(pose, ...station.tangent, expected)
+    moved.tangent.forEach((v, i) => expect(v).toBeCloseTo(expected[i], 8))
+    expect(moved.length).toBeCloseTo(station.length, 8)
+  })
+
+  it('places a plane on a trimmed elliptical edge with the true ellipse tangent', () => {
+    const carrier = [4, 0,0,0, 5,0,0, 0,2,0, -Math.PI / 4, Math.PI / 2]
+    const station = pathStation([50, 1, ...carrier])
+    expect(station.point[0]).toBeCloseTo(5, 8)
+    expect(station.point[1]).toBeCloseTo(0, 8)
+    expect(station.tangent[1]).toBeCloseTo(1, 8)
+    expect(pathStation([station.length / 2, 0, ...carrier])).toEqual(station)
+  })
+
+  it('rotates a sketch plane about its line and keeps the line in the plane', () => {
+    const fit = evaluateConstruction('plane-sketch-line', [], [90, 2, 3, 0, 5, 3, 0, 0, 0, 1], SIZE)
+    expect(fit).toMatchObject({ center: [3.5, 3, 0], basisU: [1, 0, 0] })
+    expect(fit.kind === 'plane' && fit.normal[1]).toBeCloseTo(-1)
+  })
+})
 
 describe('point constructions', () => {
   it('builds a point from coordinates', () => {

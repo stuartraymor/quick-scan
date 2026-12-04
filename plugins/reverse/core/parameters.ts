@@ -338,7 +338,7 @@ export function slotsOf<T extends Slotted>(x: T, kind: string | undefined = x.ki
     case 'trim':
       return [
         field('tolerance', 'Tolerance', 'length', positive),
-        { path: 'overlap', label: 'Overlap', kind: 'number', get: (y) => num(y, 'overlap') * 100, set: (y, v) => ({ ...y, overlap: Math.min(1, Math.max(0.05, Math.abs(v) / 100)) }) },
+        { path: 'overlap', label: 'Overlap', kind: 'number', get: (y) => num(y, 'overlap') * 100, set: (y, v) => ({ ...y, overlap: Math.min(1, Math.max(kind === 'trim' ? 0 : 0.05, Math.abs(v) / 100)) }) },
       ]
     default:
       return []

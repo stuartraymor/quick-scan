@@ -58,6 +58,13 @@ function deleteGroup(bodyId: number, face: FaceInfo): FaceInfo[] {
 }
 
 /** What the chips say for each kind of thing picked. */
+// What the build refuses on a sheet ("This operation requires a solid"):
+// a surface body's face is not offered them, so the editor is not filled in
+// for nothing. Edit, Sketch, Extrude, Mirror and Move stay — and, since
+// 1.4.0, Delete face, which takes the face off a surface and leaves the rest.
+const SOLID_ONLY = new Set(['move-face', 'snap', 'shell', 'hole', 'thread', 'draft'])
+const onSheet = (bodyId: number) => !!useReverse.getState().bodies.find((b) => b.id === bodyId)?.surface
+
 function chipsFor(sel: ReSelection): { key: string; label: string; title: string; run: () => void }[] {
   const re = useReverse.getState
   switch (sel.kind) {
@@ -169,8 +176,9 @@ function chipsFor(sel: ReSelection): { key: string; label: string; title: string
       chips.push({
         key: 'delete-face',
         label: 'Delete face',
-        title: 'Take this face off the body and heal the gap — with the rest of the round, the hole or the boss it is part of',
-        run: () => re().startFeature('deleteFace', { body: sel.bodyId, faces: deleteGroup(sel.bodyId, sel.face) }),
+        title: onSheet(sel.bodyId) ? 'Take this face off the surface — the rest of it stays as it is' : 'Take this face off the body and heal the gap — with the rest of the round, the hole or the boss it is part of',
+        // On a surface a click is the one face: there is no round or boss to take whole.
+        run: () => re().startFeature('deleteFace', { body: sel.bodyId, faces: onSheet(sel.bodyId) ? [sel.face] : deleteGroup(sel.bodyId, sel.face) }),
       })
       if (sel.face.fingerprint.kind === 'cylinder' && sel.face.fingerprint.center) {
         chips.push({ key: 'hole', label: 'Hole', title: 'A hole along this face’s axis', run: () => re().startFeature('hole', { body: sel.bodyId, axis: { kind: 'face', face: sel.face.fingerprint }, radius: sel.face.fingerprint.radius ?? 3 }) })
@@ -179,7 +187,7 @@ function chipsFor(sel: ReSelection): { key: string; label: string; title: string
       if (frame) chips.push({ key: 'mirror', label: 'Mirror', title: 'Mirror the body about this face', run: () => re().startFeature('mirror', { body: sel.bodyId, plane: { kind: 'face', face: sel.face.fingerprint } }) })
       if (frame) chips.push({ key: 'draft', label: 'Draft', title: 'Lean faces of the body about this face as the neutral plane — click the faces to lean next', run: () => re().startFeature('draft', { body: sel.bodyId, neutral: { kind: 'face', face: sel.face.fingerprint } }) })
       chips.push(moveChip([sel.bodyId]))
-      return chips
+      return onSheet(sel.bodyId) ? chips.filter((c) => !SOLID_ONLY.has(c.key)) : chips
     }
     case 'bodyEdge':
       return [
@@ -230,12 +238,12 @@ function chipsFor(sel: ReSelection): { key: string; label: string; title: string
         const picked = faces.map((i) => i.face)
         const chips = [
           { key: 'shell', label: 'Shell', title: `Hollow the body, open at these ${picked.length} faces`, run: () => re().startFeature('shell', { body, faces: picked }) },
-          { key: 'delete-face', label: 'Delete faces', title: `Take these ${picked.length} faces off the body and heal the gap`, run: () => re().startFeature('deleteFace', { body, faces: picked }) },
+          { key: 'delete-face', label: 'Delete faces', title: onSheet(body) ? `Take these ${picked.length} faces off the surface — the rest of it stays as it is` : `Take these ${picked.length} faces off the body and heal the gap`, run: () => re().startFeature('deleteFace', { body, faces: picked }) },
         ]
         if (picked.every((f) => movableFace(f.fingerprint) && !partialRound(f))) {
           chips.unshift({ key: 'move-face', label: 'Move faces', title: `Offset these ${picked.length} faces together by one distance — the flat ones along their normals, the round ones in radius`, run: () => re().startFeature('moveFace', { body, faces: picked }) })
         }
-        return chips
+        return onSheet(body) ? chips.filter((c) => !SOLID_ONLY.has(c.key)) : chips
       }
       return []
     }

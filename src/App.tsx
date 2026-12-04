@@ -15,7 +15,8 @@ import { clearHistory, historyAction } from './state/historyStore'
 import { MeshWorkerClient } from './core/workerClient'
 import { creaseSetting, type CreaseSetting } from './core/geometry/crease'
 import { buildSummary } from './core/summary'
-import { IMAGE_ACCEPT, REFERENCE_ACCEPT } from './core/formats'
+import { packHidden } from './core/hiddenTriangles'
+import { IMAGE_ACCEPT, REFERENCE_ACCEPT, isIgesFile } from './core/formats'
 import { EdgeClient } from './core/flat/edgeClient'
 import { EDGE_MIN_FEATURE_MM } from './core/flat/edges'
 import { chainCount, type EdgeChains } from './core/flat/edges'
@@ -33,7 +34,9 @@ import {
 import { chainBounds, projectCut } from './core/section/slice'
 import { shadowFlatFits } from './core/section/shadow'
 import { elementKindInfo } from './core/elements/kinds'
-import { creationMethod, takesSurface } from './core/elements/construct'
+import { openWorkOf } from './app/openWork'
+import { edgeRunAnswer, type EdgeRun } from './app/edgeRun'
+import { creationMethod, pathStation, takesSurface } from './core/elements/construct'
 import { defaultExtractExtension, extensionOf, fitWindow, isExtendable, sideValue } from './core/elements/extend'
 import { roleOf } from './core/elements/refs'
 import { type AutoChoice, autoConstrainFit, canConstrain, constrainFit, constraintLabel, pointsBeyond, canHoldCoincidentAxis } from './core/elements/constrain'
@@ -75,6 +78,8 @@ import { BusyOverlay } from './ui/BusyOverlay'
 import { ImprintModal } from './ui/Imprint'
 import { SettingsModal } from './ui/SettingsModal'
 import { UnitsModal } from './ui/UnitsModal'
+import { ExportModelDialog, type ModelExportOutcome } from './ui/ExportModelDialog'
+import { type ModelExportRequest, writesBodies, writesCurves } from './core/exportModel'
 import { ViewBar } from './ui/ViewBar'
 import { DeviationPanel } from './ui/DeviationPanel'
 import { ThicknessPanel } from './ui/ThicknessPanel'
@@ -89,6 +94,7 @@ import { CompareView } from './ui/CompareView'
 import { formatSigned } from './ui/format'
 import { HoverReadout, type HoverReading } from './ui/HoverReadout'
 import { SplitPicker } from './ui/SplitPicker'
+import { Registration, type RegistrationMode } from './ui/Registration'
 import { MARK_COLOR, useDeviation } from './state/deviationStore'
 import { usePrefs } from './state/prefsStore'
 import { boundLength, useLength } from './app/useUnits'
@@ -96,11 +102,12 @@ import { tetraVolume6, triangleAreaSum } from './core/geometry/centroid'
 import { lengthInputText, unitWord, type DisplayUnits } from './core/units'
 import { useNavigationView } from './state/navigationViewStore'
 import { useShell } from './state/shellStore'
+import { panelRefusal, panelTool } from './state/panelAccess'
 import { EXTRACT_MARK_COLOR, useMark } from './state/markStore'
 import {useInteractiveAlign} from './state/interactiveAlignStore'
 import { PrepareSymmetry } from './ui/PrepareSymmetry'
 import { PrepareScanWizard } from './ui/PrepareScanWizard'
-import { ExtractPrimitives } from './ui/ExtractPrimitives'
+import { ExtractPrimitives, ExtractToleranceLegend } from './ui/ExtractPrimitives'
 import { useThickness } from './state/thicknessStore'
 import { imageScaleX, useFlat } from './state/flatStore'
 import { sectionViewFrames, useSectionView } from './state/sectionViewStore'
@@ -108,7 +115,8 @@ import type { FieldScale } from './core/field/colormap'
 import { deviationScale } from './core/deviation/deviation'
 import { thicknessScale } from './core/thickness/thickness'
 import { rigidToColumnMajor } from './core/deviation/rigid'
-import { exportElementsStep, exportScanMesh, exportScanPointCloud, exportVisibleScan, runExport, saveBuilt, textBytes, type BuiltFile } from './app/exports'
+import type { CloudFormat } from './core/exportPointCloud'
+import { buildModelLines, buildModelPrimitives, buildScanAsc, exportElementsStep, exportElementsStepAs, exportScanMesh, exportScanPointCloud, exportStem, exportVisibleScan, runExport, saveBuilt, saveFile, textBytes, type BuiltFile } from './app/exports'
 import type { MeshFormat } from './core/exportMesh'
 import { PICK_MARK_TOOL_STATUS } from './app/deviationWorkspace'
 import { useElementField } from './app/useElementField'
@@ -127,8 +135,9 @@ import { useDragDrop } from './app/useDragDrop'
 import { useOpenFromAddress } from './app/useOpenFromAddress'
 import { useProject } from './app/useProject'
 import { prepareImage, runImport, type PreparedImage } from './app/imports'
+import { imageSheetHoldsWork, workAtRisk } from './app/project'
 import { plugins } from './plugins/registry'
-import type { PluginHost, PluginRuntime } from './plugins/api'
+import type { PluginHost, PluginRuntime, RegistrationTarget } from './plugins/api'
 import { markHintOf, openSlotHintOf, paintHintOf, stageHintOf } from './app/stageHints'
 
 /** What a plugin without a hook adds: nothing. */
@@ -139,6 +148,7 @@ const NO_RUNTIME: PluginRuntime = {}
 const CREASE_SETTLE_MS = 250
 
 export default function App() {
+  const [registration, setRegistration] = useState<{ mode: RegistrationMode; selectedVertices?: Uint32Array } | null>(null)
   const clientRef = useRef<MeshWorkerClient | null>(null)
   if (!clientRef.current) clientRef.current = new MeshWorkerClient()
   const sceneRef = useRef<SceneManager | null>(null)
@@ -166,6 +176,7 @@ export default function App() {
     confirmDraft: handleConfirmDraft,
     cancelDraft: handleCancelDraft,
     findSymmetry: handleFindSymmetry,
+    symmetryPreview,
   } = session.measure
   const { commitScan, openScan: openFile } = session.scan
   // In development the viewport, the worker and the Measure store are
@@ -176,6 +187,11 @@ export default function App() {
       scene: () => sceneRef.current,
       client: () => clientRef.current,
       measure: useStore,
+      // For the panel checks (e2e-panels-in-tools): the shell, the view aids
+      // and what the Objects and History panels would refuse right now.
+      shell: useShell,
+      view: useNavigationView,
+      panel: { refusal: panelRefusal, tool: panelTool },
     }
   }
   // The 2D Measure viewport and its decoded scan image. The bitmap stays out
@@ -192,6 +208,9 @@ export default function App() {
   // The edges detected on the image, and the index over them for snapping.
   const imageChainsRef = useRef<EdgeChains | null>(null)
   const imageIndexRef = useRef<EdgeIndex | null>(null)
+  // The latest edge detection started: on which image, asking what, and what
+  // it came to — what the edge command waits on (1.3.93).
+  const edgeRunRef = useRef<{ source: object; key: string; done: Promise<EdgeRun> } | null>(null)
   // The section on the 2D stage laid flat — its chains, their index and the
   // bounds of the sheet to draw them on — kept until the cut it came from
   // changes. Only ever one: the sheet holds one subject at a time.
@@ -287,13 +306,15 @@ export default function App() {
     clearHistory()
   }
 
+  // Another image lets go of what was measured on the image sheet (the other
+  // sheets stay): asked first when that is not saved, as a scan is (1.3.74).
   const openImage = (file: File) => runImport(imports, 'Reading image…', async () => {
     const image = await prepareImage(file)
     commitImage(image)
     useShell.getState().setWorkspace('flat')
     void runEdgeDetect()
     useStore.getState().setStatus(`Image loaded — ${file.name}.`)
-  })
+  }, () => !workAtRisk(imageSheetHoldsWork) || window.confirm('Opening an image replaces the measurements on the 2D image sheet, which are not saved. Continue?')).then(() => undefined)
 
   /** A section laid flat for the 2D sheet: its cut projected into its own
    *  plane, indexed for snapping, and the bounds of a sheet with room round
@@ -381,44 +402,61 @@ export default function App() {
    *  requests come back null and change nothing. The detector only ever
    *  runs on the image; while a section is on the stage the result is kept
    *  for the image's return and the stage's edge status is left alone. */
-  const runEdgeDetect = async () => {
+  /** Resolves with what the run came to: the image's chain count, superseded
+   *  (a newer run, another image, none), or failed. With `sameAsLast`, a run
+   *  asking what the last one on this image asked is not started again: the
+   *  last one's outcome stands for it. */
+  const runEdgeDetect = (opts: { sameAsLast?: boolean } = {}): Promise<EdgeRun> => {
     const source = flatGrayRef.current
-    if (!source) return
+    if (!source) return Promise.resolve({ kind: 'superseded' })
     const flat = useFlat.getState()
     const scale = imageScaleX(flat)
+    const options = {
+      sensitivity: flat.edgeSensitivity,
+      // A chain has to be a feature's worth of millimetres to count —
+      // 1 mm at the scale in force, or its 600 dpi equivalent before any.
+      minLength: scale ? EDGE_MIN_FEATURE_MM * scale : undefined,
+    }
+    const key = `${options.sensitivity}|${options.minLength}`
+    const last = edgeRunRef.current
+    if (opts.sameAsLast && last && last.source === source && last.key === key) return last.done
     if (flat.subject.kind === 'image') flat.beginEdges()
-    const chains = await edgeClientRef.current!.detect(
-      // The worker takes the buffer by transfer; the cache keeps its own.
-      source.gray.slice(),
-      source.width,
-      source.height,
-      {
-        sensitivity: flat.edgeSensitivity,
-        // A chain has to be a feature's worth of millimetres to count —
-        // 1 mm at the scale in force, or its 600 dpi equivalent before any.
-        minLength: scale ? EDGE_MIN_FEATURE_MM * scale : undefined,
-      },
-    ).catch((error) => {
-      if (flatGrayRef.current === source) {
-        useFlat.getState().failEdges()
-        useStore.getState().setError(error instanceof Error ? error.message : String(error))
-      }
-      return null
-    })
-    if (!chains || flatGrayRef.current !== source) return
-    imageChainsRef.current = chains
-    imageIndexRef.current = new EdgeIndex(chains)
-    if (useFlat.getState().subject.kind === 'image') useFlat.getState().resolveEdges(chainCount(chains))
+    const done = (async (): Promise<EdgeRun> => {
+      let failure = ''
+      const chains = await edgeClientRef.current!.detect(
+        // The worker takes the buffer by transfer; the cache keeps its own.
+        source.gray.slice(),
+        source.width,
+        source.height,
+        options,
+      ).catch((error) => {
+        failure = error instanceof Error ? error.message : String(error)
+        if (flatGrayRef.current === source) {
+          useFlat.getState().failEdges()
+          useStore.getState().setError(failure)
+        }
+        return null
+      })
+      if (failure && flatGrayRef.current === source) return { kind: 'failed', message: failure }
+      if (!chains || flatGrayRef.current !== source) return { kind: 'superseded' }
+      imageChainsRef.current = chains
+      imageIndexRef.current = new EdgeIndex(chains)
+      if (useFlat.getState().subject.kind === 'image') useFlat.getState().resolveEdges(chainCount(chains))
+      return { kind: 'found', chains: chainCount(chains) }
+    })()
+    edgeRunRef.current = { source, key, done }
+    return done
   }
 
   // The sensitivity slider re-detects, and so does a change of the image's
   // scale (the minimum feature length is in millimetres); the overlay redraws
-  // when chains land or the toggle moves.
+  // when chains land or the toggle moves. A detection the edge command
+  // already started for the new sensitivity is not started twice.
   const edgeSensitivity = useFlat((s) => s.edgeSensitivity)
   const edgeScaleX = useFlat(imageScaleX)
   useEffect(() => {
     // On mount there is nothing loaded yet and the detect returns untouched.
-    void runEdgeDetect()
+    void runEdgeDetect({ sameAsLast: true })
   }, [edgeSensitivity, edgeScaleX])
 
   // The subject changed, or the section on the stage got its cut: the edge
@@ -612,6 +650,41 @@ export default function App() {
   const handleExportStep = exportElementsStep
   const handleExportMesh = (format: MeshFormat) => exportScanMesh(sceneRef, format)
   const handleExportCloud = () => exportScanPointCloud(sceneRef, useStore.getState().cloudFormat)
+  /** File › Export Model, once its window says what to write: the CAD
+   *  tools' model in that format — and for the points, with no sketch to
+   *  write, the scan's. Nothing of the kind writes no file. */
+  const runModelExport = async (request: ModelExportRequest, name: string): Promise<ModelExportOutcome> => {
+    const cad = runtimesRef.current.find((r) => r.modelExport)
+    // The fitted primitives go with the solids and surfaces, as the
+    // reference writes the ones it extracted.
+    const primitives = cad?.modelExport && writesBodies(request.format) ? await buildModelPrimitives() : []
+    const lines = cad?.modelExport && writesCurves(request.format) ? buildModelLines() : []
+    let file = cad?.modelExport ? await cad.modelExport({ ...request, ...(primitives.length > 0 ? { primitives } : {}), ...(lines.length > 0 ? { lines } : {}) }) : null
+    // Scan or Sketch points: the scan's vertices, then the sketches' points
+    // the CAD tools gave — one file, as the reference writes it.
+    if (request.format === 'asc') {
+      const scan = buildScanAsc(sceneRef.current, request.mapZToY)
+      if (scan && file) {
+        const bytes = new Uint8Array(scan.bytes.length + file.bytes.length)
+        bytes.set(scan.bytes, 0)
+        bytes.set(file.bytes, scan.bytes.length)
+        file = { mimeType: scan.mimeType, bytes, what: `${scan.what} and ${file.what}` }
+      } else if (scan) file = scan
+    }
+    if (!file) {
+      useStore.getState().setStatus('Nothing has been exported.')
+      return { name: null }
+    }
+    saveFile(name, new Blob([file.bytes as BlobPart], { type: file.mimeType }))
+    useStore.getState().setStatus(`${file.what} exported to ${name}${request.mapZToY ? ', Z mapped to the Y axis' : ''}.${file.note ? ` ${file.note}` : ''}`)
+    return { name }
+  }
+  // The ribbon's and the app menu's: the format is picked with the command and
+  // remembered, as the panel's selector remembers it.
+  const exportCloudAs = (format: CloudFormat) => {
+    useStore.getState().setCloudFormat(format)
+    return exportScanPointCloud(sceneRef, format)
+  }
 
 
   // ---- Deviation workspace -------------------------------------------------
@@ -783,7 +856,14 @@ export default function App() {
     // theirs to consume — unless a point slot has asked for one, in which
     // case the click becomes a picked Point element that fills the slot.
     if (method.mode === 'construct') {
-      if (store.draft.pickSlot != null) store.pickDraftPoint(hit.point)
+      const coordinate = store.draft.pickCoordinates
+      if (coordinate !== undefined) {
+        const params = [...store.draft.params]
+        if (coordinate === -1) params.splice(0, 6, ...hit.normal, ...hit.point)
+        else params.splice(coordinate, 3, ...hit.point)
+        store.setDraftParams(params)
+        useStore.setState(s => s.draft ? { draft: { ...s.draft, pickCoordinates: undefined } } : {})
+      } else if (!store.draft.constructPanel && store.draft.pickSlot != null && method.slots[store.draft.pickSlot]?.role === 'point') store.pickDraftPoint(hit.point)
       return
     }
     if (method.mode === 'pick') {
@@ -896,6 +976,10 @@ export default function App() {
         return
       }
       const usedSlot = store.draft.refs.indexOf(id)
+      if (store.draft.method === 'line-average' && usedSlot >= 0) {
+        store.setDraftRefs(store.draft.refs.filter((ref): ref is number => ref !== null && ref !== id))
+        return
+      }
       if (usedSlot >= 0) {
         store.setDraftRef(usedSlot, null)
         return
@@ -904,18 +988,26 @@ export default function App() {
       // slots narrowed to specific kinds (the cylinder of an intersection
       // circle), when it is one of those kinds. A circle plays the point role
       // on a click but also provides an axis, so slots of either kind take it.
-      const slot = method.slots.findIndex(
-        (sl, i) =>
-          store.draft!.refs[i] === null &&
-          (sl.role === roleOf(el.kind) || (sl.role === 'axis' && el.kind === 'circle')) &&
-          (!sl.kinds || sl.kinds.includes(el.kind)),
-      )
+      const fitsSlot = (sl: typeof method.slots[number]) =>
+        (sl.role === roleOf(el.kind) || sl.also === roleOf(el.kind) || (sl.role === 'axis' && el.kind === 'circle')) &&
+        (!sl.kinds || sl.kinds.includes(el.kind))
+      if (store.draft.method === 'line-average' && fitsSlot(method.slots[0])) {
+        store.setDraftRefs([...store.draft.refs.filter((ref): ref is number => ref !== null), id])
+        return
+      }
+      const waiting = store.draft.pickSlot
+      const slot = waiting != null && method.slots[waiting] && fitsSlot(method.slots[waiting])
+        ? waiting
+        : method.slots.findIndex((sl, i) => store.draft!.refs[i] === null && fitsSlot(sl))
       if (slot >= 0) store.setDraftRef(slot, id)
       else store.setStatus(`No open slot takes ${el.name} in this construction.`)
       return
     }
     if (store.alignDraft) {
       store.selectAlignmentElement(id)
+      // The tree follows the view inside the tool too: the row of what was
+      // clicked is the selected one.
+      useShell.getState().setSelection([`element:${id}`])
       return
     }
     if (store.dimDraft) store.selectDimensionElement(id)
@@ -990,17 +1082,25 @@ export default function App() {
   /** The primitive fitted in Extract primitives and shown, not yet created. */
   const [extractPreview, setExtractPreview] = useState<{ kind: ElementKind; sigma: number | null; selection: Uint32Array; problem?: string; autoChoice?: AutoChoice; autoCoincident?: boolean } | null>(null)
   const createExtracted = (stay = true) => {
+    const draft = useStore.getState().draft
+    if (extractPreview && !extractPreview.problem && (draft?.fit?.kind === 'cone' || draft?.fit?.kind === 'cylinder')) {
+      useStore.setState({ draft: { ...draft, fit: { ...draft.fit, solid: useExtract.getState().solid } } })
+    }
     const made = extractPreview && !extractPreview.problem ? handleConfirmDraft() : null
     if (!extractPreview || made === null) return false
     // Ordinary primitive editing keeps the same type armed after a commit.
     // Extraction owns the next type choice; a fresh hidden draft blocks it.
     if (useStore.getState().draft) useStore.getState().cancelDraft()
     // Named as the Objects tree names it — Plane(1).
-    const name = useStore.getState().elements.find((e) => e.id === made)?.name ?? extractPreview.kind[0].toUpperCase() + extractPreview.kind.slice(1)
+    const madeElement = useStore.getState().elements.find((e) => e.id === made)
+    const name = madeElement?.name ?? extractPreview.kind[0].toUpperCase() + extractPreview.kind.slice(1)
+    // Held by Auto Constrain or a constraint: said once more as it is kept, as a
+    // tolerance read on it will say (1.3.74).
+    const hold = madeElement?.fit?.constraint ? ` It is held ${madeElement.fit.constraint.to}.` : ''
     setExtractPreview(null)
     useExtract.getState().setAnalysed(null)
     clearPaint()
-    useStore.getState().setStatus(stay ? `${name} created — select the next area, or Close.` : `${name} created.`)
+    useStore.getState().setStatus(stay ? `${name} created.${hold} Select the next area, or Close.` : `${name} created.${hold}`)
     return true
   }
   /** Clear the fit, keeping the marked area available for the next type. */
@@ -1033,32 +1133,34 @@ export default function App() {
       const refs = useStore.getState().elements.filter((e) => e.fit).map((e) => ({ id: e.id, name: e.name, fit: e.fit as FitData }))
       const label = constraintLabel(ex.constraint, refs, fit.kind).toLowerCase()
       const held = constrainFit(next, pos, selection, ex.constraint, refs, ex.coincidentAxis)
-      if (held) { next = held; notes.push(ex.coincidentAxis && canHoldCoincidentAxis(fit, ex.constraint, refs) ? `${label}, coincident axis` : label) }
+      if (held) {
+        const coincident = ex.coincidentAxis && canHoldCoincidentAxis(fit, ex.constraint, refs)
+        notes.push(coincident ? `${label}, coincident axis` : label)
+        // Recorded on the fit, so a tolerance read on it can say so (1.3.74).
+        next = { ...held, constraint: { to: notes.join(', '), auto: false, coincident: coincident || ex.constraint.startsWith('center-') } }
+      }
       else return { fit, notes, problem: `Cannot fit the selection ${label}.` }
     } else if (ex.autoConstrain) {
       const others = useStore.getState().elements.filter((e) => e.fit).map((e) => ({ id: e.id, name: e.name, fit: e.fit as FitData }))
       const auto = autoConstrainFit(next, pos, selection, others, { tiltDeg: ex.tiltDeg, coincidenceMm: ex.coincidenceMm })
-      return auto.notes.length ? { fit: auto.fit, notes: auto.notes, autoChoice: auto.choice } : null
+      if (!auto.notes.length) return null
+      const coincident = auto.fit.kind === 'sphere' || auto.notes.some((n) => n.startsWith('coincident with') || n.startsWith('on the '))
+      // A sphere is held at a centre: the origin's, or another sphere's.
+      const to = auto.fit.kind === 'sphere' ? (auto.choice?.id === 'origin' ? 'at the origin' : `at the centre of ${auto.notes[0]}`) : auto.notes.join(', ')
+      return { fit: { ...auto.fit, constraint: { to, auto: true, coincident } }, notes: auto.notes, autoChoice: auto.choice }
     }
     return next === fit && notes.length === 0 ? null : { fit: next, notes }
   }
-  /** Analysis: the marked points further than the tolerance from the previewed
-   *  primitive, shown in orange; the rest of the marking waits for the next type. */
+  /** Recount the fit selection and apply the entered tolerance to the scan. */
   const applyExtractAnalysis = () => {
     const fit = useStore.getState().draft?.fit
     const pos = sceneRef.current?.scanPositions()
     if (!extractPreview || !fit || !pos) return
     const ex = useExtract.getState()
     const { far, worst } = pointsBeyond(fit, pos, extractPreview.selection, ex.analysisMm)
+    ex.applyAnalysis()
     const units = boundLength(usePrefs.getState().units)
     ex.setAnalysed({ far: far.length, total: extractPreview.selection.length, worst })
-    if (far.length === 0) {
-      sceneRef.current?.setPaintedVertices(extractPreview.selection, EXTRACT_MARK_COLOR)
-      useMark.getState().setCount(extractPreview.selection.length)
-    } else {
-      sceneRef.current?.setPaintedVertices(Uint32Array.from(far, (i) => extractPreview.selection[i]), '#ff7a2f')
-      useMark.getState().setCount(far.length)
-    }
     useStore.getState().setStatus(`${far.length.toLocaleString('en-US')} of ${extractPreview.selection.length.toLocaleString('en-US')} marked points lie more than ${units.fmt(ex.analysisMm, 3)} from the ${extractPreview.kind} — the worst ${units.fmt(worst, 3)}.`)
   }
   /** Analysis off, or its tolerance changed: the marked area comes back whole. */
@@ -1088,7 +1190,7 @@ export default function App() {
       store.startDraft(kind)
       if (kind === 'line') store.setDraftMethod('fit')
       store.setSelectMode('paint')
-      useStore.setState((s) => (s.draft ? { draft: { ...s.draft, settings: { ...s.draft.settings, sigma: 0 } } } : {}))
+      useStore.setState((s) => (s.draft ? { draft: { ...s.draft, settings: { ...s.draft.settings, sigma: 0, extractPrimitive: true } } } : {}))
       await runDraftPaintFit(kind, selection)
       let d = useStore.getState().draft
       const held = d && d.status !== 'failed' && d.fit ? constrainedPreview(d.fit, selection) : null
@@ -1109,7 +1211,8 @@ export default function App() {
       // the preview, grips, Create, save, undo and export all read the same
       // numbers. Computed from this (possibly constrained) fit and set, never
       // added: every type click starts a fresh draft, so a refit cannot stack it.
-      const extractExtent = d && d.status === 'ready' ? defaultExtractExtension(d.fit) : undefined
+      const positions = d?.fit?.kind === 'plane' ? sceneRef.current?.scanPositions() : undefined
+      const extractExtent = d?.status === 'ready' ? defaultExtractExtension(d.fit, positions ? { positions, selection } : undefined) : undefined
       if (extractExtent) {
         useStore.setState((s) => (s.draft ? { draft: { ...s.draft, extend: extractExtent } } : {}))
         d = useStore.getState().draft
@@ -1151,11 +1254,15 @@ export default function App() {
   }
   // Scan Data → Colors. One scan per project here, so Auto colorize gives it
   // the first colour of the series; Set Default Color takes it off.
-  const [scanTinted, setScanTinted] = useState(false)
+  // The colour is the project's (store.scanTint, saved since 1.3.98); the
+  // viewport wears it.
+  const scanTint = useStore((s) => s.scanTint)
+  const scanTinted = scanTint !== null
+  useEffect(() => { sceneRef.current?.setScanTint(scanTint) }, [scanTint])
   const translucentOn = useStore((s) => s.translucent)
   const wireframeOn = useStore((s) => s.wireframe)
-  const handleAutoColorize = () => { sceneRef.current?.setScanTint([92, 200, 98]); setScanTinted(true) }
-  const handleDefaultColor = () => { sceneRef.current?.setScanTint(null); setScanTinted(false) }
+  const handleAutoColorize = () => useStore.getState().setScanTint([92, 200, 98])
+  const handleDefaultColor = () => useStore.getState().setScanTint(null)
   const handleShowHidden = () => {
     sceneRef.current?.showHiddenTriangles()
     useShell.getState().setHiddenTriangles(0)
@@ -1201,8 +1308,7 @@ export default function App() {
   }
   const scanColor = (hex: string) => {
     const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number]
-    sceneRef.current?.setScanTint(rgb)
-    setScanTinted(true)
+    useStore.getState().setScanTint(rgb)
   }
 
   const handleSnapshot = async () => {
@@ -1226,7 +1332,7 @@ export default function App() {
       useStore.getState().setError(`Snapshot failed: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
-  /** File → Import CAD: the STEP goes to the CAD plugin as bodies once its kernel is up. */
+  /** File → Import CAD: the STEP or IGES file goes to the CAD plugin as bodies once its kernel is up. */
   const handleImportCad = (file: File) => {
     const blockedImport = () => {
       if (useDocumentOrder.getState().rollbackAt === null) return false
@@ -1235,7 +1341,8 @@ export default function App() {
     }
     if (blockedImport()) return
     if (!runtimesRef.current.some((r) => r.importCad)) {
-      void openFile(file)
+      if (isIgesFile(file.name)) useStore.getState().setError(`${file.name} is an IGES file, which only the CAD tools read — they are not loaded in this build.`)
+      else void openFile(file)
       return
     }
     useShell.getState().setWorkspace('reverse')
@@ -1248,7 +1355,7 @@ export default function App() {
         return
       }
       if (++tries > 240) {
-        useStore.getState().setError(`The CAD tools did not get ready to import ${file.name}. Try Import STEP in the CAD panel.`)
+        useStore.getState().setError(`The CAD tools did not get ready to import ${file.name}. Try File › Import CAD again.`)
         return
       }
       setTimeout(attempt, 250)
@@ -1460,7 +1567,27 @@ export default function App() {
    *  whole angle so far, so the plane never drifts under a hand that goes
    *  back and forth. */
   const turnStart = useRef<{ axis: CutAxis; about: Vec3; offset: number } | null>(null)
+  const pathDrag = useRef<{ distance: number; length: number; relative: boolean } | null>(null)
   const handleExtendDrag =(side: GripSide, delta: number, phase: 'start' | 'move' | 'end', pointer?: { x: number; y: number }) => {
+    if (side === 'construct-path') {
+      const store = useStore.getState()
+      const draft = store.draft
+      if (phase === 'end' || draft?.method !== 'plane-path' || draft.status !== 'ready') {
+        pathDrag.current = null
+        return
+      }
+      if (phase === 'start') {
+        const { length } = pathStation(draft.params)
+        const relative = Boolean(draft.params[1])
+        pathDrag.current = { relative, length, distance: relative ? length * draft.params[0] / 100 : draft.params[0] }
+        useStore.setState({ draft: { ...draft, pathOffset: undefined } })
+      } else if (pathDrag.current) {
+        const { distance, relative, length } = pathDrag.current
+        const moved = Math.min(length, Math.max(0, distance + delta))
+        store.setDraftParams([relative ? 100 * moved / length : moved, ...draft.params.slice(1)], draft.note)
+      }
+      return
+    }
     if (side.startsWith('align-')) { useInteractiveAlign.getState().drag(side, delta, phase); return }
     // A plugin's manipulator — see PluginRuntime.gripDrag.
     for (const r of runtimesRef.current) if (r.gripDrag?.(side, delta, phase, pointer)) return
@@ -1600,6 +1727,8 @@ export default function App() {
   const wall = (v: number): string => len.fmt(v, 3, { bare: true })
   const align = useDeviation((s) => s.align)
   const nominalName = useDeviation((s) => s.nominalName)
+  const nominalIsCad = useDeviation((s) => s.nominalStep !== null)
+  const nominalVisible = useDeviation((s) => s.showNominal)
   const picking = useDeviation((s) => s.picking)
   const split = useDeviation((s) => s.split)
   const hasThicknessMap = useThickness((s) => s.status === 'ready')
@@ -1649,7 +1778,7 @@ export default function App() {
   })
 
   // Drag & drop anywhere.
-  const { saveProject, saveProjectAs, packProject, openProject, newProject, recovery } = useProject({
+  const { saveProject, saveProjectAs, packProject, confirmSaved, openProject, newProject, recovery } = useProject({
     sources,
     clientRef,
     sceneRef,
@@ -1658,15 +1787,16 @@ export default function App() {
     commitScan,
     commitNominal,
     commitImage,
-    runEdgeDetect,
+    runEdgeDetect: async () => { await runEdgeDetect() },
     runFit,
     runDeviation,
     runThickness,
+    openWork: () => openWorkOf({ confirmDraft: handleConfirmDraft, confirmSection: handleConfirmSection }),
   })
 
-  const dragging = useDragDrop({ openFile, openNominal, openImage, openProject })
+  const dragging = useDragDrop({ openFile, openNominal, openImage, openProject, importCad: handleImportCad })
   // A file the address names — a shared link — goes the same way as a drop.
-  useOpenFromAddress({ openFile, openNominal, openImage, openProject })
+  useOpenFromAddress({ openFile, openNominal, openImage, openProject, importCad: handleImportCad })
 
   // The commands an agent runs (src/commands) work through the session, and
   // through the same handlers as the buttons for what only the browser has:
@@ -1676,6 +1806,7 @@ export default function App() {
   commandVerbs.current = {
     project: {
       save: packProject,
+      confirmSaved,
       open: (file, discard) => openProject(file, false, discard),
     },
     flat: {
@@ -1684,18 +1815,14 @@ export default function App() {
       detectEdges: async (sensitivity) => {
         const flat = useFlat.getState()
         if (flat.subject.kind !== 'image' || !flatGrayRef.current) return flat.edgeCount
-        const before = flat.edgeVersion
-        // A new sensitivity detects again by itself (the effect above).
+        // The answer is this detection's own: it waited on the stage's edge
+        // counter before, so a section put on the sheet meanwhile answered
+        // with the section's chain count (1.3.93). The effect above sees the
+        // new sensitivity and leaves this run be.
         if (sensitivity !== flat.edgeSensitivity) flat.setEdgeSensitivity(sensitivity)
-        else void runEdgeDetect()
-        await new Promise<void>((resolve) => {
-          const stop = useFlat.subscribe((s) => {
-            if (s.edgeVersion === before) return
-            stop()
-            resolve()
-          })
-        })
-        return useFlat.getState().edgeCount
+        // Overtaken — the slider, a new scale, another image: the newer
+        // detection answers. None, and the image was closed.
+        return edgeRunAnswer(runEdgeDetect(), () => edgeRunRef.current?.done)
       },
       edgeIndex: () => activeEdgeIndex(),
       sheet: flatSheetView,
@@ -1708,7 +1835,7 @@ export default function App() {
     const verbs = () => commandVerbs.current!
     return installCommandHost({
       session,
-      project: { save: () => verbs().project.save(), open: (file, discard) => verbs().project.open(file, discard) },
+      project: { save: () => verbs().project.save(), confirmSaved: (sha256, path) => verbs().project.confirmSaved?.(sha256, path) ?? false, open: (file, discard) => verbs().project.open(file, discard) },
       flat: {
         openImage: (file) => verbs().flat.openImage(file),
         closeImage: () => verbs().flat.closeImage(),
@@ -1867,6 +1994,15 @@ export default function App() {
 
   const scanGeometry = sceneRef.current?.scanGeometry() ?? null
   const nominalGeometry = sceneRef.current?.nominalGeometry() ?? null
+  const references: RegistrationTarget[] = runtimes.flatMap(runtime => runtime.registrationTargets ?? [])
+  const sectionSketches = runtimes.find(runtime => runtime.sectionSketches)?.sectionSketches
+  if (nominalName && nominalGeometry?.index && nominalVisible) references.push({
+    id: 'external-reference', name: nominalName, kind: nominalIsCad ? 'cad' : 'mesh', version: nominalGeometry,
+    read: async () => [{
+      positions: Float32Array.from(nominalGeometry.getAttribute('position').array),
+      indices: Uint32Array.from(nominalGeometry.index!.array),
+    }],
+  })
   // Both parts, side by side, in two viewports held in one pose. Only where
   // there is a second part to stand beside the scan: measuring against a fitted
   // element there is no reference model in the question at all, and the point
@@ -1904,7 +2040,7 @@ export default function App() {
   // look at it gets out of the way for good — a card over the model is a card
   // over the thing the user came to see, and whatever else the workspace still
   // needs has its own row in the panel to say so.
-  const needsModels = !fileName
+  const needsModels = !fileName && elements.length === 0 && !draft && !runtimes.some(r => r.canSave)
   const measuringGeometry = useMeasureTool(s => s.open) && runtimes.some(r => r.measure?.modes.some(mode => !mode.disabled))
   const [exampleBusy, setExampleBusy] = useState(false)
   const openExample = async (id: string) => {
@@ -1932,31 +2068,43 @@ export default function App() {
         onOpenProject={openProject}
         onOpenScan={openFile}
         onOpenImage={openImage}
-        onExportModel={() => { const cad = ribbonActions.export; if (cad) cad.run(); else handleExportStep() }}
+        onExportModel={() => { if (runtimes.some((r) => r.modelExport)) useShell.getState().setExportModelOpen(true); else handleExportStep() }}
         onExportMesh={handleExportMesh}
+        onExportElements={exportElementsStepAs}
+        onExportCloud={exportCloudAs}
         onImportCadFile={handleImportCad}
-        savable={(fileName !== null && vertexCountLoaded) || flatImageName !== null || runtimes.some((r) => r.canSave)}
+        savable={(fileName !== null && vertexCountLoaded) || elements.length > 0 || flatImageName !== null || runtimes.some((r) => r.canSave)}
       />
       <DesktopRibbon
+        scanKey={active?.scanKey}
         onExample={id => void openExample(id)}
         exampleBusy={exampleBusy}
         onView={(view) => sceneRef.current?.viewFrom(view)}
         onFitView={() => sceneRef.current?.fitToView()}
+        currentPlane={() => {
+          const scene = sceneRef.current
+          return scene ? [...scene.viewDirection().map(v => -v), ...scene.stageCentre()] : [0, 0, 1, 0, 0, 0]
+        }}
         onOpen={() => document.querySelector<HTMLInputElement>('[data-test="project-input"]')?.click()}
         onFit={handleStartDraft}
         onSection={handleStartSection}
         onAlign={handleStartAlignment}
         onAutoAlign={() => void session.alignment.proposeAutoAlign()}
-        onFineAlign={() => void runAlign(false)}
-        onPointAlign={startPicking}
+        onFineAlign={() => setRegistration({ mode: 'fine', selectedVertices: sceneRef.current?.paintedVertices() })}
+        onPointAlign={() => setRegistration({ mode: 'points' })}
+        onResetAlignment={() => void handleResetAlignment()}
+        canRegister={references.length > 0}
+        registrationOpen={Boolean(registration)}
         onExport={handleExportStep}
         onExportVisible={() => exportVisibleScan(sceneRef)}
-        pluginTools={active?.ribbon}
+        onExportElements={exportElementsStepAs}
+        onExportCloud={exportCloudAs}
+        onRestoreDraft={handleRestoreDraft}
         cadActions={ribbonActions}
         measureReady={runtimes.some((r) => r.measure?.modes.some((m) => !m.disabled) ?? false)}
         onSave={saveProject}
         onSaveAs={saveProjectAs}
-        savable={(fileName !== null && vertexCountLoaded) || flatImageName !== null || runtimes.some((r) => r.canSave)}
+        savable={(fileName !== null && vertexCountLoaded) || elements.length > 0 || flatImageName !== null || runtimes.some((r) => r.canSave)}
         onDeselect={clearPaint}
         onSnapshot={() => void handleSnapshot()}
         onSurfaceArea={() => handleMeshReadout('area')}
@@ -1984,8 +2132,8 @@ export default function App() {
           onDeleteSection={handleDeleteSection}
           onEditElement={handleEditElement}
           onEditSection={handleEditSection}
-          interactionBlocked={picking}
-          scanVisibility={active?.scanKey?.shown ? { shown: active.scanKey.shown.on, toggle: () => active.scanKey!.shown!.set(!active.scanKey!.shown!.on), disabled: Boolean(active.scanKey.shown.disabled) } : undefined}
+          onPickReference={key => runtimes.some(runtime => runtime.explorerPick?.(key) === true)}
+          scanVisibility={active?.scanKey?.shown ? { shown: active.scanKey.shown.on, toggle: () => active.scanKey!.shown!.set(!active.scanKey!.shown!.on), disabled: Boolean(active.scanKey.shown.disabled), reason: typeof active.scanKey.shown.disabled === 'string' ? active.scanKey.shown.disabled : undefined } : undefined}
           scanActions={{
             edit: () => useShell.getState().openEditScan(),
             tinted: scanTinted,
@@ -1993,7 +2141,7 @@ export default function App() {
             defaultColor: handleDefaultColor,
             seeThrough: active?.scanKey?.seeThrough ? { on: active.scanKey.seeThrough.on, set: active.scanKey.seeThrough.set } : { on: translucentOn, set: (on) => useStore.getState().setTranslucent(on) },
             mesh: { on: wireframeOn, set: (on) => useStore.getState().setWireframe(on) },
-            exportMesh: () => handleExportMesh('stl'),
+            exportMesh: (format) => handleExportMesh(format),
             properties: scanProperties,
           }}
         />
@@ -2029,7 +2177,7 @@ export default function App() {
             onCopy={handleCopyThicknessReport}
           />
         ) : prepareStep === 1 ? (
-          <PrepareSymmetry rebuild={handleFindSymmetry}/>
+          <PrepareSymmetry rebuild={handleFindSymmetry} preview={symmetryPreview}/>
         ) : active?.panel ? (
           active.panel
         ) : onFlat ? (
@@ -2071,7 +2219,8 @@ export default function App() {
             onExportStep={handleExportStep}
             onExportMesh={handleExportMesh}
             onExportCloud={handleExportCloud}
-            onFindSymmetry={() => void handleFindSymmetry()}
+            onFindSymmetry={handleFindSymmetry}
+            symmetryPreview={symmetryPreview}
           />
         )}
         </ToolInspector>
@@ -2085,6 +2234,15 @@ export default function App() {
             <Viewer
               onReady={(s) => {
                 sceneRef.current = s
+                // What is hidden is the viewport's to hold; the count the
+                // ribbon reads and the mask the project saves follow it,
+                // whoever hid, showed or replaced the scan.
+                s.onHiddenChange = (hidden) => {
+                  useShell.getState().setHiddenTriangles(hidden)
+                  const mask = hidden > 0 ? s.hiddenTriangleMask() : null
+                  useStore.setState({ scanHiddenTriangles: mask ? packHidden(mask) : null })
+                }
+                s.setScanTint(useStore.getState().scanTint)
                 useShell.setState({ scanPointAt: (x, y, vertex) => {
                   const hit = sceneRef.current?.scanHitAt(x, y)
                   if (!hit) return null
@@ -2154,7 +2312,12 @@ export default function App() {
               />
             </div>
           )}
+          {extractPreview && !extractPreview.problem && <ExtractToleranceLegend />}
           {active?.stage}
+          {registration && scanGeometry && fileName && <Registration key={`${registration.mode}:${fileName}:${clientRef.current?.scanVersion}`}
+            mode={registration.mode} source={fileName} scan={scanGeometry} targets={references} selectedVertices={registration.selectedVertices}
+            apply={transform => session.alignment.applyAlignment(transform, { features: false, importedCad: false, keepOtherMeshes: true })}
+            close={() => setRegistration(null)} />}
           {picking && sceneRef.current && scanGeometry && nominalGeometry && (
             <SplitPicker
               scene={sceneRef.current}
@@ -2320,7 +2483,9 @@ export default function App() {
       <BoxSelect scene={() => sceneRef.current} />
       <ExtractHints />
       <MeasureDialog plugins={runtimes.flatMap((r) => (r.measure ? [r.measure] : []))} />
-      {multipleSectionsOpen && <MultipleSections onClose={() => useShell.getState().setMultipleSectionsOpen(false)} />}
+      {multipleSectionsOpen && sceneRef.current && sectionSketches && <MultipleSections key={`${fileName}:${clientRef.current?.scanVersion}`}
+        scene={sceneRef.current} guides={sectionSketches.guides} commit={sectionSketches.commit}
+        onClose={() => useShell.getState().setMultipleSectionsOpen(false)} />}
       <ViewportMenu
         hasScan={Boolean(fileName)}
         onZoomFit={() => sceneRef.current?.fitToView()}
@@ -2334,6 +2499,7 @@ export default function App() {
       <StatusStrip />
       <SettingsModal />
       <UnitsModal />
+      <ExportModelDialog stem={() => exportStem('model')} onExport={runModelExport} />
       <AgentDataWarning />
       <ImprintModal />
     </div>

@@ -199,6 +199,13 @@ export function useGlobalShortcuts({
       // QUICKSURFACE's view keys: Ctrl + arrow turns the view by the step in
       // Settings, Alt + left / right rolls it about the view direction.
       if (ARROW_STEPS[e.key] && (e.ctrlKey || e.altKey) && !(e.ctrlKey && e.altKey) && !e.metaKey && !e.shiftKey && !e.defaultPrevented && useShell.getState().workspace !== 'flat') {
+        // A sketch's sheet holds the view, as for the bare view keys above:
+        // turning the camera would turn the part out from under it (1.3.92).
+        // The key is still taken, so Alt + left is not the browser's Back.
+        if (plugins().some((p) => p.keyboard?.holdsViewKeys?.())) {
+          e.preventDefault()
+          return
+        }
         const p = usePrefs.getState()
         const k = e.key
         if (e.ctrlKey) viewTurn?.(k === 'ArrowUp' ? 'up' : k === 'ArrowDown' ? 'down' : k === 'ArrowLeft' ? 'left' : 'right', p.arrowRotateDeg)
@@ -275,6 +282,9 @@ export function useGlobalShortcuts({
           // first Escape stops the picking, the second discards the draft.
           // Not where the slots ask for their picks themselves (a plane
           // through three points): there the picking is the editor.
+          else if (store.draft.pickCoordinates !== undefined) useStore.setState({ draft: { ...store.draft, pickCoordinates: undefined } })
+          else if (store.draft.pickSource) useStore.setState({ draft: { ...store.draft, pickSource: false } })
+          else if (store.draft.constructPanel) cancelDraft()
           else if (store.draft.pickSlot != null && !picksItsPoints(store.draft)) store.cancelDraftPick()
           // A new draft with picks in it is emptied first and the kind kept
           // in hand, as a sketch tool's half-placed points go before the

@@ -117,7 +117,10 @@ try {
   const undoBefore = await page.evaluate(() => document.querySelector('[data-test=undo]')?.getAttribute('title'))
   assert.equal(typeof undoBefore, 'string')
   const quads = await preview()
-  assert.ok(Math.abs(quads / 200 - 1) < 0.12, `Smooth sphere stays near the custom target of 200 quads: ${quads}`)
+  // QUICKSURFACE lays a smooth sphere out at about 46% of the target
+  // (1000 → 465, 2000 → 923 quads; reFreeformAutoDensity.test.ts), and
+  // Quick Scan follows it since 1.3.8: 200 asked makes about 90.
+  assert.ok(Math.abs(quads / (0.46 * 200) - 1) < 0.2, `Smooth sphere follows QUICKSURFACE's density for a custom target of 200 quads: ${quads}`)
   assert.equal(await features(), 0)
   assert.ok(await page.evaluate(() => window.__re.reScene().bodyPreview?.geometry.attributes.position.count > 0))
   assert.ok(await page.evaluate(() => window.__re.reScene().cagePreview?.geometry.attributes.position.count > 0))
@@ -139,7 +142,7 @@ try {
   const samples = await page.evaluate(() => {
     const preview = window.__re.reScene().bodyPreview
     return { n: preview.geometry.attributes.scanSample.count, vertices: preview.geometry.attributes.position.count,
-      id: preview.geometry.uuid, wires: window.__re.reScene().cagePreview.geometry.index.count }
+      id: preview.geometry.uuid, wires: 2 * window.__re.reScene().cagePreview.geometry.instanceCount }
   })
   assert.equal(samples.n, samples.vertices)
   assert.ok(samples.wires > 8 * quads)
@@ -167,7 +170,7 @@ try {
   assert.equal(await page.evaluate(() => window.__scanruler.scene().scanShown()), true)
   await page.screenshot({ path: shotPath('auto-freeform-deviation.png') })
   await displayClick('Shaded')
-  assert.equal(await page.evaluate(() => window.__re.reScene().bodyPreview.material.color.getHexString()), '56b8a2')
+  assert.equal(await page.evaluate(() => window.__re.reScene().bodyPreview.material.color.getHexString()), '28a995') // the preview teal every tool shares since 1.3.7
   assert.equal(await page.evaluate(() => window.__scanruler.scene().scanShown()), true)
   assert.equal(await page.evaluate(() => !!window.__re.reScene().bodyPreview.material.userData.freeformAnalysis), false)
 

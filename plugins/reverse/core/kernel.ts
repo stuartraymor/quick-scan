@@ -26,20 +26,24 @@ import { canonicalDir } from './topo'
 import { writeSurfaceStep, type PolynomialSurface } from './surfaceStep'
 import { patternPitch } from './features'
 import type { ThreadCut } from './thread'
-import { type FaceHistory, type KernelBounds, type KernelMesh, type LoopPiece, type Profile, type RawEdge, type RawFace, type Shape, type StepLabel, type StepPart, type Tracked, type WasmSource } from './kernelTypes'
+import { type FaceHistory, type KernelBounds, type KernelMesh, type LoopPiece, type Profile, type RawEdge, type RawFace, type Shape, type StepLabel, type StepPart, type StepSchema, type Tracked, type WasmSource } from './kernelTypes'
+import { EXTEND_SIDES, type ExtendBoundaryEdge } from './extend'
 import { type OcctLike, type XcafReader, type XYZ } from './occtTypes'
-import { cadEdgeLength, circleThrough, edgeKindOf, faceKindOf, parseHistory, partName, stepColor, vec, xyz } from './kernelMath'
+import { cadEdgeLength, circleThrough, composeHistory, edgeKindOf, faceKindOf, parseHistory, partName, stepColor, vec, xyz } from './kernelMath'
 import { loopMiddle, rectangleLoop } from './loops'
 import { draftFaces, moveFace, offsetFacesTracked } from './kernelFaces'
-import { asSolid, booleanFuzz, bothFaceHashes, FUZZY_COARSE_MM, fuzzyBooleans, HASH_BOUND, isTrap, keepingSplits, KernelError, pointInside, readFace, run, tracked, tracedHistory, withSubShapes } from './kernelOps'
+import { asSolid, booleanFuzz, bothFaceHashes, FUZZY_COARSE_MM, fuzzyBooleans, HASH_BOUND, isTrap, keepingSplits, KernelError, loneSolid, pointInside, readFace, run, tracked, tracedHistory, withSubShapes } from './kernelOps'
 import { rollingFaceRound } from './rollingFaceRound'
 import { stationFillet } from './kernelStations'
+import { readCadPath } from './kernelPath'
 import type { BuildStep } from './buildSteps'
 import type { RadiusPoint } from './roundInputs'
 import { fullWidth } from './kernelRounds'
 import { collapsesInward, type FaceOffsetLimit, faceOffsetLimits, mostSpecific, offsetFault, onCopy, rawRefusal, shellByOffsetCut, shellPlain, shellSharpInside } from './kernelShell'
 import { meshEveryFace, meshVolume } from './kernelMesh'
-import { filesOpenEdges, hasLeftHandedTorus, mendTorusLoops, snapCurveEnds } from './kernelStep'
+import { commonSplineSense, filesOpenEdges, hasLeftHandedTorus, mendTorusLoops, snapCurveEnds } from './kernelStep'
+import { alignBooleanRim } from './kernelBooleanRim'
+import { restoreImportedPeriods, splitImportedPeriods } from './kernelPeriodicImport'
 import { narrowFaces, nearestEdges, nearestFaces, type OddEdge, oddEdges, type OddKind, type Poles, type ShortEdge, shortEdges, shellSpots, strayEdges } from './kernelEdges'
 import { faceLoops, type LoopSummary, loopSummary } from './stepLoops'
 import { threadTracked } from './kernelThread'
@@ -47,7 +51,7 @@ import { type Thickened, thickenSheet, type ThickenWay } from './kernelThicken'
 import { type LoftFold, loftFold, type LoftFoldOptions } from './loftFold'
 export { arcPiece, loopMiddle, piecePoints, rectangleLoop } from './loops'
 export { composeHistory } from './kernelMath'
-export { type FaceHistory, type KernelBounds, type KernelMesh, type LoopPiece, type Profile, type RawEdge, type RawFace, type Shape, type StepLabel, type StepPart, type Tracked, type WasmSource } from './kernelTypes'
+export { type FaceHistory, type KernelBounds, type KernelMesh, type LoopPiece, type Profile, type RawEdge, type RawFace, type Shape, type StepExtra, type StepLabel, type StepPart, type StepSchema, type Tracked, type WasmSource } from './kernelTypes'
 
 /** The package's SweepMode.FixedUp: the section's binormal held to one
  *  direction. Held to a helix's axis, every section along the helix is the
@@ -361,6 +365,16 @@ export class ReKernel {
 
   async prepareStations(steps: readonly BuildStep[]): Promise<void> {
     if (!steps.some(s => s.kind === 'fillet' && s.variable?.some(v => v.transition !== 'linear' && (v.chain || v.points?.length)))) return
+    await this.loadSecondKernel()
+  }
+
+  /** The second kernel build loaded — the one that writes STEP under the
+   *  other application protocols (exportStep's `schema`). */
+  async prepareStepProtocols(): Promise<void> {
+    await this.loadSecondKernel()
+  }
+
+  private async loadSecondKernel(): Promise<void> {
     this.loadingStations ??= (async () => {
       const { OcctKernel } = await import('occt-stations')
       const wasm = this.workerAssets ? (await import('occt-stations/dist/occt-wasm.wasm?url')).default : undefined
@@ -807,6 +821,216 @@ export class ReKernel {
     })
   }
 
+  /** Test geometric edge incidence before sewing, when coincident trim
+   * edges can still have distinct topology handles. */
+  hasCrowdedTrimEdge(face: Shape, siblings: Shape[], opposite: Shape[], tolerance: number): boolean {
+    if (!siblings.length || !opposite.length) return false
+    const o = this.occt
+    const temporary: number[] = []
+    const edges = (f: Shape) => {
+      const result = o.getSubShapes(f, 'edge')
+      temporary.push(...result)
+      return result
+    }
+    const boundary = (f: Shape) => {
+      const compound = o.makeCompound(edges(f)) as Shape
+      temporary.push(compound)
+      return compound
+    }
+    try {
+      const adjacent = siblings.map(boundary), crossing = opposite.map(boundary)
+      return edges(face).some(edge => {
+        if (o.curveLength(edge) <= 2 * tolerance) return false
+        const { first, last } = o.curveParameters(edge)
+        const points = Array.from({ length: 13 }, (_, i): Vec3 => {
+          const p = o.curvePointAtParam(edge, first + (last - first) * i / 12)
+          return [p.x, p.y, p.z]
+        })
+        const sharesEdge = (b: Shape) => points.every(p => this.distanceToPoint(b, p) <= tolerance)
+        return adjacent.some(sharesEdge) && crossing.some(sharesEdge)
+      })
+    } finally {
+      for (const handle of temporary.reverse()) o.release(handle)
+    }
+  }
+
+  /** An open intersection can finish inside a fitted sheet. Continue its tangent
+   * in the plane of the sheet normal until it reaches the sheet boundary. */
+  completedSplineTrim(sheet: Shape, tool: Shape, tolerance: number, sectionInfo?: { multipleOpenPaths: boolean; offScanPath: boolean; recovered: { parent: Shape; children: Shape[] }[]; onScan: (point: Vec3) => boolean }): Shape[] | null {
+    const o = this.occt
+    if (this.faceCount(sheet) !== 1 || this.faceCount(tool) !== 1) return null
+    const temporary: number[] = []
+    const own = (handles: number[]) => { temporary.push(...handles); return handles }
+    const vector = (p: XYZ): Vec3 => [p.x, p.y, p.z]
+    try {
+      const [face] = own(o.getSubShapes(sheet, 'face'))
+      const [other] = own(o.getSubShapes(tool, 'face'))
+      if (o.surfaceType(face) !== 'bspline' || o.surfaceType(other) !== 'bspline') return null
+      const section = o.section(face, other)
+      temporary.push(section)
+      const seams = own(o.getSubShapes(section, 'edge'))
+      if (!seams.length) return null
+      if (sectionInfo && seams.length > 1) {
+        // Edges of one continuous intersection may be split at spline knots.
+        // Only endpoints with no coincident mate terminate an open path.
+        let offScanPath = false
+        const curves = seams.map(edge => {
+          const { first, last } = o.curveParameters(edge)
+          const at = (t: number) => vector(o.curvePointAtParam(edge, first + (last - first) * t))
+          const ends = [at(0), at(1)]
+          return { at, ends }
+        })
+        const remaining = new Set(curves)
+        let supportedPaths = 0
+        for (const seed of remaining) {
+          const path = [seed]
+          remaining.delete(seed)
+          for (const curve of path) {
+            for (const other of remaining) {
+              if (!curve.ends.some(p => other.ends.some(q => len(sub(p, q)) <= tolerance))) continue
+              remaining.delete(other)
+              path.push(other)
+            }
+          }
+          const ends = path.flatMap(curve => curve.ends)
+          const open = ends.some((p, i) => !ends.some((q, j) => i !== j && len(sub(p, q)) <= tolerance))
+          if (!open) continue
+          if (path.some(curve => {
+            for (let i = 0; i <= 16; i++) if (sectionInfo.onScan(curve.at(i / 16))) return true
+            return false
+          })) supportedPaths++
+          else offScanPath = true
+          if (supportedPaths > 1) {
+            sectionInfo.multipleOpenPaths = true
+            break
+          }
+        }
+        sectionInfo.offScanPath = supportedPaths === 1 && offScanPath
+      }
+      const boundary = o.makeCompound(own(o.getSubShapes(face, 'edge'))) as Shape
+      const toolBoundary = o.makeCompound(own(o.getSubShapes(other, 'edge'))) as Shape
+      temporary.push(boundary, toolBoundary)
+      const box = this.bounds(sheet)
+      const extent = 2 * len(sub(box.max, box.min)) + tolerance
+      const extensions: Shape[] = []
+      const extensionPlanes: Shape[] = []
+      for (const seam of seams) {
+        const { first, last } = o.curveParameters(seam)
+        const start = vector(o.curvePointAtParam(seam, first)), end = vector(o.curvePointAtParam(seam, last))
+        if (len(sub(start, end)) <= tolerance) continue
+        for (const [param, sign] of [[first, -1], [last, 1]]) {
+          const at = o.curvePointAtParam(seam, param), point = vector(at)
+          if (this.distanceToPoint(boundary, point) <= tolerance || this.distanceToPoint(toolBoundary, point) > tolerance) continue
+          if (seams.some(edge => edge !== seam && this.distanceToPoint(edge as Shape, point) <= tolerance)) continue
+          const uv = o.uvFromPoint(face, at), toolUV = o.uvFromPoint(other, at)
+          const normal = vector(o.surfaceNormal(face, uv.u, uv.v))
+          const otherNormal = vector(o.surfaceNormal(other, toolUV.u, toolUV.v))
+          const tangent = normalize(cross(normal, otherNormal))
+          if (!tangent) return null
+          const direction = dot(tangent, vector(o.curveTangent(seam, param))) * sign >= 0 ? tangent : scale(tangent, -1)
+          const plane = this.sheet([{ kind: 'line', a: addScaled(point, normal, -extent), b: addScaled(point, normal, extent) }], direction, 0, extent)
+          temporary.push(plane)
+          extensionPlanes.push(plane)
+          const trace = o.section(face, plane)
+          temporary.push(trace)
+          const candidates = own(o.getSubShapes(trace, 'edge')).filter(edge => this.distanceToPoint(edge as Shape, point) <= tolerance)
+          if (candidates.length !== 1) return null
+          const edge = candidates[0], bounds = o.curveParameters(edge)
+          const a = vector(o.curvePointAtParam(edge, bounds.first)), b = vector(o.curvePointAtParam(edge, bounds.last))
+          const far = len(sub(a, point)) < len(sub(b, point)) ? b : a
+          if (Math.min(len(sub(a, point)), len(sub(b, point))) > tolerance || this.distanceToPoint(boundary, far) > tolerance) return null
+          extensions.push(edge as Shape)
+        }
+      }
+      if (!extensions.length) return null
+      const pieces = this.splitFaces(sheet, [tool, ...extensions])
+      if (pieces.length > 1 && pieces.every(piece => this.isValid(piece))) return pieces
+      this.release(...pieces)
+      if (sectionInfo?.offScanPath && !sectionInfo.multipleOpenPaths) {
+        // A trace that crosses the primary intersection can leave an internal
+        // edge in its face. Split the primary faces by the finite extension
+        // planes so the intersection becomes a vertex in both cuts.
+        const parents = this.splitFaces(sheet, [tool])
+        const recovered: { parent: Shape; children: Shape[] }[] = []
+        let transferred = false
+        try {
+          for (const parent of parents) recovered.push({ parent, children: this.splitFaces(parent, extensionPlanes) })
+          const children = recovered.flatMap(group => group.children)
+          if (children.length > parents.length && recovered.every(group => group.children.length > 0) &&
+              children.every(child => this.isValid(child))) {
+            sectionInfo.recovered.push(...recovered)
+            transferred = true
+            return children
+          }
+        } finally {
+          // On success the caller owns parents and children until sewing ends.
+          if (!transferred) {
+            this.release(...parents, ...recovered.flatMap(group => group.children))
+          }
+        }
+      }
+      return null
+    } catch (error) {
+      if (isTrap(error)) throw error
+      return null
+    } finally {
+      for (const handle of temporary.reverse()) o.release(handle)
+    }
+  }
+
+  /** Restore a whole fitted boundary when a discarded off-scan intersection
+   * has merely introduced a vertex on it. Preserve holes and shortened edges. */
+  restoredTrimBoundary(face: Shape, source: Shape, tolerance: number): Shape | null {
+    const o = this.occt, temporary: number[] = []
+    const own = (handles: number[]) => { temporary.push(...handles); return handles }
+    try {
+      const outer = o.outerWire(face)
+      temporary.push(outer)
+      const outerId = o.hashCode(outer, HASH_BOUND)
+      for (const wire of own(o.getSubShapes(face, 'wire'))) {
+        if (o.hashCode(wire, HASH_BOUND) === outerId) continue
+        // Internal section traces do not bound material. An inner boundary does.
+        const interior = own(o.getSubShapes(wire, 'edge'))
+        if (interior.some(edge => o.shapeOrientation(edge) !== 'internal')) return null
+      }
+      const edges = own(o.getSubShapes(outer, 'edge'))
+      for (const boundary of own(o.getSubShapes(source, 'edge'))) {
+        const matches = edges.filter(edge => {
+          const { first, last } = o.curveParameters(edge)
+          for (let i = 0; i <= 12; i++) {
+            const p = o.curvePointAtParam(edge, first + (last - first) * i / 12)
+            if (this.distanceToPoint(boundary as Shape, [p.x, p.y, p.z]) > tolerance) return false
+          }
+          return true
+        })
+        if (matches.length < 2) continue
+        const length = matches.reduce((sum, edge) => sum + o.curveLength(edge), 0)
+        if (Math.abs(length - o.curveLength(boundary)) > tolerance) continue
+        const combined = edges.flatMap(edge => edge === matches[0] ? [boundary] : matches.includes(edge) ? [] : [edge])
+        const wire = o.makeWire(combined)
+        temporary.push(wire)
+        if (o.subShapeCount(wire, 'edge') !== combined.length) continue
+        const fixed = o.fixWireOnFace(wire, face, tolerance)
+        temporary.push(fixed)
+        const rebuilt = o.makeFaceOnSurface(face, fixed) as Shape
+        temporary.push(rebuilt)
+        if (!this.isValid(rebuilt) || o.subShapeCount(rebuilt, 'edge') !== combined.length ||
+            Math.abs(this.surfaceArea(face) - this.surfaceArea(rebuilt)) > tolerance * this.openEdgeLength(face)) continue
+        const before = commonSplineSense(o.exportStep(face)), after = commonSplineSense(o.exportStep(rebuilt))
+        if (before === undefined || after === undefined) continue
+        if (before !== after) return o.reverseShape(rebuilt) as Shape
+        temporary.pop()
+        return rebuilt
+      }
+      return null
+    } catch (error) {
+      if (isTrap(error)) throw error
+      return null
+    } finally {
+      for (const handle of temporary.reverse()) o.release(handle)
+    }
+  }
+
   /** Every face the tools cut the shape into — each once, though the
    *  fragments share them — for the trim to test against the scan. The
    *  faces are the compound's, kept alive by their handles after the
@@ -940,6 +1164,81 @@ export class ReKernel {
     })
   }
 
+
+  restoreImportedPeriods(shape: Shape, afterSew = false): Shape | null {
+    return restoreImportedPeriods(this.occt, shape, afterSew)
+  }
+
+  importedStepShape(shape: Shape): Shape {
+    return splitImportedPeriods(this.occt, shape)
+  }
+
+  /** An imported plate's straight boundary segments between consecutive corners. */
+  simplifyImportedPolygon(shape: Shape): Shape | null {
+    const o = this.occt
+    const kind = o.getShapeType(shape)
+    if ((kind !== 'face' && kind !== 'shell') || o.subShapeCount(shape, 'face') !== 1 || o.subShapeCount(shape, 'wire') !== 1) return null
+    const faces = o.getSubShapes(shape, 'face')
+    const edges = o.getSubShapes(shape, 'edge')
+    let simplified: Shape | null = null
+    try {
+      if (edges.length < 4 || o.surfaceType(faces[0]) !== 'plane' || !edges.every(edge => o.curveType(edge) === 'line')) return null
+      simplified = o.unifySameDomain(shape) as Shape
+      if (o.isNull(simplified) || !o.isValid(simplified) || o.subShapeCount(simplified, 'face') !== 1 ||
+          o.subShapeCount(simplified, 'wire') !== 1 || o.subShapeCount(simplified, 'edge') >= edges.length) return null
+      const area = o.getSurfaceArea(shape)
+      if (Math.abs(o.getSurfaceArea(simplified) - area) > 1e-11 * Math.max(1, area)) return null
+      const result = simplified
+      simplified = null
+      return result
+    } catch {
+      return null
+    } finally {
+      if (simplified !== null) o.release(simplified)
+      for (const handle of [...faces, ...edges]) o.release(handle)
+    }
+  }
+
+  /** Recover a single face when joining adjacent pieces of one polynomial
+   * spline. An unmergeable shell remains with its caller. */
+  mergedSplineSheet(shell: Shape, tolerance: number): Shape | null {
+    const o = this.occt
+    const faces = o.getSubShapes(shell, 'face')
+    const temporary: number[] = []
+    try {
+      if (faces.length < 2 || !faces.every(face => o.surfaceType(face) === 'bspline')) return null
+      const sense = commonSplineSense(o.exportStep(shell))
+      if (sense === undefined) return null
+      const boundary = this.oddEdges(shell).edges.filter(edge => edge.kind === 'free')
+      if (!boundary.length) return null
+      return withSubShapes(o, shell, 'edge', boundary.map(edge => edge.hash), edges => {
+        const wire = o.makeWire(edges)
+        temporary.push(wire)
+        // Multiple loops need inner wires. A partial outer wire must never fill a hole.
+        if (o.subShapeCount(wire, 'edge') !== edges.length) return null
+        const fixed = o.fixWireOnFace(wire, faces[0], tolerance)
+        temporary.push(fixed)
+        const face = o.makeFaceOnSurface(faces[0], fixed) as Shape
+        temporary.push(face)
+        if (!o.isValid(face) || o.subShapeCount(face, 'edge') !== edges.length) return null
+        const perimeter = boundary.reduce((sum, edge) => sum + edge.length, 0)
+        if (Math.abs(this.openEdgeLength(face) - perimeter) > tolerance ||
+            Math.abs(o.getSurfaceArea(face) - o.getSurfaceArea(shell)) > tolerance * perimeter) return null
+        const resultSense = commonSplineSense(o.exportStep(face))
+        if (resultSense === undefined) return null
+        if (resultSense !== sense) return o.reverseShape(face) as Shape
+        temporary.pop()
+        return face
+      })
+    } catch (error) {
+      if (isTrap(error)) throw error
+      return null
+    } finally {
+      for (const h of temporary.reverse()) o.release(h)
+      for (const face of faces) o.release(face)
+    }
+  }
+
   /** Sheets — faces, shells — sewn into one sheet where they meet edge to
    *  edge within `tolerance`, each face kept the face it came as: a face
    *  alone as it is, several a shell; where they fall apart, a compound of
@@ -995,6 +1294,83 @@ export class ReKernel {
         // The sewn solid as it is.
       }
       return sewn
+    })
+  }
+
+  /** The faces of a shape that says nothing of how they join — what an
+   *  IGES file holds, each face with edges of its own — sewn into bodies:
+   *  faces that meet edge to edge within `tolerance` a shell, a shell that
+   *  closes a solid, the faces that meet nothing each on their own. A file
+   *  of that kind says nothing of which side of a face is out either, so a
+   *  solid that comes out inside-out is turned. The bodies are the
+   *  caller's, the largest first; the shape stays the caller's too. */
+  sewnBodies(shape: Shape, tolerance: number): Shape[] {
+    return run('Sewing the faces', () => {
+      const o = this.occt
+      // Solids the file already holds stand as they are.
+      const whole = o.getSubShapes(shape, 'solid') as Shape[]
+      const taken = new Set<number>()
+      for (const solid of whole)
+        for (const f of o.getSubShapes(solid, 'face')) {
+          taken.add(o.hashCode(f, HASH_BOUND))
+          o.release(f)
+        }
+      const all = o.getSubShapes(shape, 'face')
+      const loose = all.filter((f) => !taken.has(o.hashCode(f, HASH_BOUND)))
+      if (loose.length === 0) {
+        for (const f of all) o.release(f)
+        return whole
+      }
+      let sewn: Shape
+      try {
+        sewn = o.sew(loose, tolerance) as Shape
+      } finally {
+        for (const f of all) o.release(f)
+      }
+      let pieces: Shape[]
+      if (o.getShapeType(sewn) === 'compound') {
+        pieces = this.trimComponents(sewn)
+        o.release(sewn)
+      } else pieces = [sewn]
+      const bodies: Shape[] = [...whole]
+      for (const piece of pieces) {
+        if (o.getShapeType(piece) !== 'shell') {
+          bodies.push(piece)
+          continue
+        }
+        const own = o.getSubShapes(piece, 'face')
+        let solid: Shape | null = null
+        try {
+          const made = o.sewAndSolidify(own, tolerance) as Shape
+          if (o.getShapeType(made) === 'solid') solid = made
+          else o.release(made)
+        } catch (error) {
+          if (isTrap(error)) throw error
+        } finally {
+          for (const f of own) o.release(f)
+        }
+        if (solid === null) {
+          bodies.push(piece)
+          continue
+        }
+        if (o.getVolume(solid) < 0) {
+          const turned = o.reverseShape(solid) as Shape
+          o.release(solid)
+          solid = turned
+        }
+        // A shell left open is no solid, whatever it is wrapped in: a tube
+        // of four faces stays the surface it is (1.3.96 — it came in as a
+        // solid that was not closed, and Export Model wrote neither a solid
+        // nor a surface for it).
+        if (!this.isClosedSolid(solid)) {
+          o.release(solid)
+          bodies.push(piece)
+          continue
+        }
+        o.release(piece)
+        bodies.push(solid)
+      }
+      return bodies
     })
   }
 
@@ -1086,6 +1462,91 @@ export class ReKernel {
 
   cutTracked(a: Shape, b: Shape): Tracked {
     return run('Cutting', () => tracked(this.occt, this.booleanWithHistory(1, a, b)))
+  }
+
+  /** Native STEP partitions a full cylinder at the opposite meridian. Keep
+   * that partition on an owned export copy so editable face picks survive. */
+  booleanStepShape(shape: Shape, original?: Uint8Array): Shape {
+    if (original) {
+      const unshifted = this.fromBrep(original)
+      try { return this.booleanStepShape(unshifted) } finally { this.release(unshifted) }
+    }
+    const copy = this.copy(shape)
+    try {
+      return this.divideBooleanCylinders({ shape: copy, history: new Map() }, true).shape
+    } catch (error) {
+      this.release(copy)
+      throw error
+    }
+  }
+
+  /** Keep a circular edge whole across a period cut when its incident faces continue. */
+  alignBooleanRim(result: Tracked, stock: Shape, tool: Shape): Tracked | null {
+    let aligned: Shape | null = null
+    try {
+      aligned = alignBooleanRim(this, this.occt, result.shape, stock, tool)
+      if (aligned === null) return null
+      const history = composeHistory(result.history, this.tracedHistory(result.shape, aligned))
+      return { shape: aligned, history }
+    } catch (error) {
+      if (aligned !== null) this.release(aligned)
+      if (isTrap(error)) throw error
+      return null
+    }
+  }
+
+  /** Add the opposite meridian to an unbroken cylindrical wall. A finite
+   * generator splits its circular boundaries and keeps adjoining caps whole. */
+  divideBooleanCylinders(result: Tracked, allowSegmentedRims = false): Tracked {
+    const o = this.occt
+    if (o.getShapeType(result.shape) !== 'solid') return result
+    const faces = o.getSubShapes(result.shape, 'face')
+    const tools: number[] = []
+    let divided: Shape | undefined
+    try {
+      for (const face of faces) {
+        if (o.surfaceType(face) !== 'cylinder' || o.subShapeCount(face, 'wire') !== 1) continue
+        if (o.subShapeCount(face, 'edge') !== 3) {
+          if (!allowSegmentedRims) continue
+          const edges = o.getSubShapes(face, 'edge')
+          try {
+            const kinds = edges.map(edge => o.curveType(edge))
+            if (kinds.filter(kind => kind === 'line').length !== 1 || kinds.some(kind => kind !== 'line' && kind !== 'circle')) continue
+          } finally {
+            for (const edge of edges) o.release(edge)
+          }
+        }
+        const { uMin, uMax, vMin, vMax } = o.uvBounds(face)
+        if (Math.abs(uMax - uMin - 2 * Math.PI) > 1e-8) continue
+        const cylinder = o.getFaceCylinderData(face)
+        if (!cylinder) continue
+        // A slanted or interrupted rim does not bound a rectangular UV band.
+        const fullArea = 2 * Math.PI * cylinder.radius * (vMax - vMin)
+        if (Math.abs(o.getSurfaceArea(face) - fullArea) > 1e-8 * fullArea) continue
+        const u = (uMin + uMax) / 2
+        tools.push(o.makeLineEdge(o.pointOnSurface(face, u, vMin), o.pointOnSurface(face, u, vMax)))
+      }
+      if (!tools.length) return result
+      divided = loneSolid(o, o.split(result.shape, tools))
+      if (o.getShapeType(divided) !== 'solid' || !this.isClosedSolid(divided) || !o.isValid(divided) ||
+          this.faceCount(divided) !== faces.length + tools.length ||
+          o.subShapeCount(result.shape, 'shell') !== o.subShapeCount(divided, 'shell')) return result
+      const volume = this.volume(result.shape), area = this.surfaceArea(result.shape)
+      if (Math.abs(this.volume(divided) - volume) > 1e-8 * volume ||
+          Math.abs(this.surfaceArea(divided) - area) > 1e-8 * area) return result
+      const history = composeHistory(result.history, tracedHistory(o, [result.shape], divided))
+      const shape = divided
+      divided = undefined
+      o.release(result.shape)
+      return { shape, history }
+    } catch (error) {
+      if (isTrap(error)) throw error
+      return result
+    } finally {
+      if (divided !== undefined) o.release(divided)
+      for (const tool of tools) o.release(tool)
+      for (const face of faces) o.release(face)
+    }
   }
 
   commonTracked(a: Shape, b: Shape): Tracked {
@@ -1646,6 +2107,48 @@ export class ReKernel {
     })
   }
 
+  /** Map topological edge hashes to the same UV sides used by Extend Surface.
+   * Multiple segments can share a side. Interior samples avoid ambiguity at corners. */
+  extendBoundary(shape: Shape, closedU: boolean, closedV: boolean): ExtendBoundaryEdge[] {
+    const o = this.occt
+    const faces = o.getSubShapes(shape, 'face')
+    const edges = o.getSubShapes(shape, 'edge')
+    try {
+      const face = faces[0]
+      const { uMin, uMax, vMin, vMax } = o.uvBounds(face)
+      const boundary: ExtendBoundaryEdge[] = []
+      for (const edge of edges) {
+        const { first, last } = o.curveParameters(edge)
+        if (!(last > first)) continue
+        const samples = [0.2, 0.5, 0.8].map(t => {
+          const p = o.curvePointAtParam(edge, first + (last - first) * t)
+          const { u, v } = o.uvFromPoint(face, p)
+          return [(u - uMin) / (uMax - uMin), (v - vMin) / (vMax - vMin)]
+        })
+        const sides = EXTEND_SIDES.filter((_, i) => !(i < 2 ? closedU : closedV) &&
+          samples.every(uv => Math.abs(uv[Math.floor(i / 2)] - (i % 2)) < 1e-5))
+        if (sides.length !== 1) continue
+        const side = sides[0]
+        const [uFraction, vFraction] = samples[1]
+        const alongU = side[0] === 'u'
+        const lower = side[1] === '0'
+        const at = lower ? 0 : 1
+        const u = alongU ? at : uFraction
+        const v = alongU ? vFraction : at
+        const position = vec(o.pointOnSurface(face, uMin + u * (uMax - uMin), vMin + v * (vMax - vMin)))
+        const inward = (lower ? 1 : -1) * 0.002
+        const inside = vec(o.pointOnSurface(face,
+          uMin + (u + (alongU ? inward : 0)) * (uMax - uMin),
+          vMin + (v + (alongU ? 0 : inward)) * (vMax - vMin)))
+        const direction = normalize(sub(position, inside))
+        boundary.push({ hash: o.hashCode(edge, HASH_BOUND), side, ...(direction && { grip: { position, direction } }) })
+      }
+      return boundary
+    } finally {
+      for (const handle of [...edges, ...faces]) o.release(handle)
+    }
+  }
+
   // ---- reading the topology --------------------------------------------------------
 
   /** Regular samples of the actual untrimmed CAD faces, with their parameter
@@ -1873,6 +2376,7 @@ export class ReKernel {
             polyline: polylines.get(hash) ?? new Float32Array(0),
             ends: [at(0), at(1)],
             endTangents: [tangentAt(0), tangentAt(1)],
+            ...(kind === 'other' ? { pathCarrier: readCadPath(o, e, curveType, first, last, length) } : {}),
           }
           if (radius === undefined) return base
           const complete = Math.abs(length - 2 * Math.PI * radius) <= 1e-10 * length
@@ -2099,9 +2603,9 @@ export class ReKernel {
    *  a CAD system lists them; without, one compound. A body with a round
    *  on a left-handed torus, whose loop the writer can get wrong, has the
    *  file mended after it (mendTorusLoops). */
-  exportStep(shapes: readonly Shape[], labels?: readonly StepLabel[]): string {
+  exportStep(shapes: readonly Shape[], labels?: readonly StepLabel[], groups?: readonly boolean[], schema?: StepSchema): string {
     return run('Writing STEP', () => {
-      const text = this.writeStep(shapes, labels)
+      const text = schema && schema !== 'AP214' ? this.writeStepAs(shapes, labels, groups, schema) : this.writeStep(shapes, labels, groups)
       return shapes.some((shape) => hasLeftHandedTorus(this.occt, shape)) ? mendTorusLoops(text) : text
     })
   }
@@ -2120,16 +2624,16 @@ export class ReKernel {
    * checked once, and `check` is that check, for whoever asks next
    * (reService). `sheets` as verifyStep takes it.
    */
-  exportStepMended(shapes: readonly Shape[], labels?: readonly StepLabel[], sheets?: readonly boolean[]): { text: string; mended: StepMend[]; check?: StepCheck } {
-    const text = this.exportStep(shapes, labels)
-    const open = this.readBackEdges(text, shapes)
+  exportStepMended(shapes: readonly Shape[], labels?: readonly StepLabel[], sheets?: readonly boolean[], groups?: readonly boolean[], schema?: StepSchema): { text: string; mended: StepMend[]; check?: StepCheck } {
+    const text = this.exportStep(shapes, labels, groups, schema)
+    const open = this.readBackEdges(text, shapes, groups)
     const hairs = open.map((edges) => (edges.length > 0 && edges.every((e) => e.kind === 'free' && e.length < SHORT_FREE_MM) ? edges.map((e) => e.at) : []))
     if (hairs.every((at) => at.length === 0)) return { text, mended: [] }
     const snapped = snapCurveEnds(text, hairs.flat(), { maxMm: SNAP_MM })
     if (snapped.moved === 0) return { text, mended: [] }
-    const after = this.readBackEdges(snapped.text, shapes)
+    const after = this.readBackEdges(snapped.text, shapes, groups)
     if (hairs.some((at, i) => at.length > 0 && (after[i]?.length ?? 1) > 0)) return { text, mended: [] }
-    const check = this.verifyStep(snapped.text, shapes, { sheets })
+    const check = this.verifyStep(snapped.text, shapes, { sheets, groups })
     const mended: StepMend[] = []
     for (let i = 0; i < shapes.length; i++) {
       if (!hairs[i]?.length) continue
@@ -2146,16 +2650,16 @@ export class ReKernel {
    *  the body in memory does not show. A hair the kernel takes for a pole
    *  is one only where the shape it was written from, given, has it too:
    *  the reader marks what it closes a gap with the same way. */
-  readBackEdges(text: string, shapes?: readonly Shape[]): ReadBackEdge[][] {
-    return this.readBackParts(text, shapes).map((p) => p.edges)
+  readBackEdges(text: string, shapes?: readonly Shape[], groups?: readonly boolean[]): ReadBackEdge[][] {
+    return this.readBackParts(text, shapes, groups).map((p) => p.edges)
   }
 
   /** The same, and whether each part read back is a closed, valid solid:
    *  a face lost whole leaves no odd edge (an off-centre dome's, turned
    *  from its base to its pole). */
-  readBackParts(text: string, shapes?: readonly Shape[]): ReadBackPart[] {
+  readBackParts(text: string, shapes?: readonly Shape[], groups?: readonly boolean[]): ReadBackPart[] {
     return run('Reading STEP back', () => {
-      const parts = this.readStepParts(text)
+      const parts = this.readStepParts(text, groups)
       try {
         return parts.map((p, i) =>
           this.occt.isNull(p.shape)
@@ -2174,7 +2678,33 @@ export class ReKernel {
     })
   }
 
-  private writeStep(shapes: readonly Shape[], labels?: readonly StepLabel[]): string {
+  /** The same file under another application protocol — AP203 or AP242 —
+   *  which the second kernel build writes: each shape goes over as BREP and
+   *  is a part under its name there, as writeStep's are. */
+  private writeStepAs(shapes: readonly Shape[], labels: readonly StepLabel[] | undefined, groups: readonly boolean[] | undefined, schema: StepSchema): string {
+    if (shapes.length === 0) throw new KernelError('there is no body to write.')
+    if (labels && labels.length !== shapes.length) throw new KernelError('a name for every body is needed.')
+    const aux = this.stationKernel
+    if (!aux) throw new KernelError(`the ${schema} writer has not loaded.`)
+    const doc = aux.createXCAFDocument()
+    const copies: number[] = []
+    try {
+      shapes.forEach((shape, i) => {
+        const copy = aux.fromBREPBinary(this.occt.toBREPBinary(shape))
+        copies.push(copy)
+        const label = labels?.[i] ?? { name: `Body ${i + 1}` }
+        const color = stepColor(label.color)
+        const assembly = !!groups?.[i] && aux.getShapeType(copy) === 'compound'
+        doc.addShape(copy, { name: label.name, ...(color ? { color } : {}), assembly })
+      })
+      return doc.exportSTEP({ schema })
+    } finally {
+      doc.close()
+      for (const copy of copies) aux.release(copy)
+    }
+  }
+
+  private writeStep(shapes: readonly Shape[], labels?: readonly StepLabel[], groups?: readonly boolean[]): string {
     if (shapes.length === 0) throw new KernelError('there is no body to write.')
     if (labels) {
       if (labels.length !== shapes.length) throw new KernelError('a name for every body is needed.')
@@ -2182,7 +2712,8 @@ export class ReKernel {
       try {
         shapes.forEach((shape, i) => {
           const color = stepColor(labels[i].color)
-          doc.addShape(shape, { name: labels[i].name, ...(color ? { color } : {}) })
+          const assembly = !!groups?.[i] && this.occt.getShapeType(shape) === 'compound'
+          doc.addShape(shape, { name: labels[i].name, ...(color ? { color } : {}), assembly })
         })
         return doc.exportSTEP()
       } finally {
@@ -2209,12 +2740,12 @@ export class ReKernel {
    * so the read-back alone would pass. `problems` says what failed, each
    * in a line; `ok` when none did.
    */
-  verifyStep(text: string, shapes: readonly Shape[], { samples = 150, gapMm = 1e-3, sheets = [] }: { samples?: number; gapMm?: number; sheets?: readonly boolean[] | undefined } = {}): StepCheck {
+  verifyStep(text: string, shapes: readonly Shape[], { samples = 150, gapMm = 1e-3, sheets = [], groups }: { samples?: number; gapMm?: number; sheets?: readonly boolean[] | undefined; groups?: readonly boolean[] | undefined } = {}): StepCheck {
     return run('Checking the STEP file', () => {
       const o = this.occt
       const problems: string[] = []
       const notes: string[] = []
-      const parts = this.readStepParts(text)
+      const parts = this.readStepParts(text, groups)
       try {
         if (parts.length !== shapes.length) problems.push(`The file reads back as ${parts.length} part${parts.length === 1 ? '' : 's'}, not ${shapes.length}.`)
         const bodies: StepCheck['bodies'] = []
@@ -2455,16 +2986,16 @@ export class ReKernel {
    * apart is read whole, nameless. (The reader hands over no colour of a
    * part's faces, which is where a STEP file keeps them.)
    */
-  readStepParts(text: string): StepPart[] {
+  readStepParts(text: string, keepGroups?: readonly boolean[]): StepPart[] {
     return run('Reading STEP', () => {
       const raw = this.occt as unknown as { importXCAFFromSTEP(text: string): XcafReader }
       const parts: StepPart[] = []
       let doc: XcafReader | null = null
       try {
         doc = raw.importXCAFFromSTEP(text)
-        for (const root of doc.getRoots()) {
+        for (const [index, root] of doc.getRoots().entries()) {
           const info = doc.getLabelInfo(root)
-          const components = info.isAssembly ? doc.getChildren(root).map((c) => doc!.getLabelInfo(c)) : []
+          const components = info.isAssembly && !keepGroups?.[index] ? doc.getChildren(root).map((c) => doc!.getLabelInfo(c)) : []
           const placed = components.filter((c) => c.shapeHandle !== null)
           const rootName = partName(info.name)
           if (placed.length > 0) {

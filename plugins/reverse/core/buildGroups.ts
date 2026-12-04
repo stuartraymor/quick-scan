@@ -111,7 +111,7 @@ function touches(step: BuildStep, sketchOf: (id: number) => Sketch | undefined):
     case 'trim':
       reads.push(...step.bodies)
       makes = true
-      scan = true
+      scan = !step.sewOnly
       break
     case 'moveBody':
       reads.push(...step.bodies)

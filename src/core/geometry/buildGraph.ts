@@ -37,9 +37,18 @@ export function buildMeshGraph(parsed: ParsedMesh, onProgress?: (text: string) =
     indices = parsed.indices ?? new Uint32Array(0)
   }
 
+  if (parsed.kind === 'points') {
+    const { min, max } = extentOf(positions)
+    const vertexCount = positions.length / 3
+    return {
+      positions, indices, normals: new Float32Array(positions.length), triangleCount: 0, vertexCount,
+      adjOffsets: new Uint32Array(vertexCount + 1), adjList: new Uint32Array(0),
+      bboxDiag: Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]),
+    }
+  }
   indices = filterDegenerateTriangles(indices)
   if (indices.length === 0) {
-    throw new Error('The file contains no usable triangles — point clouds are not supported yet.')
+    throw new Error('The file contains no usable triangles.')
   }
   const vertexCount = positions.length / 3
   for (let i = 0; i < indices.length; i++) {

@@ -87,6 +87,45 @@ function sheet(value: unknown, path: string): void {
   }
 }
 
+function datums(s: RecordValue): void {
+  if (s.scanTint !== undefined) {
+    const tint = array(s.scanTint, 'scan.scanTint')
+    if (tint.length !== 3 || tint.some((c) => typeof c !== 'number' || !Number.isFinite(c) || c < 0 || c > 255)) invalid('scan.scanTint')
+  }
+  if (s.hiddenTriangles !== undefined) {
+    const hid = object(s.hiddenTriangles, 'scan.hiddenTriangles')
+    fields(hid, 'triangles hidden', 'number', 'scan.hiddenTriangles')
+    fields(hid, 'mask', 'string', 'scan.hiddenTriangles')
+  }
+  fields(s, 'nextId nextNumber nextDimensionId', 'number', 'scan')
+  fields(s, 'selectMode', 'string', 'scan')
+  fields(s, 'showOverlays', 'boolean', 'scan')
+  object(s.nextOfKind, 'scan.nextOfKind')
+  object(s.nextOfDimGroup, 'scan.nextOfDimGroup')
+  const settings = object(s.settings, 'scan.settings')
+  fields(settings, 'method', 'string', 'scan.settings')
+  fields(settings, 'sigma', 'number', 'scan.settings')
+  entries(s.elements, 'scan.elements', (e) => {
+    fields(e, 'kind name color status', 'string', 'element')
+    fields(e, 'visible', 'boolean', 'element')
+    const source = object(e.source, 'element.source')
+    if (!['picked', 'fitted', 'constructed'].includes(source.type as string)) invalid('element.source.type')
+    if (source.type === 'fitted') indices(source.seeds, 'element.seeds')
+    if (source.type === 'constructed') { indices(source.refs, 'element.refs'); array(source.params, 'element.params') }
+    if (source.selection !== undefined) indices(source.selection, 'element.selection')
+    if (!['point', 'line', 'plane', 'sphere', 'cylinder', 'cone', 'circle', 'torus'].includes(e.kind as string)) invalid('element.kind')
+    if (e.fit !== undefined) {
+      const fit = object(e.fit, 'element.fit')
+      if (fit.kind !== e.kind) invalid('element.fit.kind')
+      fields(fit, 'sigma usedPoints regionSize', 'number', 'element.fit')
+      vector(fit.center, 3, 'element.fit.center')
+      for (const key of ['axis', 'normal', 'dir', 'basisU', 'basisV']) if (fit[key] !== undefined) vector(fit[key], 3, `element.fit.${key}`)
+    }
+  })
+  entries(s.dimensions, 'scan.dimensions', (e) => { fields(e, 'type name', 'string', 'dimension'); indices(e.refs, 'dimension.refs') })
+  if (s.sections !== undefined) entries(s.sections, 'scan.sections', (e) => object(e.frame, 'section.frame'))
+}
+
 export function validateProjectParts(raw: unknown): void {
   const m = object(raw, 'root')
   // Reject non-finite numbers even in optional/nested recipes. The depth cap
@@ -110,38 +149,17 @@ export function validateProjectParts(raw: unknown): void {
     const s = object(m.scan, 'scan')
     file(s, 'scan')
     if (s.companions !== undefined) for (const c of array(s.companions, 'scan.companions')) file(c, 'scan.companions')
-    fields(s, 'nextId nextNumber nextDimensionId', 'number', 'scan')
-    fields(s, 'selectMode', 'string', 'scan')
-    fields(s, 'showOverlays', 'boolean', 'scan')
-    object(s.nextOfKind, 'scan.nextOfKind')
-    object(s.nextOfDimGroup, 'scan.nextOfDimGroup')
-    const settings = object(s.settings, 'scan.settings')
-    fields(settings, 'method', 'string', 'scan.settings')
-    fields(settings, 'sigma', 'number', 'scan.settings')
     rigid(s.appliedAlignment, 'scan.appliedAlignment')
-    entries(s.elements, 'scan.elements', (e) => {
-      fields(e, 'kind name color status', 'string', 'element')
-      fields(e, 'visible', 'boolean', 'element')
-      const source = object(e.source, 'element.source')
-      if (!['picked', 'fitted', 'constructed'].includes(source.type as string)) invalid('element.source.type')
-      if (source.type === 'fitted') indices(source.seeds, 'element.seeds')
-      if (source.type === 'constructed') { indices(source.refs, 'element.refs'); array(source.params, 'element.params') }
-      if (source.selection !== undefined) indices(source.selection, 'element.selection')
-      if (!['point', 'line', 'plane', 'sphere', 'cylinder', 'cone', 'circle', 'torus'].includes(e.kind as string)) invalid('element.kind')
-      if (e.fit !== undefined) {
-        const fit = object(e.fit, 'element.fit')
-        if (fit.kind !== e.kind) invalid('element.fit.kind')
-        fields(fit, 'sigma usedPoints regionSize', 'number', 'element.fit')
-        vector(fit.center, 3, 'element.fit.center')
-        for (const key of ['axis', 'normal', 'dir', 'basisU', 'basisV']) if (fit[key] !== undefined) vector(fit[key], 3, `element.fit.${key}`)
-      }
-    })
-    entries(s.dimensions, 'scan.dimensions', (e) => { fields(e, 'type name', 'string', 'dimension'); indices(e.refs, 'dimension.refs') })
-    if (s.sections !== undefined) entries(s.sections, 'scan.sections', (e) => object(e.frame, 'section.frame'))
+    datums(s)
+  } else if (m.datums !== undefined) {
+    datums(object(m.datums, 'datums'))
   }
   const d = object(m.deviation, 'deviation')
   fields(d, 'localMaxDistance range maxDistance tolerance nextProbeId targetSide', 'number', 'deviation')
   fields(d, 'rangeAuto maxDistanceAuto showElement showHistogram showNominal showScan showMap split', 'boolean', 'deviation')
+  if (d.mapOn !== undefined && d.mapOn !== 'scan' && d.mapOn !== 'reference') invalid('deviation.mapOn')
+  for (const key of ['nominalSeeThrough', 'nominalMesh', 'nominalBackfaces']) if (d[key] !== undefined) fields(d, key, 'boolean', 'deviation')
+  if (d.animScale !== undefined) fields(d, 'animScale', 'number', 'deviation')
   if (!['reference', 'element'].includes(d.source as string) || !['all', 'marked'].includes(d.targetScope as string)) invalid('deviation source or scope')
   if (d.mapFacingDeg !== undefined && d.mapFacingDeg !== null && typeof d.mapFacingDeg !== 'number') invalid('deviation.mapFacingDeg')
   file(d.reference, 'deviation.reference')

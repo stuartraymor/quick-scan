@@ -22,7 +22,7 @@
 // bridge between it and this computer, may cut a call at a minute. A change
 // or a batch still running then answers with its job, and runs on.
 
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -1425,6 +1425,7 @@ export function createMcpServer({
       const saved = command.returnsImage && batched ? await batchedPicture(result, args, { cwd: base, outDir, folder: args?.path ? null : await workFolderNow() }) : await saveFileResult(result, args, { cwd: base, outDir })
       // A project saved to a file: the one a reloaded page is pointed to.
       if (saved?.file?.path) rememberProject(saved.file.path)
+      if (command.name === 'project.save' && saved?.file?.path) await confirmSaved(saved, job)
       if (saved?.holds && saved?.file?.path) {
         const lost = lostSinceLastSave(saved)
         if (lost) saved.warning = saved.warning ? `${saved.warning} ${lost}` : lost
@@ -1451,6 +1452,28 @@ export function createMcpServer({
     return `This file holds less than the last save (${was.path}): ${[...gone, ...(frame ? ['the alignment'] : [])].join(', ')} gone — the page was reset or reloaded between them, so it is no copy of that work${frame ? ', and coordinates from before no longer hold on the scan' : ''}.`
   }
 
+  /** A project file written for project.save, read back from the disk and
+   *  its SHA-256 said to the page (project.saved, 1.3.95): the page counts
+   *  the session saved only then. An older page has no project.saved and
+   *  marked itself saved when it handed the bytes over. */
+  const confirmSaved = async (written, job) => {
+    let sha256
+    try {
+      sha256 = createHash('sha256').update(await readFile(written.file.path)).digest('hex')
+    } catch (e) {
+      written.warning = joinWarning(written.warning, `The file could not be read back (${e?.message ?? String(e)}), so the page still counts the session as unsaved.`)
+      return
+    }
+    try {
+      const answer = await link.run('project.saved', { sha256, path: written.file.path }, undefined, undefined, job)
+      if (answer?.saved === true) written.saved = true
+      else if (answer?.saved === false) written.warning = joinWarning(written.warning, 'The file read back is not the project the page handed over, so the page still counts the session as unsaved.')
+    } catch {
+      // An older page: it took itself as saved when it handed the bytes over.
+    }
+  }
+  const joinWarning = (was, more) => (was ? `${was} ${more}` : more)
+
   /** The session saved as a project file at `path` (a file, or a folder
    *  for its own name): where it went, or null when the session held
    *  nothing to save. Throws, saving nothing, when the save fails. */
@@ -1464,6 +1487,7 @@ export function createMcpServer({
     }
     const written = await saveFileResult(result, { path }, { cwd: base, outDir })
     if (!written?.file?.path) throw { code: 'failed', message: 'Nothing was replaced: project.save gave no file to save.' }
+    await confirmSaved(written, job)
     rememberFolder(written.file.path)
     rememberProject(written.file.path)
     return written.file.path

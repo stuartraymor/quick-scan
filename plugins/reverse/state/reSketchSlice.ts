@@ -8,7 +8,7 @@ import { snapFlags } from '../../../src/state/snapFilterStore'
 import { overdefiningConstraints } from '../core/overdefined'
 import type { StoreApi } from 'zustand'
 import type { Vec2 } from '../../../src/core/flat/types'
-import { dot2, len2, perp2, scale2, sub2 } from '../../../src/core/flat/vec2'
+import { add2, dot2, len2, perp2, scale2, sub2 } from '../../../src/core/flat/vec2'
 import type { SectionFrame } from '../../../src/core/section/frame'
 import { addScaled, cross, normalize, scale } from '../../../src/core/vec'
 import { fmtLen } from '../../../src/core/units'
@@ -19,23 +19,23 @@ import { letGo, type ShareReport, sharePieces } from '../core/shareFit'
 import { alreadyJoined, autoJoinPair, autoJoinLinePairs, closeChain, CORNER_GAP_MM, inferCorners, joinEnds, sharpenCorner } from '../core/corners'
 import { datumTraces, traceNear } from '../core/datums'
 import { dimPlaceAt } from '../core/dimLayout'
-import { arcGripFraction, detached, joinedGrips, moveAnchor, reshapeArc, rigidCluster, rotateSketch, translateEntity } from '../core/drag'
+import { arcEndKeepRadius, arcGripFraction, circleThrough, detached, joinedGrips, moveAnchor, reshapeArc, rigidCluster, rotateSketch, translateEntity } from '../core/drag'
 import { arcAbout, circleFrom, coincidentFor, dimensionFor, dimensionIsImmediate, dimPickAt, drawClicks, originHold, rectangleCorners, relPickAt, tangentArc, type DimPick } from '../core/draw'
 import { centresCoincident, referencePull, roundByCentre, sharesCentre, whyUnmet } from '../core/centreRelations'
-import { planeOffset, type PlaneRef, planeTakesOffset, type SketchFeature, withPlaneOffset } from '../core/features'
-import { cornerLinesAt } from '../core/filletCorner'
+import { planeTakesOffset, type SketchFeature, withPlaneOffset } from '../core/features'
+import { cornerLinesAt, resizeTangentFillet } from '../core/filletCorner'
 import { DEFAULT_FIT_OPTIONS } from '../core/fitOptions'
 import { nominalOf } from '../core/nominal'
-import { replaceSketch } from '../core/parameters'
 import { resolvePlaneFrame } from '../core/resolve'
 import { shadowPieceCount, shadowSketch } from '../core/shadowPieces'
-import { addConstraint, addEntity, addPolygon, addRectangle, addRectangleCentre, addTurnedRectangle, type Anchor, type AnchorAt, anchorPoint, anchorsOf, endsOf, arcThrough, cloneSketch, type ConstraintInput, entityOf, fixedEntityOf, isDimension, isQuadrant, lineDir, patternPieces, relationTakes, removeConstraint, rimRadius, removeEntities, type Sketch, sketchBounds, type SketchEntity, type SketchLine, splineJoint, type SketchSpline } from '../core/sketch'
-import { placeForRelation } from '../core/relationPlacement'
+import { constraintEntities, addConstraint, addEntity, addPolygon, addRectangle, addRectangleCentre, addTurnedRectangle, type Anchor, type AnchorAt, anchorPoint, anchorsOf, endsOf, arcThrough, cloneSketch, type ConstraintInput, entityOf, fixedEntityOf, isDimension, isQuadrant, QUADRANTS, lineDir, patternPieces, relationTakes, removeConstraint, rimRadius, removeEntities, type Sketch, sketchBounds, type SketchEntity, type SketchArc, type SketchLine, splineJoint, type SketchSpline } from '../core/sketch'
+import { placeForRelation, resizeFreeAngle, resizeAxisLine } from '../core/relationPlacement'
 import { fitSplineToPoints, splineScatter } from '../core/sketchSpline'
 import { levelImage, moveImage, scaleImage } from '../core/sketchImage'
-import { lineDragCrossings, lineIntent, snapHold, type SnapHold, type SnapKind, snapLineDrag, snapSketchPoint } from '../core/snap'
+import { lineDragCrossings, lineIntent, snapDragAlign, snapHold, type SnapHold, type SnapKind, snapLineDrag, snapSketchPoint } from '../core/snap'
 import { inspectSketch, measureDimension, readDimension, type Pull } from '../core/solver'
 import { everyRegion, nameFor, remember } from './reFeatureHelpers'
+import { sketchCommitOf } from './reDraftCommits'
 import { useRePrefs } from './rePrefs'
 import { anchorNear, chainArcStart, chamferDraft, dimensionDone, dimensionPair, dragHandleAt, dropDimension, filletDraft, fitChain, fitChainShared, holdAt, holdDimension, holdSymmetric, isAnchor, MAX_HISTORY, nearestEnds, pieceNear, putDownDimension, restoreSettled, seededSketch, settle, splineClosesAt, splineDraft, toolIdle } from './reSketchDraft'
 import type { ReState } from './reStore'
@@ -55,14 +55,93 @@ let sketchDrag: {
   snapped: SnapHold | null; pull: Pull[]; begun: boolean; rigid: SketchEntity[] | null; radius: number
   guideSnap: 'original' | 'carrier' | 'intersection' | null; handleSnap: 'point' | 'curve' | null
   grips: Map<number, AnchorAt>; moving: Set<number>; raw: boolean; crossings: Vec2[]; before?: SketchDraft; held?: Set<number>; refused?: string | null
+  /** A circle taken by its rim: its centre stays and the rim follows the hand. */
+  rim: boolean
+  /** Every piece as it stood when the drag began, the pieces in the hand
+   *  free of their slice points: what each step solves from (see
+   *  SolveOptions.rest), so the drag does not depend on the hand's path. */
+  startPieces: Map<number, SketchEntity>
+  /** The last step's rest: the start, the pieces in the hand where the
+   *  hand puts them. The release solves from it too. */
+  rest?: SketchEntity[]
+  /** The alignment the end in the hand was put on this step (see
+   *  snapDragAlign): drawn dashed from `from` to `to`. */
+  align?: { from: Vec2; to: Vec2 } | null
 } | null = null
 
 /** Transient geometry only: the scene reads the same original carrier and
  *  acquired position used by the real drag. Never persisted into a project. */
-export function sketchDragGuide(): { a: Vec2; b: Vec2; at: Vec2; radius: number; snapped: 'original' | 'carrier' | 'intersection' | null; crossings: Vec2[] } | null {
+export function sketchDragGuide(): { a: Vec2; b: Vec2; at: Vec2; radius: number; snapped: 'original' | 'carrier' | 'intersection' | null; crossings: Vec2[]; align: { from: Vec2; to: Vec2 } | null } | null {
   const drag = sketchDrag
   if (!drag?.begun || drag.raw || drag.origin.kind !== 'line' || (drag.rigid && drag.rigid.length > 1)) return null
-  return { a: drag.origin.a, b: drag.origin.b, at: drag.last, radius: drag.radius, snapped: drag.guideSnap, crossings: drag.crossings }
+  return { a: drag.origin.a, b: drag.origin.b, at: drag.last, radius: drag.radius, snapped: drag.guideSnap, crossings: drag.crossings, align: drag.align ?? null }
+}
+
+/** How near an end, in pick radii, a click must land to take that point
+ *  rather than its piece. QUICKSURFACE takes the point clicked right on it;
+ *  a press 6 screen px off a line's end already takes the line. */
+const POINT_PICK = 0.6
+
+/** The end of a line or an arc right under a click, or null. */
+function endPointAt(sketch: Sketch, spot: Vec2, reach: number): Anchor | null {
+  let best: Anchor | null = null
+  let bestD = reach
+  for (const e of sketch.entities) {
+    if (e.kind !== 'line' && e.kind !== 'arc') continue
+    for (const at of ['a', 'b'] as const) {
+      const dd = len2(sub2(anchorPoint(e, at), spot))
+      if (dd <= bestD) { bestD = dd; best = { entity: e.id, at } }
+    }
+  }
+  return best
+}
+
+/** The end point selected on its own (QUICKSURFACE: a click on an end takes
+ *  the point, and its quick menu offers Fix position), or null. Only while
+ *  nothing else is selected and the Select tool is in hand. */
+export function pointInHand(d: SketchDraft | null | undefined): Anchor | null {
+  const p = d?.selectedPoint
+  if (!d || !p || d.tool !== 'select' || d.selection.length || d.selectedConstraint !== null) return null
+  const e = entityOf(d.sketch, p.entity)
+  return e && (e.kind === 'line' || e.kind === 'arc') && (p.at === 'a' || p.at === 'b') ? p : null
+}
+
+/** Every end held coincident with this one, itself included. */
+function endsJoinedAt(sketch: Sketch, p: Anchor): Anchor[] {
+  const out: Anchor[] = [p]
+  const same = (x: Anchor, y: Anchor) => x.entity === y.entity && x.at === y.at
+  for (let grew = true; grew;) {
+    grew = false
+    for (const c of sketch.constraints) {
+      if (c.kind !== 'coincident') continue
+      for (const [x, y] of [[c.p, c.q], [c.q, c.p]] as const) {
+        if (out.some((o) => same(o, x)) && !out.some((o) => same(o, y))) { out.push({ entity: y.entity, at: y.at }); grew = true }
+      }
+    }
+  }
+  return out
+}
+
+/** The point piece standing at this end, held coincident with it: what
+ *  Fix position on the end puts there, Fixed. */
+export function pointPieceAt(sketch: Sketch, p: Anchor): SketchEntity | null {
+  for (const a of endsJoinedAt(sketch, p)) {
+    const e = entityOf(sketch, a.entity)
+    if (e?.kind === 'point') return e
+  }
+  return null
+}
+
+/** The pieces that meet at this end, point pieces left out. */
+export function piecesAtPoint(sketch: Sketch, p: Anchor): SketchEntity[] {
+  const ids = [...new Set(endsJoinedAt(sketch, p).map((a) => a.entity))]
+  return ids.map((id) => entityOf(sketch, id)).filter((e): e is SketchEntity => Boolean(e) && e!.kind !== 'point')
+}
+
+/** Whether a point piece only marks where other pieces meet: every relation
+ *  on it a coincidence. Released, such a point has nothing left to do. */
+function onlyJoins(sketch: Sketch, id: number): boolean {
+  return sketch.constraints.every((c) => !constraintEntities(c).includes(id) || c.kind === 'coincident')
 }
 
 /** Lines put where QUICKSURFACE puts them for a relation just added (see
@@ -84,12 +163,95 @@ function placeLines(sketch: Sketch, kind: string, ids: readonly number[], before
   // Horizontal / Vertical turn the line and the solver carries any line tied
   // to it by direction along; only a length dimension holds it in place.
   const held = (id: number) => kind === 'equal' ? holds(id, sizeKinds) : kind === 'parallel' || kind === 'perpendicular' ? holds(id, turnKinds) : holds(id, new Set(['length']))
-  const placed = placeForRelation(kind, (lines as SketchLine[]).map((l) => (held(l.id) ? { ...l, fixed: true } : l)))
+  const freeDirections = !before.constraints.some(c => !c.driven && constraintEntities(c).some(id => ids.includes(id)))
+  const placed = placeForRelation(kind, (lines as SketchLine[]).map((l) => (held(l.id) ? { ...l, fixed: true } : l)), freeDirections)
   if (!placed || placed.size === 0) return undefined
   sketch.entities = sketch.entities.map((e) => placed.get(e.id) ?? e)
   const pull: Pull[] = []
   for (const l of placed.values()) for (const at of ['a', 'b'] as const) pull.push({ anchor: { entity: l.id, at }, to: l[at] })
   return pull
+}
+
+/** Whether a line's end is joined straight to a Fixed point: the point is
+ *  that line's own (QUICKSURFACE fixes a line's end point; Quick Scan
+ *  stands a Fixed point on it). */
+/** How far from one of its ends, in pick radii, a press on a sized arc's
+ *  body takes that end: QUICKSURFACE took it about 20 screen px away and not
+ *  24 (observed 2026-12-01, against an 8 px pick radius here). */
+const SIZED_END_REACH = 2.75
+
+/** The end of a line joined straight to this end of a piece, if any. */
+function lineEndJoined(sketch: Sketch, id: number, at: AnchorAt): { entity: number; at: AnchorAt } | null {
+  for (const c of sketch.constraints) {
+    if (c.kind !== 'coincident') continue
+    const other = c.p.entity === id && c.p.at === at ? c.q : c.q.entity === id && c.q.at === at ? c.p : null
+    if (other && (other.at === 'a' || other.at === 'b') && entityOf(sketch, other.entity)?.kind === 'line') return { entity: other.entity, at: other.at }
+  }
+  return null
+}
+
+/** Whether a radius or diameter dimension drives this arc's or circle's size. */
+function sizedRound(sketch: Sketch, id: number): boolean {
+  return sketch.constraints.some((c) => (c.kind === 'radius' || c.kind === 'diameter') && !c.driven && c.entity === id)
+}
+
+function ownsFixedPoint(sketch: Sketch, id: number): boolean {
+  const fixedPoint = (ref: { entity: number; at: AnchorAt }) => {
+    const p = sketch.entities.find((x) => x.id === ref.entity)
+    return p?.kind === 'point' && !!p.fixed
+  }
+  return sketch.constraints.some((c) => c.kind === 'coincident' && ((c.p.entity === id && c.p.at !== 'center' && fixedPoint(c.q)) || (c.q.entity === id && c.q.at !== 'center' && fixedPoint(c.p))))
+}
+
+/** The arcs held tangent to a line and joined to one of its ends: the
+ *  fillets a body drag carries along with the line. */
+/** Where an arc of set radius can take the hand at an end: no farther from
+ *  its other end than across it, the half circle toward the hand
+ *  (QUICKSURFACE: the other end stays, the arc opens no wider). */
+function withinReach(arc: SketchArc, at: 'a' | 'b', p: Vec2): Vec2 {
+  const q = anchorPoint(arc, at === 'a' ? 'b' : 'a'), v = sub2(p, q), d = len2(v), most = 2 * Math.abs(arc.r)
+  return d > most ? add2(q, scale2(v, most / d)) : p
+}
+
+/** Whether an arc tangent to a line is joined at one of its ends: a fillet
+ *  the line shares a body drag with (QUICKSURFACE: such a side turns, its
+ *  middle going square to the hand; any other line moves square). */
+function filletJoined(sketch: Sketch, line: number): boolean {
+  return sketch.constraints.some((c) => {
+    if (c.kind !== 'tangent' || (c.a !== line && c.b !== line)) return false
+    const other = c.a === line ? c.b : c.a
+    return entityOf(sketch, other)?.kind === 'arc' && sketch.constraints.some((j) => j.kind === 'coincident' && ((j.p.entity === line && j.q.entity === other) || (j.q.entity === line && j.p.entity === other)))
+  })
+}
+
+function tangentFillets(sketch: Sketch, line: number): number[] {
+  const out: number[] = []
+  for (const c of sketch.constraints) {
+    if (c.kind !== 'tangent' || (c.a !== line && c.b !== line)) continue
+    const other = c.a === line ? c.b : c.a
+    if (entityOf(sketch, other)?.kind !== 'arc') continue
+    const joined = sketch.constraints.some((j) => j.kind === 'coincident' && ((j.p.entity === line && j.q.entity === other) || (j.q.entity === line && j.p.entity === other)))
+    // A fillet whose other side cannot turn slides along that side instead
+    // (QUICKSURFACE: a side tangent to a fillet on a Horizontal bottom,
+    // dragged, the fillet keeps level and slides along the bottom).
+    const pinned = sketch.constraints.some((t) => t.kind === 'tangent' && (t.a === other || t.b === other) && (t.a === other ? t.b : t.a) !== line && directionSet(sketch).has(t.a === other ? t.b : t.a))
+    if (joined && !pinned) out.push(other)
+  }
+  return out
+}
+
+/** The lines whose direction relations set: Horizontal or Vertical, or
+ *  Parallel or Perpendicular to one so set. */
+function directionSet(sketch: Sketch): Set<number> {
+  const set = new Set(sketch.constraints.flatMap((c) => (c.kind === 'horizontal' || c.kind === 'vertical' ? [c.entity] : [])))
+  for (let grew = true; grew;) {
+    grew = false
+    for (const c of sketch.constraints) {
+      if (c.kind !== 'parallel' && c.kind !== 'perpendicular') continue
+      for (const [p, q] of [[c.a, c.b], [c.b, c.a]]) if (set.has(p) && !set.has(q)) { set.add(q); grew = true }
+    }
+  }
+  return set
 }
 
 /** What the dragged handle has caught, as QUICKSURFACE marks it (read live,
@@ -122,6 +284,31 @@ const fittedBefore = new WeakMap<Sketch, SketchDraft['fitted']>()
 function rememberFitted(snapshot: Sketch, fitted: SketchDraft['fitted']): Sketch {
   fittedBefore.set(snapshot, fitted)
   return snapshot
+}
+
+/** What was selected when a history snapshot was taken — what undo puts
+ *  back, as QUICKSURFACE's Ctrl+Z does (8.0.128; Q9 in
+ *  analysis/quick-scan-v1.3.86/native) — and, for one put on the redo stack,
+ *  what was selected when it was undone: what redo puts back (1.3.94).
+ *  Keyed by the snapshot itself. */
+const selectionAt = new WeakMap<Sketch, readonly number[]>()
+
+/** The selection kept for a snapshot, less any piece it does not have. */
+function selectionFor(sketch: Sketch): number[] {
+  return (selectionAt.get(sketch) ?? []).filter((id) => sketch.entities.some((e) => e.id === id))
+}
+
+/** Every step that puts a snapshot on the sketch's history keeps what was
+ *  selected before it. Watched in one place: steps are pushed from many. */
+export function trackSketchSelection(store: { subscribe: (listener: (state: ReState, prev: ReState) => void) => () => void }): () => void {
+  return store.subscribe((state, prev) => {
+    const d = state.sketchDraft
+    const before = prev.sketchDraft
+    if (!d || !before || d.history === before.history) return
+    const last = d.history.at(-1)
+    if (!last || selectionAt.has(last) || before.history.includes(last)) return
+    selectionAt.set(last, before.selection)
+  })
 }
 
 /** Compare the geometric references of an explicit relation request. */
@@ -252,15 +439,17 @@ function badDimensionValue(kind: string, value: number, sector = false): string 
   return null
 }
 
-/** The angle a plane through an axis is turned to; 0 for any other. */
-const planeAngle = (p: PlaneRef): number => (p.kind === 'radial' ? p.angleDeg : 0)
-
-export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startSketchOn' | 'startSketch' | 'editSketch' | 'projectInto' | 'setSketch' | 'discardSketch' | 'setSketchTool' | 'armRelation' | 'setSketchName' | 'setSketchImage' | 'startImagePick' | 'scaleSketchImage' | 'setSketchOffset' | 'flipSketchOrientation' | 'setSketchLevel' | 'setSketchAngle' | 'setSketchTolerance' | 'sketchClick' | 'sketchTangentArc' | 'finishSpline' | 'moveSplinePoint' | 'fitSplinesToSlice' | 'sketchBoxSelect' | 'sketchDragStart' | 'sketchDrag' | 'sketchDragEnd' | 'alignToSelected' | 'autoFit' | 'refitChains' | 'inferAllCorners' | 'closeAll' | 'joinSelected' | 'addRelation' | 'addDimension' | 'dimensionSelection' | 'setDimensionValue' | 'setDimensionForm' | 'setDimensionDriven' | 'finishDimension' | 'removeSelectedConstraint' | 'overdefining' | 'removeConstraints' | 'selectConstraint' | 'deleteSelected' | 'sharpenSelected' | 'filletSelected' | 'chamferSelected' | 'moveDimension' | 'toggleFixedSelected' | 'toggleConstructionSelected' | 'clearSelection' | 'openSketchPattern' | 'setSketchPattern' | 'applySketchPattern' | 'cancelSketchPattern' | 'putDownDimension' | 'undoSketch' | 'redoSketch' | 'solveNow' | 'commitSketch' | 'finishAndExtrude' | 'finishAndRevolve'> => ({
+export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startSketchOn' | 'startSketch' | 'editSketch' | 'projectInto' | 'setSketch' | 'discardSketch' | 'setSketchTool' | 'armRelation' | 'setSketchName' | 'setSketchImage' | 'startImagePick' | 'scaleSketchImage' | 'setSketchOffset' | 'flipSketchOrientation' | 'setSketchLevel' | 'setSketchAngle' | 'setSketchTolerance' | 'sketchClick' | 'sketchTangentArc' | 'finishSpline' | 'moveSplinePoint' | 'fitSplinesToSlice' | 'sketchBoxSelect' | 'sketchDragStart' | 'sketchDrag' | 'sketchDragEnd' | 'alignToSelected' | 'autoFit' | 'refitChains' | 'inferAllCorners' | 'closeAll' | 'joinSelected' | 'addRelation' | 'addDimension' | 'dimensionSelection' | 'setDimensionValue' | 'setDimensionForm' | 'setDimensionDriven' | 'finishDimension' | 'removeSelectedConstraint' | 'overdefining' | 'removeConstraints' | 'selectConstraint' | 'deleteSelected' | 'sharpenSelected' | 'filletSelected' | 'chamferSelected' | 'moveDimension' | 'toggleFixedSelected' | 'toggleFixedPoint' | 'tangentAtPoint' | 'toggleConstructionSelected' | 'clearSelection' | 'openSketchPattern' | 'setSketchPattern' | 'applySketchPattern' | 'cancelSketchPattern' | 'putDownDimension' | 'undoSketch' | 'redoSketch' | 'solveNow' | 'commitSketch' | 'finishAndExtrude' | 'finishAndRevolve'> => ({
 
   startSketchOn: (plane) => {
     const store = useStore.getState()
     const frame = resolvePlaneFrame(plane, { sections: store.sections, elements: store.elements, modelCenter: store.modelCenter })
     if (!frame) return false
+    const editing = get().sketchDraft
+    if (editing?.placing && editing.featureId !== undefined) {
+      set({ sketchDraft: { ...editing, plane, frame, fitted: {}, exprs: undefined } })
+      return true
+    }
     get().startSketch(plane, frame)
     // A sketch on a shadow starts with its outline: the lines and arcs it
     // was read to, as they are, not its drawing fitted again. One undo
@@ -349,13 +538,13 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
       return { sketchDraft: settle({ ...d, selection: ids.slice(-1), selectedConstraint: null }, before) }
     }),
 
-  setSketch: (sketch, pull, preserveSatisfied = false) =>
+  setSketch: (sketch, pull, preserveSatisfied = false, rest) =>
     set((s) => {
       const d = s.sketchDraft
       if (!d) return {}
       const idle = { ...dropDimension(d), ...toolIdle() }
       const before = cloneSketch(idle.sketch)
-      return { sketchDraft: settle({ ...idle, sketch: cloneSketch(sketch), selection: [], selectedConstraint: null }, before, pull, false, preserveSatisfied) }
+      return { sketchDraft: settle({ ...idle, sketch: cloneSketch(sketch), selection: [], selectedConstraint: null }, before, pull, false, preserveSatisfied, rest) }
     }),
   discardSketch: () => set((s) => ({ sketchDraft: null, ...(s.sketchDraft?.featureId !== undefined ? { buildVersion: s.buildVersion + 1 } : {}) })),
   setSketchTool: (tool) =>
@@ -608,9 +797,16 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
         return { sketchDraft: make(d, first, hit.id) }
       }
       if (d.tool === 'select') {
+        // A click right on the end of a line or an arc takes that point
+        // alone (QUICKSURFACE 8.0.128, observed 2026-12-01): it is lit, and
+        // its quick menu offers Fix position.
+        if (!additive && !snapCtx.prefer) {
+          const end = endPointAt(d.sketch, spot, radius * POINT_PICK)
+          if (end) return { sketchDraft: { ...d, selection: [], selectedConstraint: null, selectedPoint: end, error: null } }
+        }
         const grip = dragHandleAt(d.sketch, spot, radius, d.selection)
         const hit = preferredPiece(d.sketch, snapCtx.prefer) ?? (grip && entityOf(d.sketch, grip.entity))
-        if (!hit) return additive ? {} : { sketchDraft: { ...d, selection: [], selectedConstraint: null, error: null } }
+        if (!hit) return additive ? {} : { sketchDraft: { ...d, selection: [], selectedConstraint: null, selectedPoint: null, error: null } }
         // As QUICKSURFACE (read live, 2026-11-10): a plain click takes that
         // piece alone, a click with Ctrl adds it or takes it back out, and a
         // click on nothing without Ctrl lets the selection go.
@@ -619,7 +815,7 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
           : d.selection.includes(hit.id)
             ? d.selection.filter((id) => id !== hit.id)
             : [...d.selection, hit.id]
-        return { sketchDraft: { ...d, selection, selectedConstraint: null, error: null } }
+        return { sketchDraft: { ...d, selection, selectedConstraint: null, selectedPoint: null, error: null } }
       }
       // The Project tool's click is resolved against the part by the app,
       // which holds the bodies; it lands in projectInto.
@@ -826,26 +1022,50 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
     const s = get()
     const d = s.sketchDraft
     if (!d || d.tool !== 'select' || d.pending.length > 0 || d.imagePick) return false
-    const handle = dragHandleAt(d.sketch, spot, radius, d.selection)
-    if (!handle) return false
-    const e = entityOf(d.sketch, handle.entity)
+    let found = dragHandleAt(d.sketch, spot, radius, d.selection)
+    if (!found) return false
+    let e = entityOf(d.sketch, found.entity)
     if (!e || e.fixed || e.projected) return false
-    const grips = handle.at === 'body' ? new Map<number, AnchorAt>() : joinedGrips(d.sketch, { entity: e.id, at: handle.at })
-    const moving = new Set([e.id, ...grips.keys()])
-    if (d.sketch.entities.some(piece => moving.has(piece.id) && (piece.fixed || piece.projected))) {
-      set({ sketchDraft: { ...d, error: 'This point is held by fixed or projected geometry.' } })
-      return false
+    // A round piece whose size a dimension drives does not move by its body
+    // or its middle (QUICKSURFACE 8.0.128, observed 2026-12-01 on a 3 mm
+    // fillet, an R 6.82 arc and a Ø 8.44 circle): the press only selects it.
+    // Pressed near one of an arc's own ends, it takes that point instead: by
+    // the end of a line joined there, if there is one, as QUICKSURFACE drags
+    // the point the two share.
+    if ((e.kind === 'arc' || e.kind === 'circle') && (found.at === 'body' || found.at === 'p0') && sizedRound(d.sketch, e.id)) {
+      const arc = e
+      if (arc.kind === 'circle') return false
+      const ends = (['a', 'b'] as const).map((at) => ({ at, d: len2(sub2(anchorPoint(arc, at), spot)) })).filter((x) => x.d <= radius * SIZED_END_REACH)
+      if (!ends.length) return false
+      const end = ends.sort((x, y) => x.d - y.d)[0].at
+      found = lineEndJoined(d.sketch, arc.id, end) ?? { entity: arc.id, at: end }
+      e = entityOf(d.sketch, found.entity)
+      if (!e || e.fixed || e.projected) return false
     }
+    // An arc taken anywhere along it bends through the hand, its ends where
+    // they are, as by its middle grip (SOLIDWORKS, observed 2026-12-01).
+    const handle: { entity: number; at: AnchorAt | 'body' } = e.kind === 'arc' && found.at === 'body' ? { entity: e.id, at: 'p0' } : found
+    // A circle taken by its rim — a quadrant grip or anywhere along it —
+    // keeps its centre while the rim follows the hand. With its radius
+    // driven, nothing gives: SOLIDWORKS leaves it where it is, no message.
+    const rim = e.kind === 'circle' && (handle.at === 'body' || isQuadrant(handle.at))
+    const grips = handle.at === 'body' || rim ? new Map<number, AnchorAt>() : joinedGrips(d.sketch, { entity: e.id, at: handle.at })
+    const moving = new Set([e.id, ...grips.keys()])
+    // A point held by fixed or projected geometry does not move, and nothing
+    // is said (QUICKSURFACE 8.0.128, observed 2026-12-01: a Fixed corner
+    // pressed and dragged stays, no message).
+    if (d.sketch.entities.some(piece => moving.has(piece.id) && (piece.fixed || piece.projected))) return false
+    // A line taken by its body whose own end is a Fixed point does not move
+    // (QUICKSURFACE 8.0.128, observed 2026-12-01 on a lone line, an open V
+    // and a triangle): the press only selects it. A line joined to that
+    // point through another piece's end still turns about it.
+    if (e.kind === 'line' && handle.at === 'body' && ownsFixedPoint(d.sketch, e.id)) return false
     // Nothing changes yet: a press let go where it landed is a click, and
     // the click is what selects — a selection made here would be the one
     // that click then takes off again.
-    const resize = e.kind === 'circle' && isQuadrant(handle.at)
-    if (resize && d.sketch.constraints.some(c => (c.kind === 'radius' || c.kind === 'diameter') && !c.driven && c.entity === e.id)) {
-      set({ sketchDraft: { ...d, error: 'Edit the driving radius or diameter dimension to resize this circle.' } })
-      return false
-    }
-    const rigid = resize ? null : rigidCluster(d.sketch, handle)
-    sketchDrag = { grips, moving, entity: handle.entity, at: handle.at, start: spot, origin: detached(e), last: spot, snapped: null, pull: [], begun: false, radius, guideSnap: null, handleSnap: null, raw: false, crossings: e.kind === 'line' ? lineDragCrossings(e, d.sketch) : [], rigid: rigid ? (JSON.parse(JSON.stringify(rigid.map((id) => entityOf(d.sketch, id)!))) as SketchEntity[]) : null }
+    const rigid = rim ? null : rigidCluster(d.sketch, handle)
+    const start = new Map(d.sketch.entities.map((x) => [x.id, moving.has(x.id) ? detached(x) : x]))
+    sketchDrag = { grips, moving, rim, start: spot, startPieces: start, entity: handle.entity, at: handle.at, origin: detached(e), last: spot, snapped: null, pull: [], begun: false, radius, guideSnap: null, handleSnap: null, raw: false, crossings: e.kind === 'line' ? lineDragCrossings(e, d.sketch) : [], rigid: rigid ? (JSON.parse(JSON.stringify(rigid.map((id) => entityOf(d.sketch, id)!))) as SketchEntity[]) : null }
     return true
   },
 
@@ -859,12 +1079,15 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
       if (!drag.begun) {
         drag.before = { ...s.sketchDraft, sketch: rememberFitted(cloneSketch(s.sketchDraft.sketch), s.sketchDraft.fitted) }
         if (drag.before.report?.ok) {
-          // Re-evaluate freedom with just the samples explicitly released by
-          // this gesture removed. Dimensions, Fix and other fits still count.
+          // What holds a piece against the hand is what the user put on it:
+          // a Fix, a dimension, a relation, a datum. The slice points a piece
+          // was fitted to are not: they shape where it sits, but held as
+          // definitions they made every extracted piece "fully constrained",
+          // and a drag that settled any of them by a micron was refused.
           const base = drag.before.sketch
-          const releasing = base.entities.some(x => drag.moving.has(x.id) && 'points' in x && x.points?.length)
-          const report = releasing
-            ? inspectSketch({ ...base, entities: base.entities.map(x => drag.moving.has(x.id) ? detached(x) : x) }, { datums: datumTraces(drag.before.frame) })
+          const fitted = base.entities.some(x => 'points' in x && x.points?.length)
+          const report = fitted
+            ? inspectSketch({ ...base, entities: base.entities.map(detached) }, { datums: datumTraces(drag.before.frame) })
             : drag.before.report
           const loose = new Set(report.underConstrained)
           drag.held = new Set(drag.before.sketch.entities.filter(e => !loose.has(e.id)).map(e => e.id))
@@ -880,14 +1103,23 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
       // object so a rejected preview leaves the last good frame intact.
       const sketch = { ...d.sketch }
       const pull: Pull[] = []
+      // The pieces in the hand as the hand puts them, made from the pieces as
+      // the drag found them: where they wish to be this step. The solve starts
+      // from the last step's pieces, which are near; it is drawn to these.
+      const placed = new Map<number, SketchEntity>()
       const preview = (fitted: SketchDraft['fitted']) => {
-        const trial = settle({ ...d, sketch, fitted }, undefined, pull, true)
+        // Each piece stays where it stood when the drag began, the pieces in
+        // the hand where the hand has put them.
+        for (const x of sketch.entities) if (!placed.has(x.id) && (drag.moving.has(x.id) || drag.rigid?.some((r) => r.id === x.id))) placed.set(x.id, x)
+        drag.rest = [...drag.startPieces.values()].map((x) => placed.get(x.id) ?? x)
+        const trial = settle({ ...d, sketch, fitted }, undefined, pull, true, false, drag.rest)
         drag.refused = pieceDamage(drag.before!.sketch, trial.sketch, false, drag.held)
         return { sketchDraft: drag.refused ? d : trial }
       }
       drag.radius = radius
       drag.raw = Boolean(snapCtx.off)
       drag.guideSnap = null
+      drag.align = null
       if (drag.rigid) {
         // The whole shape goes with the hand, as it is: by the hand's move
         // for a piece carried, by where the end or centre snaps for a point
@@ -921,7 +1153,7 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
         return preview(d.fitted)
       }
       let moved: SketchEntity
-      if (drag.at === 'body') {
+      if (drag.at === 'body' && !drag.rim) {
         // The whole piece rides with the hand, raw: a body has no one point
         // to snap by. A line moves square to itself — along its own length
         // there is nothing to move it to, and a side of a profile is set
@@ -940,7 +1172,28 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
         }
         moved = translateEntity(drag.origin, delta)
         drag.last = [drag.start[0] + delta[0], drag.start[1] + delta[1]]
-        for (const at of anchorsOf(moved)) pull.push({ anchor: { entity: moved.id, at }, to: anchorPoint(moved, at) })
+        // A line by its body moves square to where the hand has taken it,
+        // both ends pulled; an end held still makes it turn about that end.
+        // A side with a fillet joined shares the move with the fillet: its
+        // middle goes square to the hand, wherever along it the hand took it,
+        // and its ends move as little as that allows (QUICKSURFACE 8.0.128,
+        // observed 2026-12-01: a side tangent to a fillet on a level bottom,
+        // taken by its middle and near the fillet, turned and slid the fillet
+        // the same way both times). Any other piece is carried whole.
+        if (moved.kind === 'line' && dir && filletJoined(s.sketchDraft.sketch, moved.id)) pull.push({ anchor: { entity: moved.id, at: 'center' }, to: anchorPoint(moved, 'center'), only: perp2(dir) })
+        else if (moved.kind === 'line' && dir) for (const at of ['a', 'b'] as const) pull.push({ anchor: { entity: moved.id, at }, to: anchorPoint(moved, at), only: perp2(dir) })
+        else if (moved.kind === 'line') pull.push({ anchor: { entity: moved.id, at: 'center' }, to: anchorPoint(moved, 'center') })
+        // A fillet tangent at one of its ends rides with it, square to it, its
+        // size kept; the line beyond the fillet slides to stay tangent
+        // (QUICKSURFACE 8.0.128, observed 2026-12-01).
+        if (moved.kind === 'line' && dir) {
+          const n = perp2(dir), shift = dot2(sub2(anchorPoint(moved, 'center'), anchorPoint(drag.origin, 'center')), n)
+          for (const id of tangentFillets(d.sketch, moved.id)) {
+            const arc = drag.startPieces.get(id)
+            if (arc && arc.kind === 'arc') pull.push({ anchor: { entity: id, at: 'center' }, to: [arc.c[0] + n[0] * shift, arc.c[1] + n[1] * shift] })
+          }
+        }
+        else for (const at of anchorsOf(moved)) pull.push({ anchor: { entity: moved.id, at }, to: anchorPoint(moved, at) })
         drag.snapped = null
         drag.handleSnap = null
       } else {
@@ -954,41 +1207,132 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
         // Existing real endpoints/curves/datums win over a carrier aid.
         // The original endpoint itself has priority over slice/grid noise.
         const useOriginal = original?.kind && (snap.kind === null || snap.kind === 'edge' || snap.kind === 'grid' || (original.kind === 'intersection' && snap.kind === 'entity'))
-        const point = useOriginal ? original.point : snap.point
+        let point = useOriginal ? original.point : snap.point
         drag.guideSnap = useOriginal ? original.kind : null
         drag.handleSnap = handleSnapOf(useOriginal ? original.kind : null, useOriginal ? null : snap.kind)
-        const arcGrip = drag.origin.kind === 'arc' && (drag.at === 'a' || drag.at === 'b' || drag.at === 'p0')
-        moved = arcGrip && drag.origin.kind === 'arc'
-          ? detached(reshapeArc(drag.origin, drag.at, point))
-          : moveAnchor(detached(e), drag.at, point)
-        const radialGrip = drag.origin.kind === 'circle' && isQuadrant(drag.at)
-        const target = arcGrip || radialGrip ? anchorPoint(moved, drag.at) : point
-        if (radialGrip && drag.origin.kind === 'circle') pull.push({ anchor: { entity: moved.id, at: 'center' }, to: drag.origin.c })
-        drag.last = target
-        drag.snapped = useOriginal ? null : snapHold(snap)
-        if ((arcGrip || radialGrip) && len2(sub2(target, point)) > 1e-7) {
+        // Nothing else caught, a line's end lands on the run-on of a level or
+        // plumb line, or brings its line level or plumb about the other end
+        // (QUICKSURFACE 8.0.128, observed 2026-12-01; see snapDragAlign).
+        drag.align = null
+        if (!useOriginal && !snapCtx.off && drag.origin.kind === 'line' && (drag.at === 'a' || drag.at === 'b') && (snap.kind === null || snap.kind === 'edge' || snap.kind === 'grid')) {
+          const other = drag.origin[drag.at === 'a' ? 'b' : 'a']
+          const align = snapDragAlign(sketch, other, spot, radius, drag.moving, !directionSet(d.sketch).has(drag.origin.id))
+          if (align) {
+            point = align.point
+            drag.align = { from: align.from, to: align.point }
+            drag.handleSnap = 'point'
+          }
+        }
+        // A rim taken anywhere has no grip of its own: the centre stands for it.
+        const grip: AnchorAt = drag.at === 'body' ? 'center' : drag.at
+        const arcEnd = drag.origin.kind === 'arc' && (grip === 'a' || grip === 'b')
+        const arcGrip = drag.origin.kind === 'arc' && (arcEnd || grip === 'p0')
+        // An arc whose radius a dimension drives cannot bend through the hand:
+        // taken by its body it moves whole, its rim through the hand
+        // (QUICKSURFACE 8.0.128, observed 2026-12-01 on a fillet).
+        const sizedArc = drag.origin.kind === 'arc' && grip === 'p0' && d.sketch.constraints.some((c) => (c.kind === 'radius' || c.kind === 'diameter') && !c.driven && c.entity === drag.origin.id)
+        if (sizedArc && drag.origin.kind === 'arc') {
+          const o = drag.origin, away = sub2(point, o.c), far = len2(away)
+          moved = far > 1e-9 ? translateEntity(o, scale2(away, (far - o.r) / far)) : o
+          sketch.entities = sketch.entities.map((x) => (x.id === moved.id ? moved : x))
+          placed.set(moved.id, moved)
+          pull.push({ anchor: { entity: o.id, at: 'center' }, to: point, rim: o.r })
+          drag.last = point
           drag.snapped = null
           drag.handleSnap = null
+          drag.pull = pull
+          return preview(d.fitted)
         }
-        pull.push({ anchor: { entity: moved.id, at: drag.at }, to: target })
-        if (arcGrip) for (const at of ['a','b','p0'] as const) {
-          if (at !== drag.at) pull.push({anchor:{entity:moved.id,at},to:anchorPoint(moved,at)})
+        // An arc's end taken by hand: the other end and the point it was
+        // drawn through stay, and the arc goes through the hand (QUICKSURFACE
+        // 8.0.128, observed 2026-12-01, a three-point arc). One whose radius
+        // a dimension drives keeps it instead, its centre giving.
+        const keepsRadius = arcEnd && d.sketch.constraints.some((c) => (c.kind === 'radius' || c.kind === 'diameter') && !c.driven && c.entity === drag.origin.id)
+        // Made from the piece as the drag found it, not as the last step
+        // left it: the step's answer does not depend on the steps before.
+        moved = drag.origin.kind === 'circle' && drag.rim
+          ? circleThrough(drag.origin, point)
+          : drag.origin.kind === 'arc' && arcEnd && keepsRadius
+            ? arcEndKeepRadius(drag.origin, grip as 'a' | 'b', withinReach(drag.origin, grip as 'a' | 'b', point))
+            : arcGrip && drag.origin.kind === 'arc'
+              ? detached(reshapeArc(drag.origin, grip, point))
+              : moveAnchor(drag.origin, grip, point)
+        // Where the solve starts this piece: a line's end moved on from where
+        // the last step left the line, its other end near its answer already.
+        let warm: SketchEntity = drag.rim || arcGrip ? moved : moveAnchor(detached(e), grip, point)
+        const target = arcGrip ? anchorPoint(moved, grip) : point
+        drag.last = target
+        drag.snapped = useOriginal || drag.align ? null : snapHold(snap)
+        if (drag.rim || (arcGrip && len2(sub2(target, point)) > 1e-7)) {
+          drag.snapped = null
+          if (arcGrip) drag.handleSnap = null
+        }
+        if (drag.rim && moved.kind === 'circle') {
+          // The centre held where it was; the rim, by the radius the hand
+          // has given the piece, stays put unless a relation moves it.
+          pull.push({ anchor: { entity: moved.id, at: 'center' }, to: moved.c })
+          // And the rim pulled out to the hand, at the quadrant nearest it:
+          // without it the radius rested on the stay-put alone, and a circle
+          // made equal to another could not change size at all. Not when a
+          // driving radius or diameter sets its size, on it or on a piece
+          // made equal to it: then the rim pull could only drag the centre
+          // (SOLIDWORKS leaves such a circle where it is).
+          const sized = new Set([moved.id])
+          for (let grew = true; grew;) {
+            grew = false
+            for (const c of d.sketch.constraints) {
+              if (c.kind !== 'equal') continue
+              for (const [p, q] of [[c.a, c.b], [c.b, c.a]]) if (sized.has(p) && !sized.has(q)) { sized.add(q); grew = true }
+            }
+          }
+          const dimensioned = d.sketch.constraints.some((c) => (c.kind === 'radius' || c.kind === 'diameter') && !c.driven && sized.has(c.entity))
+          if (!dimensioned) {
+            const toward = Math.atan2(point[1] - moved.c[1], point[0] - moved.c[0])
+            const quadrant = QUADRANTS[((Math.round(toward / (Math.PI / 2)) % 4) + 4) % 4]
+            pull.push({ anchor: { entity: moved.id, at: quadrant }, to: anchorPoint(moved, quadrant) })
+          }
+        } else pull.push({ anchor: { entity: moved.id, at: grip }, to: target })
+        if (arcGrip) for (const at of (keepsRadius ? ['a', 'b', 'center'] : ['a', 'b', 'p0']) as AnchorAt[]) {
+          if (at !== grip) pull.push({ anchor: { entity: moved.id, at }, to: anchorPoint(moved, at) })
+        }
+        // A round piece the dragged point is held on keeps its centre and
+        // gives by its radius (SOLIDWORKS: a line's end held on a free circle,
+        // dragged off it, grows the circle about its centre).
+        for (const c of d.sketch.constraints) {
+          if (c.kind !== 'pointOn' || !('curve' in c.on) || c.p.entity !== moved.id || c.p.at !== grip) continue
+          const round = drag.startPieces.get(c.on.curve)
+          if (round && (round.kind === 'circle' || round.kind === 'arc') && !drag.moving.has(round.id)) pull.push({ anchor: { entity: round.id, at: 'center' }, to: round.c })
         }
         // Extending the original carrier leaves the opposite endpoint at
         // its original position. This is a temporary pull, never a Fix.
-        if (useOriginal && drag.origin.kind === 'line' && (drag.at === 'a' || drag.at === 'b')) {
-          const other = drag.at === 'a' ? 'b' : 'a'
+        if (useOriginal && drag.origin.kind === 'line' && (grip === 'a' || grip === 'b')) {
+          const other = grip === 'a' ? 'b' : 'a'
           moved = moveAnchor(moved, other, drag.origin[other])
+          warm = moveAnchor(warm, other, drag.origin[other])
           pull.push({ anchor: { entity: moved.id, at: other }, to: drag.origin[other] })
         }
+        placed.set(moved.id, moved)
+        moved = warm
       }
+      // A line by its body rests where it began: its ends move as little as
+      // passing through the hand lets them, measured from there.
+      if (drag.at === 'body' && !drag.rim) placed.set(moved.id, moved.kind === 'line' ? drag.origin : moved)
       drag.pull = pull
+      // A grip joined to the one in the hand goes with it: from where the
+      // drag found it for where it wishes to be, from where the last step
+      // left it for where the solve starts.
+      const follow = (x: SketchEntity, at: AnchorAt) => x.kind === 'arc' && (at === 'a' || at === 'b') ? arcEndKeepRadius(x, at, drag.last) : x.kind === 'arc' && at !== 'center' ? reshapeArc(x, at, drag.last) : moveAnchor(x, at, drag.last)
       sketch.entities = sketch.entities.map(x => {
         if (x.id === moved.id) return moved
         const at = drag.grips.get(x.id)
         if (!at) return x
-        const free = detached(x)
-        return free.kind === 'arc' && at !== 'center' ? reshapeArc(free, at, drag.last) : moveAnchor(free, at, drag.last)
+        placed.set(x.id, follow(drag.startPieces.get(x.id) ?? detached(x), at))
+        // Its end is the point in the hand, so the piece is in the hand: an
+        // arc filleting the dragged corner gives by its radius as the hand
+        // asks, not as a piece the drag only carries along. The coincidence
+        // already puts this end where the hand's point is.
+        pull.push({ anchor: { entity: x.id, at }, to: drag.last })
+        return follow(detached(x), at)
       })
       // The piece dragged out of its slice points is free now; the fitted
       // chain it belonged to is left as it is.
@@ -1013,13 +1357,27 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
       if (drag.refused && drag.before) {
         return { sketchDraft: { ...restoreSettled(drag.before), error: `The drag was refused because ${drag.refused} Nothing was changed.` } }
       }
+      // Everything in the hand is fully defined: nothing moved, and the
+      // user is told why rather than left to wonder.
+      if (drag.before && drag.held && [...drag.moving].every((id) => drag.held!.has(id))) {
+        const e = entityOf(drag.before.sketch, drag.entity)
+        return { sketchDraft: { ...restoreSettled(drag.before), error: `The ${e ? `${e.kind} ${e.id}` : 'piece'} is fully defined, so it cannot be dragged. Change or remove a dimension or relation on it to move it.` } }
+      }
       // Dropped on another piece's end, its body, an axis or the zero:
-      // held there, as a drawn end is — unless it is held so already.
-      if (drag.at !== 'body' && drag.snapped) holdAt(d.sketch, { entity: drag.entity, at: drag.at }, drag.snapped)
+      // held there, as a drawn end is — unless it is held so already. Only
+      // where the point got to: a target its relations keep it from (a
+      // length held, an end anchored) is not joined, the target not dragged
+      // over to it.
+      const reached = (() => {
+        if (drag.at === 'body' || !drag.snapped) return false
+        const e = entityOf(d.sketch, drag.entity)
+        return Boolean(e && len2(sub2(anchorPoint(e, drag.at), drag.last)) <= drag.radius / 2)
+      })()
+      if (reached && drag.at !== 'body' && drag.snapped) holdAt(d.sketch, { entity: drag.entity, at: drag.at }, drag.snapped)
       // Settled once more in full, the hand still on the piece where it let
       // go: the drag's steps were solved briefly, and this is what puts the
       // piece exactly where the hand left it, the constraints holding.
-      const next = settle({ ...d }, undefined, drag.pull)
+      const next = settle({ ...d }, undefined, drag.pull, false, false, drag.rest)
       const before = drag.before
       // A released drag is atomic. Do not leave a formerly satisfied
       // sketch torn apart when the hand's requested move cannot settle.
@@ -1415,7 +1773,9 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
         void _expr
         return expr ? { ...rest, value, expr } : { ...rest, value }
       })
-      return { sketchDraft: settle({ ...d, ...dimensionDone(d, id) }, before) }
+      const resized = held.kind === 'angle' ? resizeFreeAngle(d.sketch, held, value) : (held.kind === 'length' || held.kind === 'distance') ? resizeAxisLine(d.sketch, held, value) : (held.kind === 'radius' || held.kind === 'diameter') &&
+        resizeTangentFillet(d.sketch, held.entity, held.kind === 'radius' ? value : value / 2)
+      return { sketchDraft: settle({ ...d, ...dimensionDone(d, id) }, before, undefined, false, resized) }
     }, 'The dimension')),
 
   setDimensionForm: (id, form, typed, typedExpr = null) =>
@@ -1531,7 +1891,9 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
       // A Fix is taken off its piece: the piece is free to move again.
       const fixed = fixedEntityOf(d.selectedConstraint)
       if (fixed !== null) {
-        d.sketch.entities = d.sketch.entities.map((e) => (e.id === fixed ? { ...e, fixed: false } : e))
+        // A point that only marked where pieces meet goes with its Fix.
+        if (entityOf(d.sketch, fixed)?.kind === 'point' && onlyJoins(d.sketch, fixed)) removeEntities(d.sketch, [fixed])
+        else d.sketch.entities = d.sketch.entities.map((e) => (e.id === fixed ? { ...e, fixed: false } : e))
         return { sketchDraft: settle({ ...d, selectedConstraint: null }, before) }
       }
       removeConstraint(d.sketch, d.selectedConstraint)
@@ -1622,6 +1984,37 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
       return { sketchDraft: settle({ ...d }, before) }
     }),
 
+  toggleFixedPoint: () =>
+    set((s) => {
+      const d = s.sketchDraft
+      const p = pointInHand(d)
+      if (!d || !p) return {}
+      const owner = entityOf(d.sketch, p.entity)
+      if (!owner || owner.projected) return { sketchDraft: { ...d, error: 'Projected geometry is held by its source.' } }
+      const before = cloneSketch(d.sketch)
+      // QUICKSURFACE fixes the end point itself. Quick Scan stands a Fixed
+      // point on it, held coincident: the line it is joined straight to
+      // owns it (see ownsFixedPoint). Released, a point that only marked
+      // the end goes; one with relations of its own stays, free.
+      const held = pointPieceAt(d.sketch, p)
+      if (!held) {
+        const id = addEntity(d.sketch, { kind: 'point', p: anchorPoint(owner, p.at), fixed: true })
+        addConstraint(d.sketch, { kind: 'coincident', p: { entity: id, at: 'center' }, q: { entity: p.entity, at: p.at } })
+      } else if (held.fixed && onlyJoins(d.sketch, held.id)) removeEntities(d.sketch, [held.id])
+      else d.sketch.entities = d.sketch.entities.map((e) => (e.id === held.id ? { ...e, fixed: !held.fixed } : e))
+      return { sketchDraft: settle({ ...d }, before) }
+    }),
+
+  tangentAtPoint: () => {
+    const d = get().sketchDraft
+    const p = pointInHand(d)
+    if (!d || !p) return
+    const pair = piecesAtPoint(d.sketch, p)
+    if (pair.length !== 2) return
+    set({ sketchDraft: { ...d, selection: pair.map((e) => e.id), selectedConstraint: null, selectedPoint: null } })
+    get().addRelation('tangent')
+  },
+
   toggleConstructionSelected: () =>
     set((s) => {
       const d = s.sketchDraft
@@ -1633,7 +2026,7 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
     }),
 
   clearSelection: () =>
-    set((s) => (s.sketchDraft ? { sketchDraft: { ...dropDimension(s.sketchDraft), ...toolIdle(), selection: [], selectedConstraint: null, pattern: null, imagePick: null } } : {})),
+    set((s) => (s.sketchDraft ? { sketchDraft: { ...dropDimension(s.sketchDraft), ...toolIdle(), selection: [], selectedConstraint: null, selectedPoint: null, pattern: null, imagePick: null } } : {})),
 
   openSketchPattern: () =>
     set((s) => {
@@ -1670,6 +2063,7 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
       const sketch = d.history[d.history.length - 1]
       const current = cloneSketch(d.sketch)
       fittedBefore.set(current, d.fitted)
+      selectionAt.set(current, d.selection)
       const future = [...(d.future ?? []), current]
       // A fit or a refit remembered which chains its "before" had fitted;
       // anything else keeps the chains whose pieces are all still there.
@@ -1681,7 +2075,7 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
           if (f.order.every((p) => sketch.entities.some((e) => e.id === p.id))) fitted[Number(k)] = f
         }
       }
-      return { sketchDraft: restoreSettled({ ...d, ...toolIdle(), sketch, history, future, fitted, selection: [], selectedConstraint: null }) }
+      return { sketchDraft: restoreSettled({ ...d, ...toolIdle(), sketch, history, future, fitted, selection: selectionFor(sketch), selectedConstraint: null }) }
     }),
 
   redoSketch: () => set((s) => {
@@ -1692,72 +2086,29 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
     fittedBefore.set(current, d.fitted)
     return { sketchDraft: restoreSettled({ ...d, ...toolIdle(), sketch,
       history: [...d.history.slice(-(MAX_HISTORY - 1)), current], future: d.future!.slice(0, -1),
-      fitted: fittedBefore.get(sketch) ?? {}, selection: [], selectedConstraint: null }) }
+      fitted: fittedBefore.get(sketch) ?? {}, selection: selectionFor(sketch), selectedConstraint: null }) }
   }),
 
   solveNow: () => set((s) => (s.sketchDraft ? { sketchDraft: settle({ ...s.sketchDraft }) } : {})),
 
   commitSketch: () => {
     const s = get()
-    const d = s.sketchDraft
-    if (!d) return null
-    // Nothing drawn is nothing to keep: the box closes and no feature is
-    // made — Finish on an empty sketch is how a sketch opened by mistake
-    // goes away.
-    // A sketch that held only a picture, the picture taken away, is
-    // written back so: empty.
-    const held = d.featureId !== undefined ? s.features.find((f) => f.id === d.featureId) : undefined
-    if (d.sketch.entities.length === 0 && !d.sketch.referenceChains?.some((chain) => chain.length > 0) && !d.image && !(held?.kind === 'sketch' && (held.image || held.sketch.referenceChains !== undefined))) {
-      set({ sketchDraft: null, ...(d.featureId !== undefined ? { buildVersion: s.buildVersion + 1 } : {}) })
+    const c = sketchCommitOf(s)
+    if (!c) return null
+    if (c.kind === 'empty') {
+      set({ sketchDraft: null, ...(s.sketchDraft!.featureId !== undefined ? { buildVersion: s.buildVersion + 1 } : {}) })
       return null
     }
-    if (d.featureId !== undefined) {
-      const id = d.featureId
-      // Opened and closed with nothing done — every edit leaves a step in
-      // the sketch's history — the feature is left exactly as it was, not
-      // even solved again: the list the part is built from is the one it
-      // was built from before the sketch was opened, which the worker still
-      // holds and hands back without a rebuild. Nor is nothing an undo step.
-      const stored = s.features.find((f) => f.id === id)
-      const samePlace = stored?.kind === 'sketch' && planeOffset(stored.plane) === planeOffset(d.plane) && planeAngle(stored.plane) === planeAngle(d.plane) && stored.exprs?.offset === d.exprs?.offset && stored.image === d.image
-      if (d.history.length === 0 && stored?.kind === 'sketch' && samePlace && (d.name.trim() || stored.name) === stored.name) {
-        set({ sketchDraft: null, buildVersion: s.buildVersion + 1 })
-        return id
-      }
-      const sketch = cloneSketch(d.sketch)
-      // The features built on this sketch keep their faces: every pick is
-      // matched to the region it names in the sketch as it is now (see
-      // replaceSketch).
-      set({
-        ...remember(s),
-        features: replaceSketch(s.features, id, sketch, { name: d.name.trim() || stored?.name, plane: d.plane, frame: d.frame, exprs: d.exprs, image: d.image }),
-        sketchDraft: null,
-        buildVersion: s.buildVersion + 1,
-      })
-      return id
+    // Opened and closed with nothing done: the list the part is built from
+    // is the one it was built from before the sketch was opened, which the
+    // worker still holds and hands back without a rebuild. Nor is nothing
+    // an undo step.
+    if (c.kind === 'unchanged') {
+      set({ sketchDraft: null, buildVersion: s.buildVersion + 1 })
+      return c.id
     }
-    const id = s.nextFeatureId
-    const { nextOfKind } = nameFor(s, 'sketch')
-    const feature: SketchFeature = {
-      id,
-      kind: 'sketch',
-      name: d.name.trim() || `Sketch(${nextOfKind.sketch})`,
-      plane: d.plane,
-      frame: d.frame,
-      sketch: cloneSketch(d.sketch),
-      ...(d.exprs ? { exprs: { ...d.exprs } } : {}),
-      ...(d.image ? { image: d.image } : {}),
-      visible: true,
-    }
-    set({
-      ...remember(s),
-      features: [...s.features, feature],
-      nextFeatureId: id + 1,
-      nextOfKind,
-      sketchDraft: null,
-      buildVersion: s.buildVersion + 1,
-    })
-    return id
+    set({ ...remember(s), ...c.doc, sketchDraft: null, buildVersion: s.buildVersion + 1 })
+    return c.id
   },
   finishAndExtrude: () => {
     const id = get().commitSketch()

@@ -10,6 +10,7 @@ import { useStore } from '../state/store'
 import { useCommandActivity } from '../commands/activity'
 import { useAgentLink } from '../commands/agentLink'
 import { schemeById } from '../viewer/navSchemes'
+import { DIMENSION_TYPES } from '../core/dimensions'
 
 export function StatusStrip() {
   const busy = useStore((s) => s.busy)
@@ -27,7 +28,12 @@ export function StatusStrip() {
   const state = errorText ? 'ERROR' : agent ? 'AGENT' : busy ? 'LOADING' : fitting ? 'FITTING' : 'READY'
 
   const done = elements.filter((e) => e.fit)
+  // Dimensions and GD&T tolerances share a list; the tally counts them apart
+  // (before 1.3.72 a tolerance counted as a dimension).
   const dimensions = useStore((s) => s.dimensions)
+  // Anything not a dimension type is a tolerance; a type this build does not
+  // know is counted, not thrown on.
+  const tolerances = dimensions.filter((d) => !DIMENSION_TYPES.some((t) => t.id === d.type)).length
   const navHint = schemeById(useStore((s) => s.navScheme)).hint
   // QUICKSURFACE-style command help: while the pointer is over a ribbon or
   // menu command, the status line reads that command's description.
@@ -50,7 +56,12 @@ export function StatusStrip() {
         <div>
           ELEMENTS <b>{done.length}</b>
           {done.length !== elements.length && ` of ${elements.length}`} · DIM{' '}
-          <b>{dimensions.length}</b>
+          <b data-test="tally-dimensions">{dimensions.length - tolerances}</b>
+          {tolerances > 0 && (
+            <>
+              {' '}· GD&amp;T <b data-test="tally-tolerances">{tolerances}</b>
+            </>
+          )}
         </div>
       )}
       <div className="msg grow">

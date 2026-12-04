@@ -105,7 +105,7 @@ export function SketchControls({chainsOf}:{chainsOf:()=>SketchChains|null}) {
    {key('corner','Corner Trim','sketch-sharpen',()=>{tool('select');useSketchProject.getState().setOpen(false);useSketchCornerTrim.getState().setOpen(true)})}
    {key('trim','Trim (T) — paint unwanted spans between intersections','sketch-trim',()=>extra('trim'),presentation.tool==='trim')}
    {key('dimension','Dimensions (D)','sketch-dimension',dimensionSketchSelection,active('dimension'))}
-   {key('mirror','Mirror selected entities (M) — then pick the mirror line','sketch-mirror',mirrorSelectedSketchEntities,false,!has)}
+   {key('mirror','Mirror Entities (M) — the pieces selected with one construction line mirror at once; otherwise pick the pieces and the construction line on the sheet','sketch-mirror',mirrorSelectedSketchEntities)}
    {key('duplicate','Duplicate selected entities','sketch-duplicate',()=>openSketchEditPanel(edit==='duplicate'?null:'duplicate'),edit==='duplicate',!has)}
    {key('offset','Offset selected entities (O)','sketch-offset-entities',()=>openSketchEditPanel(edit==='offset'?null:'offset'),edit==='offset',!has)}
    {key('fillet','Fillet','sketch-tool-fillet',()=>{if(d.selection.length===2)re.filletSelected();else tool('fillet')},active('fillet'))}

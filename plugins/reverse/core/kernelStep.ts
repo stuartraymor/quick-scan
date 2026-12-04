@@ -183,6 +183,30 @@ interface Entity {
   args: Arg[]
 }
 
+/**
+ * Return the common STEP face sense only when every face uses exactly the
+ * same non-rational B-spline definition in world coordinates. The writer
+ * can assign different entity numbers to identical supports after import.
+ */
+export function commonSplineSense(step: string): boolean | undefined {
+  const file = stepEntities(step)
+  let key: string | undefined
+  let sense: boolean | undefined
+  for (const id of file.ids) {
+    if (!file.raw(id).startsWith('ADVANCED_FACE')) continue
+    const [, , support, forward] = file.get(id).args
+    const surface = file.get(support)
+    if (surface.type !== 'B_SPLINE_SURFACE_WITH_KNOTS' || typeof forward !== 'boolean') return
+    const [, u, v, grid, ...rest] = surface.args
+    const poles = (grid as Ref[][]).map(row => row.map(ref => point(file, ref)))
+    const signature = JSON.stringify([u, v, poles, ...rest])
+    if (key !== undefined && (signature !== key || forward !== sense)) return
+    key = signature
+    sense = forward
+  }
+  return sense
+}
+
 /** A curve this does not unroll a loop along. */
 class NotUnrolled extends Error {}
 

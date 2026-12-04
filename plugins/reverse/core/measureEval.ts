@@ -363,9 +363,3 @@ export function measureRegion(region: Region, sketch: Pick<Sketch, 'entities'>):
   return out
 }
 
-/** A result's value as Copy gives it: full precision, unit after. */
-export function copyText(m: MeasureResult): string {
-  if (m.unit === 'point' && m.point) return `${m.label}: X ${m.point[0]} Y ${m.point[1]}`
-  return `${m.label}: ${m.value} ${m.unit === 'deg' ? '°' : m.unit}`
-}
-

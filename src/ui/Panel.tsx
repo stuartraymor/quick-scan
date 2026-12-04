@@ -3,12 +3,13 @@
 // reports. Controls at the top, readouts below, in the order the work happens.
 
 import { draftHolds, useStore, type SelectMode } from '../state/store'
+import { dimHolds } from '../state/historyStore'
 import { sectionElementsOf, useFlat } from '../state/flatStore'
 import { usePulse } from '../app/useHints'
+import { elementsStepHasContent } from '../app/exports'
 import { ELEMENT_KINDS, elementKindInfo } from '../core/elements/kinds'
 import { describeCut, sectionRefName, tiltOf } from '../core/section/frame'
 import { describeShadow } from '../core/section/shadow'
-import { isExtruded } from '../state/sectionModel'
 import { cutSummary } from '../core/section/slice'
 import { formatPrimary } from '../core/summary'
 import type { CloudFormat } from '../core/exportPointCloud'
@@ -19,6 +20,7 @@ import { AlignmentSection } from './AlignmentSection'
 import {InteractiveAlign} from './InteractiveAlign'
 import {useInteractiveAlign} from '../state/interactiveAlignStore'
 import { CopyButton } from './CopyButton'
+import { dimensionTypeInfo } from '../core/dimensions'
 import { DimensionSection } from './DimensionSection'
 import { ToleranceSection } from './ToleranceSection'
 import { DraftEditor } from './DraftEditor'
@@ -75,6 +77,7 @@ export function Panel({
   onExportMesh,
   onExportCloud,
   onFindSymmetry,
+  symmetryPreview,
 }: {
   onOpenScan: (file: File) => void
   onStartDraft: (kind: ElementKind) => void
@@ -91,7 +94,7 @@ export function Panel({
   /** Bring back the draft that was discarded with a marked surface on it,
    *  marking and all — see store.discarded. */
   onRestoreDraft: () => void
-  onConfirmDraft: () => void
+  onConfirmDraft: (stay?: boolean) => void
   /** Fill dimension slot n by picking a new point on the scan. */
   onPickPoint: (slot: number) => void
   onDelete: (id: number) => void
@@ -120,7 +123,8 @@ export function Panel({
   /** Save the scan as a point cloud, in the chosen format, in the same pose. */
   onExportCloud: () => void
   /** Search the scan for its mirror plane, for the open symmetry-plane draft. */
-  onFindSymmetry: () => void
+  onFindSymmetry: Parameters<typeof DraftEditor>[0]['onFindSymmetry']
+  symmetryPreview: Parameters<typeof DraftEditor>[0]['symmetryPreview']
 }) {
   const fileName = useStore((s) => s.fileName)
   const busy = useStore((s) => s.busy)
@@ -146,10 +150,10 @@ export function Panel({
     sectionElementsOf({ subject: flatSubject, elements: flatElements, sheets: flatSheets }, id).filter(
       (el) => el.fit,
     ).length
-  const anyMeasuredOnSections = sections.some((sec) => measuredOn(sec.id) > 0)
   const stepStyle = useStore((s) => s.stepStyle)
-  // An extruded shadow is a solid of its own, in the solids form.
-  const anyBlock = stepStyle === 'solids' && sections.some((sec) => isExtruded(sec) && sec.cut?.shadow)
+  // The same test as the ribbon's and the menu's Elements as STEP: fitted
+  // elements, what was measured on a section, or (solids form) an extruded shadow.
+  const stepReady = elementsStepHasContent(stepStyle, { elements, sections }, { subject: flatSubject, elements: flatElements, sheets: flatSheets })
   const setStepStyle = useStore((s) => s.setStepStyle)
   const cloudFormat = useStore((s) => s.cloudFormat)
   const setCloudFormat = useStore((s) => s.setCloudFormat)
@@ -166,6 +170,13 @@ export function Panel({
   // A kind merely in hand, its box still empty, is not in the way.
   const editorOpen =
     draftHolds(draft) || dimDraft !== null || alignDraft !== null || sectionDraft !== null
+  // A finished dimension or tolerance is edited from its row, and the
+  // desktop layout shows the rows only inside the Dimension or Tolerance box.
+  // The empty box Add leaves in hand for the next one holds nothing, so it
+  // does not hold the rows' Edit keys down: before 1.3.71 a dimension could
+  // not be edited at all there. A box with something in it still does.
+  const rowsLocked =
+    draftHolds(draft) || dimHolds(dimDraft) || alignDraft !== null || sectionDraft !== null
 
   // Elements currently referenced by the dimension, construction, alignment
   // or section being built — marked in the list to mirror their glow in the
@@ -180,7 +191,7 @@ export function Panel({
   )
 
   return (
-    <aside className="panel" data-core-command={interactive ? 'interactive' : draft ? 'draft' : sectionDraft ? 'section' : alignDraft ? 'align' : dimDraft ? 'dimension' : undefined}>
+    <aside className="panel" data-core-command={interactive ? 'interactive' : draft ? 'draft' : sectionDraft ? 'section' : alignDraft ? 'align' : dimDraft ? (dimensionTypeInfo(dimDraft.type).family === 'tolerance' ? 'tolerance' : 'dimension') : undefined}>
       <div className="core-command-interactive">{interactive && <InteractiveAlign onApply={onApplyManual} onCurrentView={onAlignCurrentView}/>}</div>
       <div className="group">
         <div className="sec-head">
@@ -315,6 +326,7 @@ export function Panel({
         onCancelDraft={onCancelDraft}
         onConfirmDraft={onConfirmDraft}
         onFindSymmetry={onFindSymmetry}
+        symmetryPreview={symmetryPreview}
       /></div>
 
       <div className="core-command-section"><SectionEditor onCancel={onCancelSection} onConfirm={onConfirmSection} /></div>
@@ -424,8 +436,8 @@ export function Panel({
         </div>
       )}
 
-      <div className="core-command-dimension"><DimensionSection editorOpen={editorOpen} onPickPoint={onPickPoint} /></div>
-      <ToleranceSection editorOpen={editorOpen} />
+      <div className="core-command-dimension"><DimensionSection editorOpen={rowsLocked} onPickPoint={onPickPoint} /></div>
+      <div className="core-command-tolerance"><ToleranceSection editorOpen={rowsLocked} /></div>
 
       {fileName && (
         <>
@@ -505,7 +517,7 @@ export function Panel({
             />
             <button
               data-test="export-step"
-              disabled={elements.every((e) => !e.fit) && !anyMeasuredOnSections && !anyBlock}
+              disabled={!stepReady}
               onClick={onExportStep}
               title="Export the created elements — and what was measured on the sections, and the extruded shadows — as analytic geometry in a STEP file"
             >
@@ -513,7 +525,7 @@ export function Panel({
             </button>
             <ExportMeshButton
               testId="export-mesh"
-              disabled={busy}
+              disabled={busy || !triangleCount}
               onExport={onExportMesh}
               title="Save the scan as an STL or a 3MF where it now stands — any alignment or move you applied comes with it"
             />
@@ -544,12 +556,13 @@ function ModelSlotBlock({
   busy: boolean
   onOpenScan: (file: File) => void
 }) {
+  const vertices = useStore(s => s.vertexCount)
   return (
     <>
       <ModelSlot
         role="Scan"
         name={fileName}
-        detail={`${triangleCount.toLocaleString('en-US')} triangles`}
+        detail={triangleCount ? `${triangleCount.toLocaleString('en-US')} triangles` : `${vertices.toLocaleString('en-US')} points`}
         dotColor="#8b9099"
         busy={busy}
         onOpen={onOpenScan}

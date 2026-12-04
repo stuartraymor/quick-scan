@@ -121,6 +121,18 @@ export function ExtractSelection({ count, onHide, onIsolate, onShowAll, onClear 
   </>
 }
 
+export function ExtractToleranceLegend() {
+  const open = useShell(s => s.extractOpen && s.workspace === 'elements')
+  const analysis = useExtract(s => s.analysis)
+  const tolerance = useExtract(s => s.appliedAnalysisMm)
+  const length = useLength()
+  if (!open || !analysis) return null
+  return <aside className="extract-legend" data-test="extract-legend" aria-label="Signed deviation from the primitive">
+    {[[5,0], [1,35], [-1,65], [-5,100]].map(([factor,top]) =>
+      <span key={factor} style={{top: top + '%'}}>{Number(length.toDisplay(factor*tolerance).toPrecision(6))} {length.word()}</span>)}
+  </aside>
+}
+
 export function ExtractPrimitives({ onType, preview, onCreate, onClearPreview, onClose, onClear, fitting, onHide, onIsolate, onShowAll, onAnalyse, onAnalysisOff }: {
   onType: (kind: ElementKind) => void
   /** The fit on show, not created yet: QUICKSURFACE previews, then Create. */
@@ -246,11 +258,11 @@ export function ExtractPrimitives({ onType, preview, onCreate, onClearPreview, o
       </div>
       {preview && <>
       <select className="qs-constraint" data-test="extract-constraint" aria-label="Constraint" value={inferred?.id ?? ex.constraint} disabled={fitting}
-        title="Hold the fitted primitive parallel or perpendicular to a coordinate plane: a plane by its normal, a cylinder or line by its axis"
+        title={preview.kind === 'sphere' ? 'Choose the center for the fitted sphere' : preview.kind === 'line' ? 'Choose the reference for the extracted line. Its endpoints follow the selected points.' : 'Choose a world reference or an existing primitive for this fit'}
         onChange={(e) => { ex.setConstraint(e.target.value as ConstraintId); if (preview) onType(preview.kind) }}>
         {options.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
       </select>
-      {preview.kind === 'cylinder' && (() => {
+      {(preview.kind === 'cylinder' || preview.kind === 'cone' || preview.kind === 'line') && (() => {
         // QUICKSURFACE's "Coincident axis", under the constraint: enabled for a
         // cylinder held parallel to another axis; Auto Constrain ticks it when
         // it moved the axis onto a parallel one within the coincidence tolerance.
@@ -258,13 +270,12 @@ export function ExtractPrimitives({ onType, preview, onCreate, onClearPreview, o
         const worldAxis = ex.constraint === 'perpendicular-oxy' || ex.constraint === 'perpendicular-oyz' || ex.constraint === 'perpendicular-oxz'
         const can = worldAxis || (!!target && (target.fit.kind === 'cylinder' || target.fit.kind === 'cone' || target.fit.kind === 'line'))
         const checked = ex.autoConstrain ? !!preview.autoCoincident : can && ex.coincidentAxis
-        return <label className="checkrow" title="Hold the cylinder's axis on the axis it is parallel to; only the radius is fitted">
+        return <label className="checkrow" title="Place the fitted axis on the selected reference axis">
           <input type="checkbox" checked={checked} disabled={fitting || ex.autoConstrain || !can} data-test="extract-coincident-axis"
             onChange={(e) => { ex.setCoincidentAxis(e.target.checked); onType(preview.kind) }} />
           <span>Coincident axis</span>
         </label>
       })()}
-      {preview && !fitting && (preview.kind === 'cone' || preview.kind === 'sphere') && (ex.constraint !== 'none' || ex.autoConstrain) && <p className="qs-count" data-test="extract-constraint-note">A {preview.kind} has no direction to hold here.</p>}
       <label className="checkrow">
         <input type="checkbox" checked={ex.autoConstrain} data-test="extract-auto-constrain" onChange={(e) => { ex.setAutoConstrain(e.target.checked); if (preview) onType(preview.kind) }} />
         <span>Auto Constrain</span>
@@ -281,6 +292,9 @@ export function ExtractPrimitives({ onType, preview, onCreate, onClearPreview, o
       </div>
       </>}
       {fitting && <p className="qs-count">Fitting…</p>}
+      {(preview?.kind === 'cylinder' || preview?.kind === 'cone') && <label className="checkrow">
+        <input type="checkbox" data-test="extract-solid" checked={ex.solid} onChange={e => ex.setSolid(e.target.checked)} />Solid
+      </label>}
       {preview && !fitting && (
         <div className="qs-preview" data-test="extract-preview">
           <p className="qs-count">{preview.problem || <>{preview.kind[0].toUpperCase() + preview.kind.slice(1)} preview{preview.sigma != null ? ` · σ ${len.fmt(preview.sigma, 4)}` : ''}</>}</p>
@@ -294,7 +308,7 @@ export function ExtractPrimitives({ onType, preview, onCreate, onClearPreview, o
           <input type="checkbox" checked={ex.analysis} data-test="extract-analysis" onChange={(e) => { ex.setAnalysis(e.target.checked); if (!e.target.checked) onAnalysisOff() }} />
           <span>Analysis</span>
         </label>
-        <NumberField value={len.toDisplay(ex.analysisMm)} min={0} label="Analysis tolerance" test="extract-analysis-tolerance" disabled={!ex.analysis} onValid={(v) => { onAnalysisOff(); ex.setAnalysisMm(len.fromDisplay(v)) }} />
+        <NumberField value={len.toDisplay(ex.analysisMm)} min={0} label="Analysis tolerance" test="extract-analysis-tolerance" disabled={!ex.analysis} onValid={(v) => ex.setAnalysisMm(len.fromDisplay(v))} />
         <span>{len.word()}</span>
         <button data-test="extract-analysis-apply" disabled={!ex.analysis || !preview || !!preview.problem || fitting} title="Show the marked points that lie further than this from the previewed primitive" onClick={onAnalyse}>Apply</button>
       </div>

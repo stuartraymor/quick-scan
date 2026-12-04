@@ -16,7 +16,7 @@ await loadScan(page, scanPath, { inputSelector: '[data-test=start-scan] input[ty
 await page.evaluate(() => document.querySelector('[data-test=support-card] button')?.click())
 
 // ---- Torus from one click on the round ---------------------------------------------------
-check((await page.$('[data-test=fit-torus]')) !== null, 'Torus is offered among the element kinds')
+check((await page.$('[data-test=ribbon-tab-construct]')) !== null && (await page.click('[data-test=ribbon-tab-construct]'), await page.$('[data-test=ribbon-torus]:not([disabled])')) !== null, 'Torus is offered on the Construct tab')
 check(await fitFilletTorus(page, { R, r }, { click, previewReady, sleep }), 'a click on the round fits a torus')
 const rowText = await page.$eval('[data-test=element-row]', (el) => el.textContent)
 console.log('row:', rowText)

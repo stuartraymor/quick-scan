@@ -15,7 +15,7 @@
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { awaitDownload, check, click, downloadsTo, finish, launchApp, loadScan, selectByLabel, shotPath, sleep } from './e2e-lib.mjs'
+import { awaitDownload, check, click, downloadsTo, finish, launchApp, loadScan, selectByLabel, shotPath, openFlat, sleep, startSection } from './e2e-lib.mjs'
 import { notchedBlockScan } from './e2e-fixtures.mjs'
 
 const { browser, page, consoleErrors } = await launchApp()
@@ -33,7 +33,7 @@ const settled = (want) =>
   )
 
 // ---- a cut first, for the area a cut through the notches has -----------------
-await click(page, '[data-test="fit-section"]')
+await startSection(page)
 await selectByLabel(page, '[data-test="section-ref"]', 'XY plane')
 await settled('edge chain')
 const cutPoints = await page.$eval('[data-test="section-points"]', (e) => e.textContent)
@@ -106,7 +106,7 @@ check(/^shadow onto XY plane$/.test(rows[0].title), `and says it is a shadow (${
 await page.screenshot({ path: shotPath('e2e-shadow-3d.png') })
 
 // ---- the 2D sheet and the DXF ------------------------------------------------
-await click(page, '[data-test="workspace-flat"]')
+await openFlat(page)
 await click(page, '[data-test="support-card"] .sc-x').catch(() => {})
 await page.waitForSelector('[data-test="flat-source"]', { timeout: 5_000 })
 const source = await page.$eval('[data-test="flat-source"]', (el) => el.options[el.selectedIndex].text)

@@ -57,13 +57,12 @@ function useLadder(): HintResult {
   const thicknessRunning = useThickness((s) => s.status === 'running')
 
   const imageLoaded = useFlat((s) => s.imageName !== null)
-  const imageBusy = useFlat((s) => s.imageBusy)
   // An agent's command is steps the person watches rather than takes.
   const commandRunning = useCommandActivity((s) => s.running !== null)
 
   const input: HintInput = {
     workspace,
-    busy: scanBusy || nominalBusy || deviationRunning || thicknessRunning || imageBusy || commandRunning || pluginHints.some((h) => h?.busy),
+    busy: scanBusy || nominalBusy || deviationRunning || thicknessRunning || commandRunning || pluginHints.some((h) => h?.busy),
     scanLoaded,
     fittedElements,
     dimensions,
@@ -106,7 +105,7 @@ export function hintNow(): HintResult {
   const f = useFlat.getState()
   return nextHint({
     workspace,
-    busy: s.busy || d.nominalBusy || d.alignStatus === 'running' || d.mapStatus === 'running' || t.status === 'running' || f.imageBusy,
+    busy: s.busy || d.nominalBusy || d.alignStatus === 'running' || d.mapStatus === 'running' || t.status === 'running',
     scanLoaded: s.fileName !== null,
     fittedElements: s.elements.filter((e) => e.fit).length,
     dimensions: s.dimensions.length,

@@ -66,9 +66,11 @@ check(staged > 5, `opening the editor centres the part on the datum stage (${sta
 const stageLabels = await page.$$eval('.stage-label .label-title', (els) =>
   els.map((e) => e.textContent.trim()),
 )
+// Since 1.3.17 the editor previews the new axes alone: the reference planes
+// are drawn by their own eyes in the Objects tree, and no tool opens them.
 check(
-  ['X = 0', 'Y = 0', 'Z = 0', '+X', '+Y', '+Z'].every((t) => stageLabels.includes(t)),
-  `the coordinate planes and axes are labelled (${JSON.stringify(stageLabels)})`,
+  ['+X', '+Y', '+Z'].every((t) => stageLabels.includes(t)) && !stageLabels.some((t) => t.includes('= 0')),
+  `the axes are labelled and no reference plane was turned on (${JSON.stringify(stageLabels)})`,
 )
 
 await page.select('[data-test="align-primary"]', '__pick__')

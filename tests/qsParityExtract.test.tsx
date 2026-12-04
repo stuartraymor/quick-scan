@@ -17,19 +17,44 @@ const live = async <M extends Record<string, unknown>>(actual: () => Promise<M>,
 vi.mock('../src/state/shellStore', (a) => live(a as () => Promise<Record<string, unknown>>, 'useShell'))
 vi.mock('../src/state/markStore', (a) => live(a as () => Promise<Record<string, unknown>>, 'useMark'))
 vi.mock('../src/state/prefsStore', (a) => live(a as () => Promise<Record<string, unknown>>, 'usePrefs'))
+vi.mock('../src/state/extractStore', (a) => live(a as () => Promise<Record<string, unknown>>, 'useExtract'))
 
 const { useShell } = await import('../src/state/shellStore')
 const { useMark } = await import('../src/state/markStore')
 const { usePrefs } = await import('../src/state/prefsStore')
-const { ExtractPrimitives } = await import('../src/ui/ExtractPrimitives')
+const { ExtractPrimitives, ExtractToleranceLegend } = await import('../src/ui/ExtractPrimitives')
+const { useExtract } = await import('../src/state/extractStore')
 
 const noop = () => {}
-const render = (preview: { kind: 'plane' | 'cylinder'; sigma: number | null } | null = null) =>
+const render = (preview: { kind: 'plane' | 'cylinder' | 'cone'; sigma: number | null } | null = null) =>
   renderToStaticMarkup(<ExtractPrimitives onType={noop} preview={preview} onCreate={() => true} onClearPreview={noop} onClose={noop} onClear={noop} fitting={false} onHide={noop} onIsolate={noop} onShowAll={noop} onAnalyse={noop} onAnalysisOff={noop} />)
 const tests = (html: string) => [...html.matchAll(/data-test="(extract-[a-z-]+)"/g)].map((m) => m[1])
 
 describe('Extract primitives — QUICKSURFACE parity', () => {
   useShell.setState({ extractOpen: true })
+
+  it('caps extracted cones and cylinders by default', () => {
+    for (const kind of ['cone','cylinder'] as const)
+      expect(render({kind, sigma:0})).toMatch(/data-test="extract-solid"[^>]*checked/)
+    expect(render({kind:'plane', sigma:0})).not.toContain('extract-solid')
+  })
+
+  it('keeps the applied signed scale on screen while editing the next tolerance', () => {
+    const ex = useExtract.getState()
+    ex.setAnalysisMm(0.02)
+    ex.setAnalysis(true)
+    const labels = () => renderToStaticMarkup(<ExtractToleranceLegend />).replaceAll('<!-- -->','')
+    expect(labels()).toContain('0.1 mm')
+    expect(labels()).toContain('-0.02 mm')
+    ex.setAnalysisMm(0.05)
+    expect(labels()).toContain('-0.02 mm')
+    ex.applyAnalysis()
+    expect(labels()).toContain('-0.25 mm')
+    expect(labels()).toContain('0.05 mm')
+    ex.setAnalysis(false)
+    ex.setAnalysisMm(0.1)
+    expect(labels()).toBe('')
+  })
 
   it('defaults the Magic Wand to 10 degrees, as a fresh QUICKSURFACE 8.0.128 opens (2026-11-11)', () => {
     expect(useMark.getState().wandDegrees).toBe(10)

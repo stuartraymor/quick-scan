@@ -14,8 +14,9 @@ const square = () => {
   g.setIndex(new THREE.BufferAttribute(new Uint32Array([0, 1, 2, 0, 2, 3]), 1))
   return g
 }
-const sceneOf = (geometry: THREE.BufferGeometry, shown = true) =>
-  ({ scanGeometry: () => geometry, scanShown: () => shown }) as unknown as SceneManager
+// `whole`: the scan's every triangle, where some are hidden from the drawn index.
+const sceneOf = (geometry: THREE.BufferGeometry, shown = true, whole: THREE.BufferAttribute | null = null) =>
+  ({ scanGeometry: () => geometry, scanShown: () => shown, scanWholeIndex: () => whole ?? geometry.getIndex() }) as unknown as SceneManager
 
 // Binary STL: 80-byte header, uint32 triangle count.
 const stlTriangles = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(80, true)
@@ -54,9 +55,12 @@ describe('Export Visible (W-01)', () => {
   it('leaves hidden triangles out', async () => {
     const g = square()
     g.setIndex(new THREE.BufferAttribute(new Uint32Array([0, 1, 2]), 1)) // as hideTriangles leaves it
-    const file = buildScanMesh(sceneOf(g), 'stl')
+    const all = square().getIndex()
+    const file = buildScanMesh(sceneOf(g, true, all), 'stl', true)
     expect(file).not.toBeNull()
     expect(stlTriangles(file!.bytes)).toBe(1)
+    // Export Scan Data is the whole scan: the hidden triangle is still the scan's.
+    expect(stlTriangles(buildScanMesh(sceneOf(g, true, all), 'stl')!.bytes)).toBe(2)
     await exportVisibleScan({ current: sceneOf(g) })
     expect(stlTriangles(new Uint8Array(await saved[0].blob.arrayBuffer()))).toBe(1)
   })

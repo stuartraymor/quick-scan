@@ -215,6 +215,7 @@ export class BodyPicks {
   private group = new THREE.Group()
   private entries = new Map<number, Entry>()
   private mode: BodyPickMode | null = null
+  private edgeFilter: ReadonlySet<number> | null = null
   private inPlay: ReadonlySet<number> | null = null
   private pickedFaces = new Set<string>()
   private suggestedEdges: { bodyId: number; hash: number }[] = []
@@ -227,6 +228,7 @@ export class BodyPicks {
   private pickedEdges = new Set<string>()
   /** Edges a feature reaches along a tangent chain from the picked ones. */
   private chainEdges = new Set<string>()
+  private chainColor = CHAIN_COLOR
   /** Bodies a preview stands in for: their edges at rest are put away. */
   private replaced: ReadonlySet<number> = new Set()
   /** The edges of the preview that stands in for them, what they are drawn
@@ -282,6 +284,11 @@ export class BodyPicks {
   /** Whole bodies lit, by id — see setLit — and what draws them. */
   private litBodies: readonly number[] = []
   private bodyLights: { object: THREE.Mesh | LineSegments2; geo: THREE.BufferGeometry; mat: THREE.Material }[] = []
+  /** The lit marks' materials, one per look, kept while the layer lives
+   *  (1.3.76). A hover or a pick rebuilds the marks; a material disposed
+   *  with them released its shader program, compiled again at the next
+   *  hover. The marks share these and dispose their geometry only. */
+  private litMaterials = new Map<string, { mat: THREE.Material; px?: number; clipped: boolean }>()
   private resolution = new THREE.Vector2(1, 1)
   private clipping: THREE.Plane[] | null = null
   private lineScale = 1
@@ -346,8 +353,9 @@ export class BodyPicks {
 
   /** Arm the faces or the edges of the bodies in play (null: all of them)
    *  as click targets, or (null mode) stand down. */
-  setMode(mode: BodyPickMode | null, inPlay: readonly number[] | null): void {
+  setMode(mode: BodyPickMode | null, inPlay: readonly number[] | null, edgeFilter: ReadonlySet<number> | null = null): void {
     this.mode = mode
+    this.edgeFilter = edgeFilter
     this.inPlay = inPlay ? new Set(inPlay) : null
     this.hoveredFace = null
     this.hoveredEdge = null
@@ -447,11 +455,12 @@ export class BodyPicks {
 
   /** Light the faces and edges a feature has picked, and — fainter — the
    *  edges its tangent chains run on along. */
-  setPicked(faces: readonly { bodyId: number; hash: number }[], edges: readonly { bodyId: number; hash: number }[], chain: readonly { bodyId: number; hash: number }[] = [], vertices: readonly BodyVertexHit[] = []): void {
+  setPicked(faces: readonly { bodyId: number; hash: number }[], edges: readonly { bodyId: number; hash: number }[], chain: readonly { bodyId: number; hash: number }[] = [], vertices: readonly BodyVertexHit[] = [], chainColor = CHAIN_COLOR): void {
     this.pickedVertices = [...vertices]
     this.pickedFaces = new Set(faces.map((f) => key(f.bodyId, f.hash)))
     this.pickedEdges = new Set(edges.map((e) => key(e.bodyId, e.hash)))
     this.chainEdges = new Set(chain.map((e) => key(e.bodyId, e.hash)).filter((k) => !this.pickedEdges.has(k)))
+    this.chainColor = chainColor
     this.rebuildLights()
   }
 
@@ -627,6 +636,7 @@ export class BodyPicks {
     for (const e of this.entries.values()) {
       if (!(measuring ? this.measurable(e) : this.playing(e.id))) continue
       for (const edge of e.topology.edges) {
+        if (!measuring && this.edgeFilter && !this.edgeFilter.has(edge.hash)) continue
         const p = edge.polyline
         if (p.length < 6 || !this.shows(e.id, edge)) continue
         let bestD = EDGE_REACH_PX
@@ -813,6 +823,7 @@ export class BodyPicks {
       if (!this.playing(e.id)) continue
       if (wantEdges) {
         for (const edge of e.topology.edges) {
+          if (this.edgeFilter && !this.edgeFilter.has(edge.hash)) continue
           const p = edge.polyline
           if (p.length < 6 || !this.shows(e.id, edge)) continue
           const pts: [number, number][] = []
@@ -1083,7 +1094,6 @@ export class BodyPicks {
     for (const l of this.bodyLights) {
       this.group.remove(l.object)
       l.geo.dispose()
-      l.mat.dispose()
     }
     this.bodyLights = []
     for (const id of this.litBodies) {
@@ -1095,8 +1105,7 @@ export class BodyPicks {
       const geo = new THREE.BufferGeometry()
       geo.setAttribute('position', source.getAttribute('position'))
       geo.setIndex(index)
-      const mat = new THREE.MeshBasicMaterial({ color: LIT_BODY_COLOR, transparent: true, opacity: LIT_BODY_OPACITY, side: THREE.DoubleSide, depthTest: false, depthWrite: false })
-      mat.clippingPlanes = this.clipping
+      const mat = this.litMaterial('body-fill', () => new THREE.MeshBasicMaterial({ color: LIT_BODY_COLOR, transparent: true, opacity: LIT_BODY_OPACITY, side: THREE.DoubleSide, depthTest: false, depthWrite: false }), { clipped: true })
       const mesh = new THREE.Mesh(geo, mat)
       mesh.renderOrder = 4
       this.group.add(mesh)
@@ -1106,14 +1115,32 @@ export class BodyPicks {
       if (edges.length < 6) continue
       const lineGeo = new LineSegmentsGeometry()
       lineGeo.setPositions(edges)
-      const lineMat = new LineMaterial({ color: new THREE.Color(LIT_BODY_COLOR).getHex(), linewidth: EDGE_WIDTH_ARMED_PX * this.lineScale, transparent: true, opacity: 0.95, depthTest: true, depthWrite: false, worldUnits: false })
-      lineMat.resolution.copy(this.resolution)
-      lineMat.clippingPlanes = this.clipping
+      const lineMat = this.litMaterial('body-edges', () => new LineMaterial({ color: new THREE.Color(LIT_BODY_COLOR).getHex(), linewidth: EDGE_WIDTH_ARMED_PX * this.lineScale, transparent: true, opacity: 0.95, depthTest: true, depthWrite: false, worldUnits: false }), { px: EDGE_WIDTH_ARMED_PX, clipped: true })
       const line = new LineSegments2(lineGeo, lineMat)
       line.renderOrder = 6
       this.group.add(line)
       this.bodyLights.push({ object: line, geo: lineGeo, mat: lineMat })
     }
+  }
+
+  /** The shared material of one look (see litMaterials), brought up to the
+   *  layer's current line width, resolution and clipping. */
+  private litMaterial<T extends THREE.Material>(key: string, make: () => T, { px, clipped = false }: { px?: number; clipped?: boolean } = {}): T {
+    let entry = this.litMaterials.get(key)
+    if (!entry) {
+      entry = { mat: make(), px, clipped }
+      this.litMaterials.set(key, entry)
+    }
+    const mat = entry.mat
+    if (mat instanceof LineMaterial) {
+      mat.resolution.copy(this.resolution)
+      if (entry.px !== undefined) mat.linewidth = entry.px * this.lineScale
+    }
+    if (entry.clipped && mat.clippingPlanes !== this.clipping) {
+      mat.clippingPlanes = this.clipping
+      mat.needsUpdate = true
+    }
+    return mat as T
   }
 
   /** An edge's share of its body's face outlines, as segments. */
@@ -1127,19 +1154,16 @@ export class BodyPicks {
     for (const l of this.faceLights) {
       this.group.remove(l.mesh)
       l.geo.dispose()
-      l.mat.dispose()
     }
     this.faceLights = []
     for (const l of this.edgeLights) {
       this.group.remove(l.line)
       l.geo.dispose()
-      l.mat.dispose()
     }
     this.edgeLights = []
     for (const l of this.vertexLights) {
       this.group.remove(l.points)
       l.geo.dispose()
-      l.mat.dispose()
     }
     this.vertexLights = []
     if (this.mode !== null) {
@@ -1150,7 +1174,7 @@ export class BodyPicks {
       for (const d of dots) {
         const geo = new THREE.BufferGeometry()
         geo.setAttribute('position', new THREE.Float32BufferAttribute([d.p[0], d.p[1], d.p[2]], 3))
-        const mat = new THREE.PointsMaterial({ color: d.hover ? HOVER_COLOR : PICKED_COLOR, size: VERTEX_LIT_PX, sizeAttenuation: false, depthTest: false, depthWrite: false, transparent: true, opacity: 0.95 })
+        const mat = this.litMaterial(`vertex:${d.hover}`, () => new THREE.PointsMaterial({ color: d.hover ? HOVER_COLOR : PICKED_COLOR, size: VERTEX_LIT_PX, sizeAttenuation: false, depthTest: false, depthWrite: false, transparent: true, opacity: 0.95 }))
         const points = new THREE.Points(geo, mat)
         points.renderOrder = 8
         this.group.add(points)
@@ -1175,7 +1199,7 @@ export class BodyPicks {
         const geo = new THREE.BufferGeometry()
         geo.setAttribute('position', source.getAttribute('position'))
         geo.setIndex(new THREE.BufferAttribute((index.array as Uint32Array).subarray(range[0] * 3, (range[0] + range[1]) * 3), 1))
-        const mat = new THREE.MeshBasicMaterial({ color: f.hover ? HOVER_COLOR : PICKED_COLOR, transparent: true, opacity: f.hover ? 0.35 : 0.5, side: THREE.DoubleSide, depthTest: false, depthWrite: false })
+        const mat = this.litMaterial(`face:${f.hover}`, () => new THREE.MeshBasicMaterial({ color: f.hover ? HOVER_COLOR : PICKED_COLOR, transparent: true, opacity: f.hover ? 0.35 : 0.5, side: THREE.DoubleSide, depthTest: false, depthWrite: false }))
         const mesh = new THREE.Mesh(geo, mat)
         mesh.renderOrder = 4
         this.group.add(mesh)
@@ -1205,9 +1229,8 @@ export class BodyPicks {
         // rest of it: the far side's picks do not shine through.
         // The edge under the cursor is drawn over everything, as the lit
         // face and corner are: the arrow keys reach edges behind the body.
-        const mat = new LineMaterial({ color: new THREE.Color(e.hover ? HOVER_COLOR : e.chain ? CHAIN_COLOR : PICKED_COLOR).getHex(), linewidth: EDGE_LIT_PX * this.lineScale, transparent: true, opacity: 0.95, depthTest: !e.hover, depthWrite: false, worldUnits: false })
-        mat.resolution.copy(this.resolution)
-        mat.clippingPlanes = this.clipping
+        const color = new THREE.Color(e.hover ? HOVER_COLOR : e.chain ? this.chainColor : PICKED_COLOR).getHex()
+        const mat = this.litMaterial(`edge:${color}:${!e.hover}`, () => new LineMaterial({ color, linewidth: EDGE_LIT_PX * this.lineScale, transparent: true, opacity: 0.95, depthTest: !e.hover, depthWrite: false, worldUnits: false }), { px: EDGE_LIT_PX, clipped: true })
         const line = new LineSegments2(geo, mat)
         line.renderOrder = 6
         this.group.add(line)
@@ -1239,6 +1262,9 @@ export class BodyPicks {
     this.edgeMaterial = null
     this.dimmedMaterial?.dispose()
     this.dimmedMaterial = null
+    for (const l of [...this.faceLights, ...this.edgeLights, ...this.vertexLights]) l.geo.dispose()
+    for (const { mat } of this.litMaterials.values()) mat.dispose()
+    this.litMaterials.clear()
     this.ctx.partGroup.remove(this.group)
   }
 }

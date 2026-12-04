@@ -28,11 +28,16 @@ const TEXTURE_EXTENSIONS = ['mtl', ...IMAGE_EXTENSIONS, 'bmp', 'webp'] as const
 const accept = (exts: readonly string[]) => exts.map((e) => `.${e}`).join(',')
 
 /** What the scan's picker offers: a model, and a texture's files with it. */
-export const SCAN_ACCEPT = accept([...MODEL_EXTENSIONS, ...TEXTURE_EXTENSIONS])
+/** Point clouds as text: a point a line. */
+const CLOUD_EXTENSIONS = ['asc', 'xyz'] as const
+
+export const SCAN_ACCEPT = accept([...MODEL_EXTENSIONS, ...CLOUD_EXTENSIONS, ...TEXTURE_EXTENSIONS])
 export const REFERENCE_ACCEPT = accept(MODEL_EXTENSIONS)
 export const IMAGE_ACCEPT = accept(IMAGE_EXTENSIONS)
+/** What File › Import CAD offers: files brought in as CAD bodies. */
+export const CAD_IMPORT_ACCEPT = accept(['step', 'stp', 'iges', 'igs'])
 
-export const SCAN_FORMATS = 'STL, PLY, OBJ, 3MF or STEP · mm' // units-ok: the unit a scan file is read in, not the display's
+export const SCAN_FORMATS = 'STL, PLY, OBJ, 3MF, STEP, ASC or XYZ · mm' // units-ok: the unit a scan file is read in, not the display's
 export const REFERENCE_FORMATS = 'STL, PLY, OBJ, 3MF or STEP'
 export const IMAGE_FORMATS = 'PNG or JPEG'
 
@@ -40,9 +45,14 @@ export function extensionOf(fileName: string): string {
   return fileName.split('.').pop()?.toLowerCase() ?? ''
 }
 
+/** A point cloud written as text, a point a line (ASC, XYZ). */
+export function isCloudTextFile(fileName: string): boolean {
+  return (CLOUD_EXTENSIONS as readonly string[]).includes(extensionOf(fileName))
+}
+
 /** A file the scan or the reference opens: a mesh, or CAD. */
 export function isModelFile(fileName: string): boolean {
-  return (MODEL_EXTENSIONS as readonly string[]).includes(extensionOf(fileName))
+  return isCloudTextFile(fileName) || isReferenceFile(fileName)
 }
 
 /** A file that comes with a textured OBJ: its material library or an image. */
@@ -59,8 +69,14 @@ export function isStepFile(fileName: string): boolean {
   return ext === 'step' || ext === 'stp'
 }
 
+/** A file Import CAD reads as surfaces and solids (IGES). */
+export function isIgesFile(fileName: string): boolean {
+  const ext = extensionOf(fileName)
+  return ext === 'iges' || ext === 'igs'
+}
+
 export function isReferenceFile(fileName: string): boolean {
-  return isModelFile(fileName)
+  return (MODEL_EXTENSIONS as readonly string[]).includes(extensionOf(fileName))
 }
 
 export function isImageFile(fileName: string): boolean {

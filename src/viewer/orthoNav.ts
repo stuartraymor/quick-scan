@@ -683,7 +683,14 @@ export class OrthoNavigator {
     if (spaceMouseBusy()) return
     // SolidWorks/Autodesk/NX muscle memory: their schemes zoom OUT on scroll up.
     // Settings → Navigation → Reverse zoom direction turns it round again.
-    const zoomIn = (this.scheme.wheelZoomsOut !== this.reverseWheel) ? e.deltaY > 0 : e.deltaY < 0
+    // A scheme that leaves wheelZoomsOut out zooms out on scroll up as well:
+    // that has been every scheme's way since the reverse switch came in, and
+    // it stays. Before 1.3.89 the comparison was with `undefined`, which
+    // differs from both false and true, so Reverse zoom direction did nothing
+    // under the default schemes (CNC Kitchen, QUICKSURFACE …), in the 3D view
+    // and on the 2D sheets alike.
+    const zoomsOut = this.scheme.wheelZoomsOut !== false
+    const zoomIn = (zoomsOut !== this.reverseWheel) ? e.deltaY > 0 : e.deltaY < 0
     const step = 1 + 0.1 * Math.min(1, Math.max(0.1, this.wheelSensitivity))
     this.zoomAt(zoomIn ? step : 1 / step, e.clientX, e.clientY)
   }

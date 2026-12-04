@@ -140,7 +140,7 @@ function AnswerBox({ note, at }: { note: Note; at: { x: number; y: number } }) {
   }
   useMiddleClick(draft.trim() !== '', answer)
   return (
-    <div ref={cardRef} className="chipbar notecard" data-test="note-card" style={style}>
+    <div ref={cardRef} className="chipbar notecard" data-ai-theme="" data-test="note-card" style={style}>
       <div className="notecard-head">
         <Badge note={note} />
         <span>
@@ -174,7 +174,7 @@ function NoteBox({ note, at }: { note: Note; at: { x: number; y: number } }) {
   }
   useMiddleClick(draft.trim() !== '', keep)
   return (
-    <div ref={cardRef} className="chipbar notecard" data-test="note-card" style={style}>
+    <div ref={cardRef} className="chipbar notecard" data-ai-theme="" data-test="note-card" style={style}>
       <div className="notecard-head">
         <Badge note={note} />
         <span>
@@ -215,7 +215,7 @@ export function NoteList() {
   const somewhere = fileName !== null || bodies.length > 0
   const n = useNotes.getState
   return (
-    <div className="group notes" data-test="note-list">
+    <div className="group notes" data-ai-theme="" data-test="note-list">
       <div className="g-label">
         <span>
           Notes for the agent

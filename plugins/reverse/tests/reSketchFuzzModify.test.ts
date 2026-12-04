@@ -85,6 +85,13 @@ function carrierMoved(a: Piece, b: Piece): number {
   }
   return Infinity
 }
+/** Whether a point on a piece's carrier lies within the piece itself. */
+function onPiece(e: Piece, p: Vec2, eps = 1e-6): boolean {
+  if (e.kind === 'line') { const L = dist(e.a, e.b), t = dot(sub(p, e.a), unit(sub(e.b, e.a))); return t >= -eps && t <= L + eps }
+  const off = ((Math.atan2(p[1] - e.c[1], p[0] - e.c[0]) - e.start) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI)
+  return off <= e.sweep + eps / Math.max(e.r, eps) || off >= 2 * Math.PI - eps / Math.max(e.r, eps)
+}
+
 /** Crossings of two pieces' carriers. */
 function crossingsOf(a: Piece, b: Piece): Vec2[] {
   const lineCircle = (l: SketchLine, c: Vec2, r: number): Vec2[] => {
@@ -506,6 +513,8 @@ function sweepCorner(spec: CornerSpec, ch: SweepChoice): SweepOutcome {
   // A line and circle or two circles can cross twice. When the stroke
   // covers just one crossing, that is the corner the user selected.
   const painted = cross.filter(p => area.distance(p) <= 0)
+  // The crossings the two pieces really share (not past either's end).
+  const shared = cross.filter(p => onPiece(a0, p) && onPiece(b0, p))
   const P = painted.length === 1 ? painted[0] : cross[0] ?? null
   const isLL = a0.kind === 'line' && b0.kind === 'line'
   const turnDeg = isLL ? Math.acos(Math.abs(dot(unit(sub(a0.b, a0.a)), unit(sub(b0.b, b0.a))))) * 180 / Math.PI : 90
@@ -598,7 +607,12 @@ function sweepCorner(spec: CornerSpec, ch: SweepChoice): SweepOutcome {
   if (!fillet) {
     // A fan can include both intersections of two carriers. Whichever
     // corner is chosen, the two trimmed ends must meet at that same point.
-    const allowed = painted.length ? painted : P ? [P] : []
+    // With neither painted, Corner Trim cuts at a crossing the pieces share
+    // when the painted ends are its tails, else joins at the designed corner:
+    // a brushed arc fitted short of that corner can cross the line elsewhere
+    // (wf3220 before 1.3.89, a correct cut of both tails at the real crossing
+    // read as a failure; wf2003 extends to the designed corner instead).
+    const allowed = painted.length ? painted : [...(P ? [P] : []), ...shared]
     if (allowed.length && !allowed.some(p => ends(a1).some(q => dist(p, q) <= 1e-7) && ends(b1).some(q => dist(p, q) <= 1e-7))) {
       bad('a sharp join does not meet at the corner point')
     }
@@ -767,7 +781,8 @@ function chooseOp(R: Rand): OpRun | null {
       const sel = some(1 + Math.floor(R() * 3))
       const axis = pick(R, mirrorAxisChoices(s, [], sel))
       return { name: `Mirror (panel) about ${axis.label}`, ids: sel, addOnly: true, message: () => useSketchMirror.getState().message ?? errOf(), act: () => {
-        useSketchMirror.getState().start(sel)
+        useReverse.setState((st) => (st.sketchDraft ? { sketchDraft: { ...st.sketchDraft, selection: sel } } : {}))
+        useSketchMirror.getState().start()
         useSketchMirror.getState().pick(axis)
         return useSketchMirror.getState().accept()
       } }

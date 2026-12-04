@@ -21,6 +21,7 @@ import * as THREE from 'three'
 import { rampColor, scaleCaps, type Colormap, type FieldScale } from '../core/field/colormap'
 
 export interface FieldRampUniforms {
+  uExtractTolerance: { value: number }
   uFieldRamp: { value: THREE.DataTexture }
   uFieldLow: { value: number }
   uFieldHigh: { value: number }
@@ -39,6 +40,7 @@ export function fieldRampUniforms(): FieldRampUniforms {
   texture.colorSpace = THREE.NoColorSpace
   texture.needsUpdate = true
   return {
+    uExtractTolerance: { value: -1 },
     uFieldRamp: { value: texture },
     uFieldLow: { value: -1 },
     uFieldHigh: { value: 1 },
@@ -72,9 +74,11 @@ export function setFieldRamp(u: FieldRampUniforms, scale: FieldScale, map: Color
   u.uFieldReversed.value = scale.reversed ? 1 : 0
 }
 
-export const FIELD_GLSL_VERTEX = 'attribute float fieldW;\nattribute float fieldV;\nvarying float vFieldW;\nvarying float vFieldV;\n'
-export const FIELD_GLSL_VERTEX_BODY = 'vFieldW = fieldW;\nvFieldV = fieldV;'
+export const FIELD_GLSL_VERTEX = 'attribute float fieldW;\nattribute float fieldV;\nvarying float vFieldW;\nvarying float vFieldV;\nflat varying float vLastCorner;\n'
+export const FIELD_GLSL_VERTEX_BODY = 'vFieldW = fieldW;\nvFieldV = fieldV;\nvLastCorner = fieldV;'
 export const FIELD_GLSL_PREAMBLE = `uniform sampler2D uFieldRamp;
+uniform float uExtractTolerance;
+flat varying float vLastCorner;
 uniform float uFieldLow;
 uniform float uFieldHigh;
 uniform vec3 uFieldCapLow;
@@ -84,6 +88,15 @@ uniform float uFieldReversed;
 varying float vFieldW;
 varying float vFieldV;
 vec3 fieldRampColor(float v) {
+  if (uExtractTolerance >= 0.0) {
+    float d = abs(vLastCorner);
+    if (d <= uExtractTolerance) return vec3(0.0, 1.0, 0.0);
+    if (d > 5.0 * uExtractTolerance) return vec3(0.06);
+    float green = (5.0 - d / uExtractTolerance) * 0.25;
+    // The native yellow/red and cyan/blue ramps interpolate in display RGB.
+    green = green <= 0.04045 ? green / 12.92 : pow((green + 0.055) / 1.055, 2.4);
+    return vLastCorner > 0.0 ? vec3(1.0, green, 0.0) : vec3(0.0, green, 1.0);
+  }
   float span = uFieldHigh - uFieldLow;
   float t = span > 0.0 ? (v - uFieldLow) / span : 0.5;
   if (t < 0.0) return uFieldReversed > 0.5 ? uFieldCapHigh : uFieldCapLow;

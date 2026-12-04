@@ -18,9 +18,15 @@ import {
   shotPath,
   sleep,
   withSettings,
+  openThickness,
 } from './e2e-lib.mjs'
+import { existsSync } from 'node:fs'
+import { hollowBoxScan } from './e2e-fixtures.mjs'
 
-const SCAN = process.env.SCAN ?? repoFile('block-marius.stl')
+// The real block where it is at hand; otherwise a hollow box with 2 mm walls,
+// so the check runs without it.
+const REAL = repoFile('block-marius.stl')
+const SCAN = process.env.SCAN ?? (existsSync(REAL) ? REAL : hollowBoxScan())
 
 const { browser, page, consoleErrors } = await launchApp({
   width: 1600,
@@ -29,7 +35,7 @@ const { browser, page, consoleErrors } = await launchApp({
 })
 
 // ---- workspace first, then the one model it needs --------------------------
-await page.click('[data-test=workspace-thickness]')
+await openThickness(page)
 await page.waitForSelector('[data-test=start-pane]')
 await page.screenshot({ path: shotPath('thickness-empty.png') })
 
@@ -158,7 +164,7 @@ const tiles = await withSettings(page, async () => {
   await page.click('[data-test=colormap-viridis]')
   await sleep(300)
   return ids
-})
+}, { page: 'display' })
 console.log('colour maps offered:', tiles.join(', '))
 if (tiles.length !== 9 || tiles[0] !== 'colormap-jet') fail('the settings do not offer jet and the eight viridis maps')
 await sleep(400)
@@ -172,7 +178,7 @@ if (viridisRamp === jetRamp || !/rgb\(253, 231, 37\) 0%/.test(viridisRamp)) {
 const moved = Math.hypot(...viridisMean.map((v, k) => v - jetMean[k]))
 console.log(`painted mean colour: jet ${jetMean.map(Math.round)} -> viridis ${viridisMean.map(Math.round)}`)
 if (!(moved > 20)) fail('the map on the part did not change with the colour map')
-await withSettings(page, () => page.click('[data-test=colormap-jet]'))
+await withSettings(page, () => page.click('[data-test=colormap-jet]'), { page: 'display' })
 await sleep(400)
 if ((await legendRamp()) !== jetRamp) fail('switching back to jet did not restore the legend')
 

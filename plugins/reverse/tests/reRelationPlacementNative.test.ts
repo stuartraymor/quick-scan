@@ -6,8 +6,8 @@
 // precision; Parallel and Perpendicular match the native angles, with the
 // lengths kept (native shortens them by about 1 % for Parallel).
 import { beforeEach, describe, expect, it } from 'vitest'
-import type { EntityInput, SketchLine } from '../core/sketch'
-import { placeForRelation } from '../core/relationPlacement'
+import type { EntityInput, Sketch, SketchLine } from '../core/sketch'
+import { placeForRelation, resizeFreeAngle } from '../core/relationPlacement'
 import { useReverse } from '../state/reStore'
 import { XY } from './reKit'
 
@@ -71,7 +71,7 @@ describe('as QUICKSURFACE places the lines', () => {
     expect(Math.abs(deg(l1) - 21.43)).toBeLessThan(0.3)
     expect(Math.abs(deg(l2) + 68.57)).toBeLessThan(0.3)
     expect(Math.abs(Math.abs(deg(l1) - deg(l2)) - 90)).toBeLessThan(1e-6)
-    expect(len(l1)).toBeCloseTo(6.516, 2)
+    expect(len(l1)).toBeCloseTo(21.0271315587, 6)
   })
 
   it('a line already Horizontal keeps its direction for Parallel; the other turns to it', () => {
@@ -96,6 +96,20 @@ describe('as QUICKSURFACE places the lines', () => {
     s().undoSketch()
     close(lines()[0].a, [11.96067476273, 6.59965133667], 1e-12)
   })
+})
+
+it('keeps the basic_part endpoints at the native 65 degree sector solution', () => {
+  const dimension = { kind: 'angle', a: 1, b: 2, id: 3, value: 65, sector: { sa: 1, sb: -1, flip: false } } as const
+  const sketch: Sketch = { entities: [
+    { kind: 'line', id: 1, a: [226.4845428466797, 125.93770599365234], b: [216.17120361328125, 119.25569152832031] },
+    { kind: 'line', id: 2, a: [244.3233184814453, 117.26470184326172], b: [238.3147735595703, 126.62430572509766] },
+  ], constraints: [dimension], nextId: 4 }
+  expect(resizeFreeAngle(sketch, dimension, 65)).toBe(true)
+  const [first, second] = sketch.entities as SketchLine[]
+  close(first.a, [225.81618137875398, 126.95009992793301], 2e-8)
+  close(first.b, [216.8395650812069, 118.24329759403965], 2e-8)
+  close(second.a, [243.18880531528484, 116.55282877939152], 2e-8)
+  close(second.b, [239.44928672573081, 127.33617878896786], 2e-8)
 })
 
 describe('placeForRelation', () => {

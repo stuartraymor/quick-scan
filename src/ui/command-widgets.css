@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* A compact desktop dialog face, independently styled from live reference
    observations. Scoped tokens leave viewport, AI and stored theme unchanged. */
-.tool-inspector, .qs-quick, .qs-overlay, .modalback > .modal, .ribbon-menu, .re-menu, .picklist, .partmenu, .appmenu {
+.tool-inspector, .qs-quick, .qs-overlay, .modalback > .modal:not([data-ai-theme]), .ribbon-menu, .re-menu, .picklist, .partmenu, .appmenu {
   --chassis: #f0f0f0; --panel: #f0f0f0; --well: #fff; --well-deep: #e5e5e5;
   --ink: #171717; --dim: #666; --faint: #929292;
   --line: #ccc; --line-strong: #a6a6a6;
@@ -46,7 +46,7 @@
 .tool-inspector :is(.draftbox,.dro) { background: transparent; border-radius: 0; box-shadow: none; }
 .tool-inspector .draftbox { border: 0; padding: 0; }
 .tool-inspector .toolrow { gap: 5px; }
-.tool-inspector :is(.core-command-draft,.core-command-section,.core-command-dimension,.cad-command-content):empty { display: none; }
+.tool-inspector :is(.core-command-draft,.core-command-section,.core-command-dimension,.core-command-tolerance,.cad-command-content):empty { display: none; }
 .tool-inspector .featurekeys button { border-radius: 0; font-size: 11px; }
 
 /* Keep the active widget at the top, without unmounting other editors. */
@@ -54,6 +54,7 @@
 .tool-inspector .panel[data-core-command='section'] > :not(.core-command-section),
 .tool-inspector .panel[data-core-command='align'] > :not(.core-command-align),
 .tool-inspector .panel[data-core-command='dimension'] > :not(.core-command-dimension),
+.tool-inspector .panel[data-core-command='tolerance'] > :not(.core-command-tolerance),
 .tool-inspector .panel[data-cad-command='true'] > :not(.cad-command-content),
 .tool-inspector .panel:has(> .core-command-align .draftbox):not([data-core-command]) > :not(.core-command-align) { display: none; }
 .tool-inspector .panel[data-mesh-widget='loaded'] > .group:first-child { display: none; }
@@ -141,7 +142,7 @@
   --command-selected:#205f91;
   --command-selected-border:#a4d9ff;
 }
-:root[data-theme='dark'] :is(.tool-inspector,.qs-quick,.qs-overlay,.modalback > .modal,.ribbon-menu,.re-menu,.picklist,.partmenu,.appmenu) {
+:root[data-theme='dark'] :is(.tool-inspector,.qs-quick,.qs-overlay,.modalback > .modal:not([data-ai-theme]),.ribbon-menu,.re-menu,.picklist,.partmenu,.appmenu) {
   --chassis: inherit; --panel: inherit; --well: inherit; --well-deep: inherit;
   --ink: inherit; --dim: inherit; --faint: inherit; --line: inherit; --line-strong: inherit;
   --accent: inherit; --accent-d: inherit; --accent-soft: inherit; --glass: inherit; --strip: inherit;

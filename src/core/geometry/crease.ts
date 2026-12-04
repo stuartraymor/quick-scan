@@ -373,6 +373,10 @@ export interface ScanRender {
  *  asks — for a scan when it loads and whenever the setting changes, and
  *  for any other mesh shown in a scan's place. */
 export function scanRender(g: MeshGraph, crease: CreaseSetting): ScanRender {
+  if (!g.triangleCount) return {
+    positions: g.positions.slice(), indices: g.indices.slice(), normals: g.normals.slice(),
+    wireSlots: new Uint8Array(0), copyOf: new Uint32Array(0), crease: { added: 0, skipped: 'off' },
+  }
   const slotsOwn = wireSlots(g.adjOffsets, g.adjList, g.vertexCount)
   const { split, report } = creaseFor(crease.mode, g.positions, g.indices, slotsOwn, crease.angleDeg)
   return {

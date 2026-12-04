@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { enlargeVertices, shrinkVertices, wandSelect } from '../src/core/geometry/wand'
+import { buildTriangleGraph, enlargeVertices, shrinkVertices, wandGrowBoth, wandSelect } from '../src/core/geometry/wand'
+import { readFileSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
+import { createHash } from 'node:crypto'
+import { parseOBJ } from '../src/core/parsers/obj'
+import captures from './data/extract-primitives/wand-native.json'
 
 // A sheet 4 columns long and 1 wide folded 90° at column 2: the first two
 // columns lie flat, the last two stand up.
@@ -11,6 +16,22 @@ function folded() {
   return { pos: Float32Array.from(pos), idx: Uint32Array.from(idx) }
 }
 describe('magic wand', () => {
+  it.each(['strip', 'bumpy'])('reaches the QUICKSURFACE triangle IDs on the %s mesh', name => {
+    const bytes = gunzipSync(readFileSync(new URL(`./data/extract-primitives/wand-${name}.obj.gz`, import.meta.url)))
+    const mesh = parseOBJ(Uint8Array.from(bytes).buffer)
+    if (mesh.kind !== 'indexed' || !mesh.indices) throw Error('An indexed OBJ is required')
+    const graph = buildTriangleGraph(mesh.indices, mesh.positions)
+    for (const row of captures.filter(r => r.mesh === name)) {
+      const patch = wandGrowBoth(graph, row.seed, row.degrees)
+      expect(patch.triangles.length).toBe(row.triangles)
+      expect(patch.vertices.length).toBe(row.vertices)
+      expect(createHash('sha256').update(patch.triangles.join(',')).digest('hex')).toBe(row.faceHash)
+    }
+  })
+  it('selects only the clicked triangle at the native zero-degree setting', () => {
+    const { pos, idx } = folded()
+    expect(Array.from(wandSelect(idx, pos, 0, 0))).toEqual([0, 1, 2])
+  })
   it('stops at a crease sharper than the sensitivity', () => {
     const { pos, idx } = folded()
     expect([...wandSelect(idx, pos, 0, 20)].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5])

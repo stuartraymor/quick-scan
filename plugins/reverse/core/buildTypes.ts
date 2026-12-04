@@ -316,6 +316,7 @@ export interface OffScanReport {
 export interface FaceInfo {
   hash: number
   fingerprint: FaceFingerprint
+  cone?: { apex: Vec3; axis: Vec3; angle: number }
   /** For a round face read off a build, whether it goes the whole way
    *  round its axis (partialRound) — not part of the name a pick stores, so
    *  a pick taken back from a feature does not say. */
@@ -326,6 +327,7 @@ export interface FaceInfo {
 }
 
 export interface EdgeInfo {
+  pathCarrier?: number[]
   /** Quarter turns from a complete circular edge's parameter origin. */
   quadrants?: Vec3[]
   /** Analytic circle centre, read in the rebuilt body's coordinates. */
@@ -363,7 +365,7 @@ export interface BuiltBody {
   /** A sheet: a surface, a cutter, never exported on its own. */
   surface: boolean
   /** Every face and edge with its fingerprint, for the viewport's picks. */
-  topology: { faces: FaceInfo[]; edges: EdgeInfo[] }
+  topology: { faces: FaceInfo[]; edges: EdgeInfo[]; rawEdgeCount?: number }
   /** The name a body came with from a STEP file, where the file gave it
    *  one — see Look. */
   label?: string
@@ -411,6 +413,14 @@ export interface Body {
   origins: Map<number, number>
   /** A sheet rather than a solid. */
   surface?: boolean
+  /** Disconnected sheets kept under one Trim or Sew history item. */
+  groupedSheets?: boolean
+  /** Keep the editable cylindrical bands whole and divide a copy on STEP export. */
+  splitCylindersOnExport?: boolean
+  /** Unshifted period coordinates for STEP. The editable union may use a real
+   *  rim junction as its parameter origin to avoid splitting a circular edge. */
+  originalBooleanPeriod?: { forShape: Shape; brep: Uint8Array }
+  exportImportedPeriods?: boolean
   /** A freeform surface's fit, which made the sheet: what a split carries
    *  it on from, past its edge, when it stops short of the body it cuts. */
   fit?: SurfaceFitResult

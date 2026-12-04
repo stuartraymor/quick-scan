@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
- * The target coordinate frame, made visible while an alignment is being set
- * up: the three coordinate planes as translucent quads sized to the part,
- * with the global axes drawn as arrows out of the origin between them.
+ * The coordinate frame made visible: the three reference planes as
+ * translucent quads sized to the part, and the global axes drawn as arrows
+ * out of the origin between them.
  *
- * It answers the question the alignment editor's controls keep referring to —
- * *where* is the floor the part will stand on, *which way* is +X — by putting
- * those things on the stage instead of leaving them to be imagined. The stage
- * sits in world coordinates and never moves: the part swings onto it as the
- * datums fill in.
+ * The two are shown apart. The axes are an alignment's preview — *which way*
+ * is +X — and stand while the alignment editor is open. The planes are the
+ * operator's: each is drawn when its eye in the Objects tree is open and at no
+ * other time, so a plane put away stays away whatever tool is opened, and the
+ * primitives behind it stay in sight. Nothing here takes a click: the stage is
+ * never offered to a raycast, shown or hidden.
+ *
+ * The stage sits in world coordinates, or at a pose while an alignment is
+ * previewed by its new frame standing on the part.
  */
 import * as THREE from 'three'
 import type { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
@@ -17,6 +21,11 @@ import { pinLabel } from './overlays'
 /** Axis colours, matching the corner gizmo: X red, Y green, Z blue. Each
  *  coordinate plane wears the colour of the axis it zeroes. */
 const AXIS_COLORS = [0xe5534b, 0x2e7d46, 0x1877c0] as const
+
+/** Which planes are drawn, by the axis each one zeroes: YZ, XZ, XY. */
+export type StagePlanes = readonly [yz: boolean, xz: boolean, xy: boolean]
+
+const NO_PLANES: StagePlanes = [false, false, false]
 
 /** A small labelled chip in the 3D view, titled in its axis's colour — the
  *  same pin the measured results wear, so the tint follows the chassis the
@@ -27,17 +36,31 @@ function stageLabel(text: string, color: number): CSS2DObject {
 
 export class DatumStage {
   private group: THREE.Group | null = null
+  private axes: THREE.Group | null = null
+  private sheets: THREE.Group[] = []
   private cleanup: (() => void)[] = []
   private radius = 0
+  private axesShown = false
+  private planesShown: StagePlanes = NO_PLANES
   /** Where the stage stands, column-major: on the part, in place of the
    *  part being moved onto it. Null is the world origin. */
   private pose: number[] | null = null
 
   constructor(private scene: THREE.Scene) {}
 
-  /** Whether the stage is on, and at what size. */
+  /** Whether anything of the stage is drawn. */
   active(): boolean {
     return this.group !== null
+  }
+
+  /** Whether the origin axes — an alignment's preview — are drawn. */
+  axesOn(): boolean {
+    return this.axesShown
+  }
+
+  /** The planes drawn, by the axis each zeroes. */
+  planesOn(): StagePlanes {
+    return this.planesShown
   }
 
   /** Half the side length of the stage quads — what a camera framing the
@@ -46,13 +69,26 @@ export class DatumStage {
     return this.radius * 1.3
   }
 
-  /** Show the stage sized to a part of the given radius, or take it down. */
-  set(radius: number | null): void {
-    if (radius !== null && this.group !== null && Math.abs(radius - this.radius) < 1e-9) return
+  /** What of the stage is drawn, sized to a part of the given radius: the
+   *  origin axes, and each plane by its own eye. With none of them, or no
+   *  part to size it to, the stage is taken down. */
+  show(radius: number, axes: boolean, planes: StagePlanes): void {
+    const wanted = radius > 0 && (axes || planes.some(Boolean))
+    this.axesShown = wanted && axes
+    this.planesShown = wanted ? [planes[0], planes[1], planes[2]] : NO_PLANES
+    if (!wanted) {
+      this.tearDown()
+      return
+    }
+    if (this.group === null || Math.abs(radius - this.radius) > 1e-9) this.build(radius)
+    this.applyShown()
+  }
+
+  private build(radius: number): void {
     this.tearDown()
-    if (radius === null) return
     this.radius = radius
     const group = new THREE.Group()
+    group.name = 'datum-stage'
     this.group = group
 
     const half = this.extent()
@@ -77,8 +113,11 @@ export class DatumStage {
       [half * 0.82, 0, half * 0.82],
       [half * 0.82, -half * 0.82, 0],
     ]
+    this.sheets = []
     for (let axis = 0; axis < 3; axis++) {
       const color = AXIS_COLORS[axis]
+      const plane = new THREE.Group()
+      plane.name = `reference-plane-${['yz', 'xz', 'xy'][axis]}`
       const fill = new THREE.MeshBasicMaterial({
         color,
         transparent: true,
@@ -93,12 +132,12 @@ export class DatumStage {
       })
       const sheet = new THREE.Mesh(quad, fill)
       sheet.rotation.copy(facings[axis][0])
-      group.add(sheet)
+      plane.add(sheet)
 
       const stroke = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.45 })
       const border = new THREE.LineSegments(quadEdges, stroke)
       border.rotation.copy(facings[axis][0])
-      group.add(border)
+      plane.add(border)
       this.cleanup.push(() => {
         fill.dispose()
         stroke.dispose()
@@ -106,12 +145,19 @@ export class DatumStage {
 
       const label = stageLabel(facings[axis][1], color)
       label.position.set(...labelAt[axis])
-      group.add(label)
+      plane.add(label)
       this.cleanup.push(() => label.element.remove())
+      // The stage is looked through, never clicked: it is not there to a ray.
+      plane.traverse((part) => { part.raycast = () => {} })
+      group.add(plane)
+      this.sheets.push(plane)
     }
 
     // The three positive axes as arrows out of the origin, so "+X" in the
     // panel is a thing on screen rather than a convention to know.
+    const axes = new THREE.Group()
+    axes.name = 'datum-axes'
+    this.axes = axes
     const shaftLen = half * 0.62
     const shaft = new THREE.CylinderGeometry(half * 0.006, half * 0.006, shaftLen, 10)
     shaft.translate(0, shaftLen / 2, 0)
@@ -136,16 +182,26 @@ export class DatumStage {
       for (const geo of [shaft, head]) {
         const part = new THREE.Mesh(geo, mat)
         part.quaternion.copy(q)
-        group.add(part)
+        axes.add(part)
       }
       const label = stageLabel(names[axis], color)
       label.position.copy(dirs[axis]).multiplyScalar(shaftLen + half * 0.1)
-      group.add(label)
+      axes.add(label)
       this.cleanup.push(() => label.element.remove())
     }
+    axes.traverse((part) => { part.raycast = () => {} })
+    group.add(axes)
 
     this.applyPose()
     this.scene.add(group)
+  }
+
+  /** Each part's own eye. A hidden part's labels go with it: the label
+   *  renderer takes an invisible object's chips, and its children's, off
+   *  the page. */
+  private applyShown(): void {
+    if (this.axes) this.axes.visible = this.axesShown
+    this.sheets.forEach((sheet, axis) => { sheet.visible = this.planesShown[axis] })
   }
 
   /** Stand the stage at a pose — the new coordinate system drawn on the part
@@ -169,6 +225,8 @@ export class DatumStage {
     this.cleanup = []
     this.scene.remove(this.group)
     this.group = null
+    this.axes = null
+    this.sheets = []
   }
 
   dispose(): void {

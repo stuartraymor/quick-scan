@@ -61,9 +61,12 @@ export interface RawFace {
    *  round its axis — a boss's or a bore's wall does, a fillet's quarter
    *  turn does not. */
   fullTurn?: boolean
+  cone?: { apex: Vec3; axis: Vec3; angle: number }
 }
 
 export interface RawEdge {
+  /** Parametric data for Construct, separate from display tessellation. */
+  pathCarrier?: number[]
   quadrants?: Vec3[]
   center?: Vec3
   hash: number
@@ -106,6 +109,9 @@ export interface KernelBounds {
  *  Node and the tests load it. */
 export type WasmSource = string | URL | ArrayBuffer | Uint8Array | undefined
 
+/** The application protocol a STEP file is written under. */
+export type StepSchema = 'AP203' | 'AP214' | 'AP242'
+
 /** How a body is written into a STEP file: under its name, in its colour
  *  (#rrggbb). */
 export interface StepLabel {
@@ -113,10 +119,18 @@ export interface StepLabel {
   color?: string
 }
 
+/** Geometry that is no body of the build, written with the bodies: a STEP
+ *  file of its own, and the name and colour its parts go out under
+ *  (Export Model's fitted primitives). */
+export interface StepExtra extends StepLabel {
+  step: string
+}
+
 /** A part of a STEP file as readStepParts hands it over: its shape — the
  *  caller's to release — and the name the file gives it, where it gives
  *  one. */
 export interface StepPart {
+  exportImportedPeriods?: boolean
   shape: Shape
   name?: string
 }

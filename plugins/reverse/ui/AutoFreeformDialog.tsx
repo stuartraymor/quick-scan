@@ -211,7 +211,10 @@ export function AutoFreeformDialog({ onClose }: { onClose: () => void }) {
       if (version === undefined || version !== commandHost().session.clientRef.current?.scanVersion) throw new Error('The scan changed. Preview again before continuing.')
       const scene = session.sceneRef.current
       if (!scene) throw new Error('The viewport is unavailable.')
-      reSceneOf(scene).setBodyPreview(made.surface, '#56b8a2', { edgeSegments: made.surface.edgeSegments })
+      // Scaled with the fitted cage: the wire needs clearance over its curved
+      // patch even where the scan crosses the skin.
+      const cageLineLift = made.edge * 0.06
+      reSceneOf(scene).setBodyPreview(made.surface, '#28a995', { scanStipple: true, cageLineLift, edgeSegments: made.surface.edgeSegments })
       setDisplaySurface(made.surface)
       previewVersion.current = version
       previewCage.current = writeQuadObj(made.cage, 'Auto Freeform preview')
@@ -251,7 +254,7 @@ export function AutoFreeformDialog({ onClose }: { onClose: () => void }) {
   }
   const picking = feature && drawGuides && !working
   const hidden = feature ? undefined : ({ visibility: 'hidden' } as const)
-  return <div ref={backdrop} className="modalback" style={{ background: 'transparent', alignItems: 'flex-start', justifyContent: 'flex-start', paddingTop: 'min(176px, 20vh)', paddingLeft: 'min(244px, max(12px, calc(100vw - 350px)))', cursor: picking ? 'crosshair' : undefined }} data-test="auto-freeform-dialog"
+  return <div ref={backdrop} className="modalback tool-backdrop" style={{ background: 'transparent', alignItems: 'flex-start', justifyContent: 'flex-start', paddingTop: 'min(176px, 20vh)', paddingLeft: 'min(244px, max(12px, calc(100vw - 350px)))', cursor: picking ? 'crosshair' : undefined }} data-test="auto-freeform-dialog"
     onPointerDown={e => {
       if (!picking || e.target !== e.currentTarget || e.button !== 0) return
       e.preventDefault()

@@ -55,6 +55,13 @@ import { isClosed, nearestOnSpline, splineAt, splineCurve, splineDirAt, splineEn
 const HARD_WEIGHT = 1e4
 /** The stay-put weight of free geometry, against soft data of weight 1/σ. */
 const FREE_WEIGHT = 1e-1
+/** The stay-put weight while a drag is in the hand: still a hundredth of
+ *  the hand's pull, so the dragged point lags it by a ten-thousandth of
+ *  what it fights — but strong enough that the solve slides the pieces
+ *  round their relations to the least move within a frame. At FREE_WEIGHT
+ *  a dimensioned line's free end crawled round its length, sixty
+ *  iterations leaving it millimetres short of where SOLIDWORKS puts it. */
+const DRAG_REST_WEIGHT = 1
 /** How much more a round piece's radius stays put than its centre where a
  *  gap or a span is measured on its rim. */
 const RIM_KEEP = 300
@@ -66,6 +73,124 @@ const RIM_KEEP = 300
  *  a long drag takes past the tolerance below: so a pulled solve ends with
  *  the pull let go and the relations closed exactly from where it got to. */
 const PULL_WEIGHT = 1e2
+/** While a drag is in the hand, how much more a round piece the hand is not
+ *  on keeps its radius, and its centre, than its ends' angles. SOLIDWORKS
+ *  (2026, observed 2026-12-01): a line tangent at an arc's end, dragged by
+ *  its far end, slides the joint round the arc, which keeps its centre and
+ *  radius; a line tangent to a free circle, turned, carries the circle along
+ *  whole, its radius unchanged. Radius before centre, centre before angles. */
+const DRAG_RADIUS_KEEP = 100
+const DRAG_CENTRE_KEEP = 30
+/** While a drag is in the hand, how much more a line not held by an end
+ *  keeps its direction than its ends their places. */
+const DRAG_DIRECTION_KEEP = 100
+/** How far (mm) past the least-squares answer a ring's answer may leave
+ *  the dragged point, and leave a relation open, and still be taken; and a
+ *  drag step's brief solve (iterations) of each ring. */
+const RING_REACH = 1e-2
+const RING_CLOSE = 1e-4
+const RING_QUICK_ITERATIONS = 8
+/** The other stay-put terms' weight in that pass: barely there, only to keep
+ *  a direction nothing else decides (where along its curve a spline's point
+ *  sits) from wandering. */
+const SPARSE_REST_WEIGHT = 1e-3
+/** What a round piece's radius changing costs, against its points moving. */
+const SPARSE_RADIUS = 1
+/** How much more a carried round piece's centre and radius stay than its
+ *  ends in that pass. */
+const SPARSE_ARC_KEEP = 3
+/** A held piece's points' scale in that pass, the freed pieces' at 1 and a
+ *  freed radius at the trade below. */
+const SPARSE_HOLD = 1e3
+const SPARSE_RADIUS_TRADE = Math.SQRT1_2
+/** A line dragged by one end turns about its other end: that end holds
+ *  against the hand (above its pull, under the relations), and a line
+ *  joined there swings whole about it, keeping its length. */
+const PIVOT_HOLD_WEIGHT = 1e3
+const PIVOT_LENGTH_KEEP = 10
+// How much farther than with every piece free the ends of a line dragged by
+// its body may go before the next ring of pieces is freed to share the move.
+const BODY_SPREAD = 1.5
+// The weight of a body-dragged line's ends against the pieces freed round
+// them, under the rings.
+const BODY_END_KEEP = 10
+// Rounds of closing the gap the ends' weight leaves to the hand.
+const BODY_CLOSE_ROUNDS = 4
+
+/** The pieces a relation ties together. */
+function piecesOf(c: Constraint): number[] {
+  const of = (q: unknown): number[] => (q && typeof q === 'object' && 'entity' in q ? [(q as Anchor).entity] : q && typeof q === 'object' && 'line' in q ? [(q as { line: number }).line] : q && typeof q === 'object' && 'curve' in q ? [(q as { curve: number }).curve] : [])
+  switch (c.kind) {
+    case 'coincident':
+      return [c.p.entity, c.q.entity]
+    case 'parallel': case 'perpendicular': case 'tangent': case 'concentric': case 'equal': case 'angle':
+      return [c.a, c.b]
+    case 'pointOn':
+      return [c.p.entity, ...of(c.on)]
+    case 'collinear':
+      return [c.line, ...of(c.on)]
+    case 'symmetric':
+      return [c.p.entity, c.q.entity, ...(typeof c.about === 'object' ? of(c.about) : [])]
+    case 'distance':
+      return [c.p.entity, ...of(c.q)]
+    default:
+      return []
+  }
+}
+
+/** A piece's points (a line's ends; an arc's centre, ends and radius; a
+ *  circle's centre and radius; a spline's fit points) as they stood, one
+ *  group each: the drag's fewest-points pass weighs each group by how far it
+ *  moved. */
+function pointStay(e: SketchEntity, at: number, init: Float64Array, keep = 1): Block {
+  const n = init.length
+  const read = (xs: ArrayLike<number>, o: number): number[] => {
+    switch (e.kind) {
+      case 'arc': {
+        const [cx, cy, r, a0, sw] = [xs[o], xs[o + 1], xs[o + 2], xs[o + 3], xs[o + 4]]
+        return [cx * keep, cy * keep, cx + r * Math.cos(a0), cy + r * Math.sin(a0), cx + r * Math.cos(a0 + sw), cy + r * Math.sin(a0 + sw), r * SPARSE_RADIUS * keep]
+      }
+      case 'circle':
+        return [xs[o] * keep, xs[o + 1] * keep, xs[o + 2] * SPARSE_RADIUS * keep]
+      default:
+        return Array.from({ length: n }, (_, i) => xs[o + i])
+    }
+  }
+  const was = read(init, 0)
+  const pairs = e.kind === 'arc' ? 3 : e.kind === 'circle' ? 1 : e.kind === 'spline' ? e.pts.length : n / 2
+  const groups = was.map((_, i) => (i < 2 * pairs ? (i % 2 === 0 ? [i, i + 1] : []) : [i])).filter((g) => g.length > 0)
+  const scale = new Float64Array(was.length).fill(1)
+  return {
+    params: Array.from({ length: n }, (_, i) => at + i),
+    weight: 1,
+    stay: true,
+    sparse: { scale, groups, radius: e.kind === 'arc' ? 6 : e.kind === 'circle' ? 2 : -1, entity: e.id },
+    eval: (xs) => read(xs, at).map((v, i) => (v - was[i]) * scale[i]),
+  }
+}
+/** Whether a piece lies on a closed profile: its two ends joined to each
+ *  other through other pieces. */
+function onLoop(sketch: Sketch, id: number): boolean {
+  const links = new Map<number, Set<number>>()
+  const fromA = new Set<number>(), fromB = new Set<number>()
+  for (const c of sketch.constraints) {
+    if (c.kind !== 'coincident' || c.p.entity === c.q.entity) continue
+    for (const [m, o] of [[c.p, c.q], [c.q, c.p]] as const) {
+      if (m.entity === id) { if (m.at === 'a') fromA.add(o.entity); else if (m.at === 'b') fromB.add(o.entity) }
+      else if (o.entity !== id) {
+        if (!links.has(m.entity)) links.set(m.entity, new Set())
+        links.get(m.entity)!.add(o.entity)
+      }
+    }
+  }
+  const seen = new Set(fromA), queue = [...fromA]
+  while (queue.length > 0) {
+    const n = queue.pop()!
+    if (fromB.has(n)) return true
+    for (const q of links.get(n) ?? []) if (!seen.has(q)) { seen.add(q); queue.push(q) }
+  }
+  return false
+}
 /** The iterations the let-go pass is allowed: it starts within microns of
  *  its answer, and one or two steps are all it takes. */
 const RELEASE_ITERATIONS = 6
@@ -95,6 +220,16 @@ const REFIT_ROUNDS = 24
 export interface Pull {
   anchor: Anchor
   to: Vec2
+  /** Pulled along this unit direction only: the anchor may slip across it.
+   *  A line taken by its body is pulled square to itself, so it passes
+   *  through the hand while its ends slide where its neighbours let them
+   *  (QUICKSURFACE 8.0.128, observed 2026-12-01). */
+  only?: Vec2
+  /** The anchor (a round piece's centre) held this far from `to`: the rim,
+   *  not the centre, goes through the hand. An arc whose radius a dimension
+   *  drives, dragged by its body, moves whole until its rim passes through
+   *  the hand (QUICKSURFACE 8.0.128, observed 2026-12-01). */
+  rim?: number
 }
 
 export interface SolveOptions {
@@ -104,6 +239,14 @@ export interface SolveOptions {
   /** Points being dragged, pulled to the cursor while everything else
    *  follows the constraints. */
   pull?: readonly Pull[]
+  /** Where each piece is to stay, by id, in place of where the solve
+   *  starts: the sketch as it stood when a drag began. Every step of a drag
+   *  is then the least move from there to the hand, wherever the hand went
+   *  on the way — SOLIDWORKS's drag does not depend on the path (observed
+   *  2026-12-01: a dimensioned line's end taken up and round and back ends
+   *  where a straight drag to the same spot ends). The solve still starts
+   *  from where the last step left the sketch. */
+  rest?: readonly SketchEntity[]
   /** A step of a drag: a few iterations from where the sketch stands and
    *  a looser stop, so a frame is not held up — the full solve follows
    *  when the hand lets go. */
@@ -147,6 +290,19 @@ interface Block {
   /** The constraint this block stands for, for the report; absent for soft
    *  data and stay-put terms. */
   constraintId?: number
+  /** A stay-put term: where a piece wishes to stay. */
+  stay?: boolean
+  /** A stay-put term that keeps its weight when the hand's pull is let
+   *  through (a line's direction while another piece is dragged). */
+  kept?: boolean
+  /** A line's direction kept in a line-body drag: a ring is taken only
+   *  where these hold too (QUICKSURFACE turns none of the lines joined to
+   *  the one in the hand). */
+  heading?: boolean
+  /** A stay-put term's per-point scales, reset round by round so that the
+   *  points that hardly moved hold still and the few that must move take the
+   *  drag (`groups`: each point's or value's components). */
+  sparse?: { scale: Float64Array; groups: number[][]; radius: number; entity: number }
   /** A bound rather than an equation (a pointOn held within its piece):
    *  met or not, as any relation, but no row of the constraint Jacobian. */
   bound?: boolean
@@ -379,18 +535,178 @@ function solveHeld(sketch: Sketch, options: SolveOptions, inspectOnly = false): 
   // Where each stay-put term wants its piece: where the solve started, or,
   // for the let-go pass, where the pulled solve left it.
   const rests: { at: number; init: Float64Array }[] = []
+  // A line dragged by its body, as it began: its ends move as little as the
+  // hand lets them (QUICKSURFACE 8.0.128, observed 2026-12-01).
+  const bodyEnds: { at: number; init: Float64Array }[] = []
+  // Under the hand, each piece's points as they stood: where the pass that
+  // settles a drag on the fewest points wants them (see below).
+  const pointStays: Block[] = []
   // A round piece measured on its rim by a gap or a span keeps its size
   // while the number is set: its centre moves, as a hand expects, and its
   // radius gives only where nothing else can.
+  // A manually placed axis relation supersedes the transverse fit. Keep
+  // the original samples for Analyze, refit, and removal of the relation.
+  const placedAxisLines = new Set(sketch.constraints.flatMap(c =>
+    (c.kind === 'horizontal' || c.kind === 'vertical') && !c.inferred ? [c.entity] : []))
   const rimSized = new Set(
     sketch.constraints.flatMap((c) => (c.kind === 'distance' && c.edge ? [c.p, ...('entity' in c.q ? [c.q] : [])].filter((a) => a.at === 'center').map((a) => a.entity) : [])),
   )
+  const restOf = options.rest ? new Map(options.rest.map((e) => [e.id, e])) : null
+  // A drag in the hand, not a relation or a value put down with a point held:
+  // the drag rules below were seen in SOLIDWORKS under the hand, and only there.
+  const dragging = Boolean(options.rest && options.pull?.length)
+  // The round pieces the hand is on: they give as their pulls say, not as a
+  // piece the drag only carries along.
+  const inHand = new Set((options.pull ?? []).map((p) => p.anchor.entity))
+  // The pieces held by an end, not by their middle: a line held so turns.
+  // A line taken by its body (pulled square to itself) is the one drag in
+  // which lines keep their directions (those joined to its ends; see
+  // besideHand). A point dragged lets the lines round it turn, and
+  // a partner it carries moves the least it can (QUICKSURFACE 8.0.128,
+  // observed 2026-12-01: a corner tied by a horizontal distance carries its
+  // partner straight across, not along the partner's other side).
+  const bodyDrag = (options.pull ?? []).some((p) => p.only)
+  // The lines joined at an end to the line in the hand: they keep their
+  // directions and its ends slide along them. Lines further off turn as
+  // they must (QUICKSURFACE: the side beyond a fillet turns about its far
+  // corner to stay tangent).
+  const bodyLines = new Set((options.pull ?? []).filter((p) => p.only).map((p) => p.anchor.entity))
+  const besideHand = new Set(sketch.constraints.flatMap((c) => c.kind === 'coincident' && c.p.entity !== c.q.entity && (bodyLines.has(c.p.entity) || bodyLines.has(c.q.entity)) ? [bodyLines.has(c.p.entity) ? c.q.entity : c.p.entity] : []))
+  const endHeld = new Set((options.pull ?? []).filter((p) => p.anchor.at !== 'center' && !p.only).map((p) => p.anchor.entity))
+  // A line dragged by one end turns about its other end, which holds even
+  // where the hand then cannot be met (QUICKSURFACE 8.0.128, observed
+  // 2026-12-01: an L's far end dragged, the square corner stays and the
+  // other leg swings about it, keeping its length; an L's corner dragged,
+  // both far ends stay and the corner goes only as near the hand as the
+  // square lets it; a Horizontal line's end dragged up, it slides along
+  // and does not rise). Not an end measured from the dragged one (a
+  // dimension carries it) nor one on a round piece (it slides round).
+  const pivots = new Map<number, number[]>()
+  // A line whose direction is set (Horizontal or Vertical, or Parallel or
+  // Perpendicular to one so set) cannot turn: dragged by an end, it slides
+  // whole (QUICKSURFACE: a Horizontal line's end dragged up, the line rises,
+  // its other end keeping its x).
+  const setDirection = new Set(sketch.constraints.flatMap((c) => (c.kind === 'horizontal' || c.kind === 'vertical' ? [c.entity] : [])))
+  for (let grew = true; grew;) {
+    grew = false
+    for (const c of sketch.constraints) {
+      if (c.kind !== 'parallel' && c.kind !== 'perpendicular') continue
+      for (const [p, q] of [[c.a, c.b], [c.b, c.a]]) if (setDirection.has(p) && !setDirection.has(q)) { setDirection.add(q); grew = true }
+    }
+  }
+  const roundHeld = new Set<number>()
+  const inHandIds = new Set((options.pull ?? []).map((p) => p.anchor.entity))
+  for (const p of options.pull ?? []) {
+    if (p.only || (p.anchor.at !== 'a' && p.anchor.at !== 'b')) continue
+    const e = sketch.entities.find((q) => q.id === p.anchor.entity)
+    if (e?.kind !== 'line') continue
+    const other = p.anchor.at === 'a' ? 'b' : 'a'
+    if ((options.pull ?? []).some((q) => q.anchor.entity === e.id && q.anchor.at === other)) continue
+    // An end on a round piece slides round it instead, and the round piece
+    // holds its centre and radius (QUICKSURFACE: a fillet's joint goes
+    // round it; a Horizontal line tangent to it cannot leave it).
+    const rounds = sketch.constraints.flatMap((c) => {
+      if (c.kind === 'coincident') {
+        const theirs = c.p.entity === e.id && c.p.at === other ? c.q : c.q.entity === e.id && c.q.at === other ? c.p : null
+        const k = theirs && sketch.entities.find((q) => q.id === theirs.entity)?.kind
+        return theirs && (k === 'arc' || k === 'circle') ? [theirs.entity] : []
+      }
+      return c.kind === 'pointOn' && c.p.entity === e.id && c.p.at === other && 'curve' in c.on ? [c.on.curve] : []
+    })
+    if (rounds.length > 0) {
+      for (const id of rounds) if (!inHandIds.has(id)) roundHeld.add(id)
+      continue
+    }
+    if (setDirection.has(e.id)) continue
+    // A dimension across a closed profile carries the far end with the
+    // dragged one; on an open chain or a lone line the far end holds and the
+    // dimension stops the hand instead (QUICKSURFACE: a hexagon's top
+    // corners tied by a horizontal distance, one dragged, the other follows
+    // across; the same on an L or a lone line, the far end stays).
+    // A length (a span along the line) lets the far end follow the hand in
+    // straight, the line keeping its length (QUICKSURFACE, as SOLIDWORKS).
+    const spans = (c: Sketch['constraints'][number]) => c.kind === 'distance' && 'entity' in c.q && [c.p, c.q].every((a) => 'at' in a && a.entity === e.id)
+    if (sketch.constraints.some((c) => (c.kind === 'length' && c.entity === e.id) || (spans(c) && c.kind === 'distance' && !c.axis))) continue
+    if (sketch.constraints.some(spans) && onLoop(sketch, e.id)) continue
+    pivots.set(e.id, other === 'a' ? [0, 1] : [2, 3])
+  }
+  // The pivots' points, and the lines joined there that the drag swings.
+  const pivotPoints = new Set([...pivots].map(([id, idx]) => `${id}:${idx[0] === 0 ? 'a' : 'b'}`))
+  const swung = new Set(sketch.constraints.flatMap((c) => {
+    if (c.kind !== 'coincident') return []
+    if (pivotPoints.has(`${c.p.entity}:${c.p.at}`)) return [c.q.entity]
+    if (pivotPoints.has(`${c.q.entity}:${c.q.at}`)) return [c.p.entity]
+    return []
+  }))
+  // And a round piece made equal to one in the hand, through any chain of
+  // Equals, takes its size from the hand too: it keeps its centre, not its
+  // radius (two circles made equal, one rim dragged, both grow).
+  const sizedByHand = new Set(inHand)
+  // A line whose direction a relation ties to one the hand turns (by an end)
+  // turns with it: Parallel, Perpendicular or an angle, through any chain
+  // (SOLIDWORKS A3, recorded 2026-11-30: the partner turns, keeping its far
+  // end). Every other line keeps its direction while the drag goes on.
+  const turnedByHand = new Set(endHeld)
+  for (let grew = true; grew;) {
+    grew = false
+    for (const c of sketch.constraints) {
+      if (c.kind !== 'parallel') continue
+      for (const [p, q] of [[c.a, c.b], [c.b, c.a]]) if (turnedByHand.has(p) && !turnedByHand.has(q)) { turnedByHand.add(q); grew = true }
+    }
+  }
+  for (let grew = true; grew;) {
+    grew = false
+    for (const c of sketch.constraints) {
+      if (c.kind !== 'equal') continue
+      for (const [p, q] of [[c.a, c.b], [c.b, c.a]]) if (sizedByHand.has(p) && !sizedByHand.has(q)) { sizedByHand.add(q); grew = true }
+    }
+  }
+  // How many relations away from the hand each piece is: a drag frees the
+  // pieces ring by ring outward from the hand, until it can be met.
+  const ringOf = new Map<number, number>()
+  const aboutLines = new Set(sketch.constraints.flatMap((c) => (c.kind === 'symmetric' && typeof c.about === 'object' && 'line' in c.about ? [c.about.line] : [])))
+  if (dragging) {
+    const links = new Map<number, Set<number>>()
+    const link = (p: number, q: number) => { if (!links.has(p)) links.set(p, new Set()); links.get(p)!.add(q) }
+    // Symmetric about a sketch line: the pair is one ring apart, but the
+    // line is freed from the pair only after every other piece the drag can
+    // reach — a mirrored original dragged takes its image along while the
+    // mirror line stays put, unless the image alone cannot follow (1.3.86).
+    // The line in the hand frees the pair at once.
+    const mirrorLines: { pair: [number, number]; line: number }[] = []
+    for (const c of sketch.constraints) {
+      if (c.kind === 'symmetric' && typeof c.about === 'object' && 'line' in c.about) {
+        const line = c.about.line
+        link(c.p.entity, c.q.entity); link(c.q.entity, c.p.entity)
+        link(line, c.p.entity); link(line, c.q.entity)
+        mirrorLines.push({ pair: [c.p.entity, c.q.entity], line })
+        continue
+      }
+      const ids = piecesOf(c)
+      for (const p of ids) for (const q of ids) if (p !== q) link(p, q)
+    }
+    // A line turned with the one in the hand is in the hand too.
+    let front = [...new Set([...inHand, ...turnedByHand])]
+    for (const id of front) ringOf.set(id, 0)
+    for (let k = 1; front.length > 0; k++) {
+      const next: number[] = []
+      for (const id of front) for (const q of links.get(id) ?? []) if (!ringOf.has(q)) { ringOf.set(q, k); next.push(q) }
+      if (!next.length) for (const m of mirrorLines) if (!ringOf.has(m.line) && m.pair.some((id) => ringOf.has(id))) { ringOf.set(m.line, k); next.push(m.line) }
+      front = next
+    }
+  }
   for (const e of sketch.entities) {
     const s = slots.get(e.id)!
     if (e.fixed) continue
     const at = s.offset
-    const init = Float64Array.from(x0.slice(at, at + s.count))
+    const restE = restOf?.get(e.id)
+    const restP = restE && restE.kind === e.kind ? paramsOf(restE) : null
+    const init = Float64Array.from(restP && restP.length === s.count ? restP : x0.slice(at, at + s.count))
+    // An arc's start where it stood is wanted the same way round as now.
+    if (e.kind === 'arc' && restP) init[3] += 2 * Math.PI * Math.round((x0[at + 3] - init[3]) / (2 * Math.PI))
     rests.push({ at, init })
+    if (dragging && bodyLines.has(e.id) && e.kind === 'line') bodyEnds.push({ at, init: Float64Array.from(init) })
+    const carried = dragging && (e.kind === 'arc' || e.kind === 'circle') && !inHand.has(e.id)
     // A spline's end directions read as the chord they swing.
     const unit = Array.from(init, (_, i) =>
       e.kind === 'arc' && i >= 3
@@ -399,20 +715,82 @@ function solveHeld(sketch: Sketch, options: SolveOptions, inspectOnly = false): 
           ? Math.max(meanChord(e), 1e-3)
           : i === 2 && (e.kind === 'arc' || e.kind === 'circle') && rimSized.has(e.id)
             ? RIM_KEEP
-            : 1,
+            : carried && i === 2 && !sizedByHand.has(e.id)
+              ? DRAG_RADIUS_KEEP
+              : carried && i < 2
+                ? DRAG_CENTRE_KEEP
+                : 1,
     )
+    if (dragging) pointStays.push(pointStay(e, at, init, carried && !sizedByHand.has(e.id) ? SPARSE_ARC_KEEP : 1))
+    if (dragging && e.kind === 'line' && swung.has(e.id) && !inHand.has(e.id)) {
+      const len0 = Math.hypot(init[2] - init[0], init[3] - init[1])
+      blocks.push({ params: range(s), weight: DRAG_REST_WEIGHT, stay: true, kept: true, eval: (xs) => [(Math.hypot(xs[at + 2] - xs[at], xs[at + 3] - xs[at + 1]) - len0) * PIVOT_LENGTH_KEEP] })
+    }
+    if (dragging && roundHeld.has(e.id) && (e.kind === 'arc' || e.kind === 'circle')) {
+      const c0 = [init[0], init[1], init[2]]
+      blocks.push({ params: [at, at + 1, at + 2], weight: PIVOT_HOLD_WEIGHT, stay: true, kept: true, eval: (xs) => [xs[at] - c0[0], xs[at + 1] - c0[1], xs[at + 2] - c0[2]] })
+    }
+    // A mirror line not in the hand holds its place as a pivot does: its
+    // images follow their originals about it; a far image would otherwise
+    // swing on the least turn of a short line (1.3.86).
+    if (dragging && e.kind === 'line' && aboutLines.has(e.id) && !inHand.has(e.id)) {
+      const ends = Float64Array.from(init)
+      blocks.push({ params: range(s), weight: PIVOT_HOLD_WEIGHT, stay: true, kept: true, eval: (xs) => [xs[at] - ends[0], xs[at + 1] - ends[1], xs[at + 2] - ends[2], xs[at + 3] - ends[3]] })
+    }
+    const pivot = dragging ? pivots.get(e.id) : undefined
+    if (pivot) {
+      const [i, j] = pivot, px = init[i], py = init[j]
+      blocks.push({ params: [at + i, at + j], weight: PIVOT_HOLD_WEIGHT, stay: true, kept: true, eval: (xs) => [xs[at + i] - px, xs[at + j] - py] })
+    }
     blocks.push({
       params: range(s),
-      weight: FREE_WEIGHT,
-      eval: (xs) => Array.from(init, (v, i) => (xs[at + i] - v) * unit[i]),
+      weight: dragging ? DRAG_REST_WEIGHT : FREE_WEIGHT,
+      stay: true,
+      // An arc stays by its two ends' angles, not its start and sweep: one
+      // end sliding round — a joint taken round an arc — then costs that end
+      // alone, not the whole arc turned (SOLIDWORKS keeps the other end). Only under the hand: there is the evidence.
+      eval: e.kind === 'arc' && dragging
+        ? (xs) => Array.from(init, (v, i) => (i === 4 ? xs[at + 3] + xs[at + 4] - init[3] - v : xs[at + i] - v) * unit[i])
+        : (xs) => Array.from(init, (v, i) => (xs[at + i] - v) * unit[i]),
     })
+    // A line joined to the end of one dragged by its body keeps its
+    // direction: the joined end slides along it, so it gives by its length
+    // (QUICKSURFACE 8.0.128, observed 2026-12-01: a hexagon's side dragged
+    // square, the sides joined to it lengthen or shorten along themselves).
+    if (dragging && bodyDrag && e.kind === 'line' && besideHand.has(e.id) && !inHand.has(e.id)) {
+      const ux = init[2] - init[0], uy = init[3] - init[1], ul = Math.hypot(ux, uy)
+      if (ul > 1e-9) {
+        const dx = ux / ul, dy = uy / ul
+        blocks.push({
+          params: range(s),
+          weight: DRAG_REST_WEIGHT,
+          stay: true,
+          kept: true,
+          heading: true,
+          eval: (xs) => [((xs[at + 2] - xs[at]) * dy - (xs[at + 3] - xs[at + 1]) * dx) * DRAG_DIRECTION_KEEP],
+        })
+      }
+    }
+    // A line whose direction is set, further off than the lines joined to
+    // one dragged by its body, keeps its carrier too: its ends slide along
+    // it (QUICKSURFACE 8.0.128, observed 2026-12-01: a side tangent to a
+    // fillet on a Horizontal bottom dragged by its body, by its middle and
+    // near the fillet, the fillet slides along the bottom and the bottom
+    // stays where it is).
+    if (dragging && bodyDrag && e.kind === 'line' && setDirection.has(e.id) && !besideHand.has(e.id) && !inHand.has(e.id)) {
+      const ux = init[2] - init[0], uy = init[3] - init[1], ul = Math.hypot(ux, uy)
+      if (ul > 1e-9) {
+        const nx = -uy / ul, ny = ux / ul, off = init[0] * nx + init[1] * ny
+        blocks.push({ params: range(s), weight: DRAG_REST_WEIGHT, stay: true, kept: true, eval: (xs) => [(xs[at] * nx + xs[at + 1] * ny - off) * DRAG_DIRECTION_KEEP, (xs[at + 2] * nx + xs[at + 3] * ny - off) * DRAG_DIRECTION_KEEP] })
+      }
+    }
     // A brush line must retain the preview's objective. Thinning by array
     // index or dropping section-length weights biases densely sampled areas.
     // Legacy fits without weights retain their original point-counted model.
     const weights = e.kind === 'line' && e.pointWeights?.length === e.points?.length &&
       e.pointWeights?.every((w) => Number.isFinite(w) && w > 0) ? e.pointWeights : null
     const points = 'points' in e && e.points && e.points.length > 0 ? (weights ? e.points : thin(e.points)) : null
-    if (!points || e.kind === 'point') continue
+    if (!points || e.kind === 'point' || placedAxisLines.has(e.id)) continue
     const scatter = Math.max(('scatter' in e && e.scatter) || 0, 1e-3)
     softCount += points.length
     // The points as two flat arrays, and the residuals written out in
@@ -545,6 +923,8 @@ function solveHeld(sketch: Sketch, options: SolveOptions, inspectOnly = false): 
       weight: PULL_WEIGHT,
       eval: (xs) => {
         const p = anchorAt(xs, pull.anchor)
+        if (pull.only) return [(p[0] - pull.to[0]) * pull.only[0] + (p[1] - pull.to[1]) * pull.only[1]]
+        if (pull.rim !== undefined) return [Math.hypot(p[0] - pull.to[0], p[1] - pull.to[1]) - pull.rim]
         return [p[0] - pull.to[0], p[1] - pull.to[1]]
       },
     })
@@ -930,6 +1310,68 @@ function solveHeld(sketch: Sketch, options: SolveOptions, inspectOnly = false): 
   const xt = new Float64Array(n)
   let iterations = 0
 
+  // The relations as equations (not bounds), for the restoration below.
+  const equations = blocks.filter((b) => b.constraintId !== undefined && !b.bound)
+  /** Bring `xs` back onto the relations by the least move: a Gauss–Newton
+   *  step on the relations alone, minimum-norm over the free unknowns, taken
+   *  twice. A step of the descent is straight, and the relations are not —
+   *  a length is a circle, an end on an arc an arc — so a step that slides a
+   *  piece round its relation lands off it, by the square of its length, at
+   *  a cost the hard weight makes enormous; without this the descent could
+   *  take only tiny steps round, and a drag crawled. Used where a hand pulls,
+   *  where the pieces slide furthest. */
+  const restore = (xs: Float64Array) => {
+    for (let round = 0; round < 2; round++) {
+      const rows: { cols: number[]; d: number[]; r: number }[] = []
+      let worst = 0
+      for (const b of equations) {
+        const r0 = b.eval(xs)
+        const cols = b.params.filter((p) => free[p])
+        if (cols.length === 0) continue
+        const D = cols.map((p) => {
+          const h = 1e-7 * Math.max(1, Math.abs(xs[p]))
+          const v = xs[p]
+          xs[p] = v + h
+          const rp = b.eval(xs)
+          xs[p] = v - h
+          const rm = b.eval(xs)
+          xs[p] = v
+          return rp.map((q, k) => (q - rm[k]) / (2 * h))
+        })
+        for (let k = 0; k < r0.length; k++) {
+          worst = Math.max(worst, Math.abs(r0[k]))
+          rows.push({ cols, d: D.map((col) => col[k]), r: r0[k] })
+        }
+      }
+      if (rows.length === 0 || worst < 1e-12) return
+      // (J Jᵀ + εI) y = r, then the move is −Jᵀ y: the least move that meets
+      // the relations to first order. ε keeps a redundant relation from
+      // making the system singular.
+      const h = rows.length
+      const A = new Float64Array(h * h)
+      for (let i = 0; i < h; i++) {
+        for (let j = i; j < h; j++) {
+          let s = 0
+          const ri = rows[i], rj = rows[j]
+          for (let a = 0; a < ri.cols.length; a++) {
+            const k = rj.cols.indexOf(ri.cols[a])
+            if (k >= 0) s += ri.d[a] * rj.d[k]
+          }
+          A[i * h + j] = s
+          A[j * h + i] = s
+        }
+        A[i * h + i] += 1e-12 + 1e-9 * A[i * h + i]
+      }
+      const y = choleskySolve(h, A, Float64Array.from(rows, (q) => q.r)) ?? solveLinear(h, A, Float64Array.from(rows, (q) => q.r))
+      if (!y) return
+      for (let i = 0; i < h; i++) {
+        const q = rows[i]
+        for (let a = 0; a < q.cols.length; a++) xs[q.cols[a]] -= q.d[a] * y[i]
+      }
+    }
+  }
+  const restoring = dragging && equations.length > 0
+
   /** Descend over `active` from where x stands, for at most `maxIterations`
    *  or until a step or its gain is under the tolerances. */
   const descend = (active: Block[], maxIterations: number, stepTolerance: number, gainTolerance: number, hardWeight = HARD_WEIGHT) => {
@@ -1029,6 +1471,7 @@ function solveHeld(sketch: Sketch, options: SolveOptions, inspectOnly = false): 
             stepNorm = Math.max(stepNorm, Math.abs(d))
           }
         }
+        if (restoring) restore(xt)
         const rt = residuals(xt)
         const ct = cost(rt)
         if (ct < current) {
@@ -1052,6 +1495,82 @@ function solveHeld(sketch: Sketch, options: SolveOptions, inspectOnly = false): 
     return finish(sketch, slots, x, blocks, 0, softCount, quick, false)
   }
   descend(blocks, quick ? QUICK_ITERATIONS : MAX_ITERATIONS, quick ? 1e-6 : 1e-9, quick ? 1e-8 : 1e-12)
+  if (dragging) {
+    // A drag's steps take the same passes, briefly: what the hand sees while
+    // it drags is what it gets when it lets go.
+    const its = quick ? RING_QUICK_ITERATIONS : MAX_ITERATIONS
+    const step = quick ? 1e-6 : 1e-9, gain = quick ? 1e-8 : 1e-12
+    // Slid round the relations to the least move, the pieces now give way to
+    // the hand as free geometry does: the dragged point ends where the hand
+    // is, as far as the relations let it, not a hundredth of the fight short.
+    for (const b of blocks) if (b.stay && !b.kept) b.weight = FREE_WEIGHT
+    descend(blocks, its, step, gain)
+    // And settled on the fewest pieces (SOLIDWORKS 2026, recorded
+    // 2026-12-01: the pieces a drag need not move stay exactly where they
+    // were; the least-squares answer above shares the move out over the
+    // whole sketch). The pieces in the hand are freed first, then those one
+    // relation away, and so on, the rest held, until the hand gets as near
+    // as it did with every piece free and the relations hold. The freed
+    // pieces move by the least squares: a round piece's centre and radius
+    // as SOLIDWORKS trades them (a fillet whose one end the drag carries
+    // off, the other end still, takes the centre twice as readily as the
+    // size).
+    // How far the hand's pulls are from met, all together: a pull that can
+    // never be met (an end held fixed) must not hide one that can.
+    const miss = () => Math.sqrt(pulls.reduce((m, b) => m + b.eval(x).reduce((q, v) => q + v * v, 0), 0))
+    const reach = miss()
+    const free0 = Float64Array.from(x)
+    // How far the ends of a line taken by its body have gone, squared. Such a
+    // drag tries every ring and keeps the first whose ends go about as
+    // little as any: a side tangent to a fillet shares the move with the
+    // fillet, as in QUICKSURFACE, instead of turning alone about the fillet
+    // held still because that already meets the hand.
+    const endMove = () => bodyEnds.reduce((m, r) => m + (x[r.at] - r.init[0]) ** 2 + (x[r.at + 1] - r.init[1]) ** 2 + (x[r.at + 2] - r.init[2]) ** 2 + (x[r.at + 3] - r.init[3]) ** 2, 0)
+    const tried: { x: Float64Array; ends: number }[] = []
+    const rings = Math.max(0, ...ringOf.values())
+    for (const b of blocks) if (b.stay && !b.kept) b.weight = SPARSE_REST_WEIGHT
+    // Under the rings, the dragged line's own ends weigh more than the pieces
+    // freed round them: it is they that move least (QUICKSURFACE).
+    const anchors = bodyEnds.map((r) => Float64Array.from(r.init))
+    const endKeep: Block[] = bodyEnds.map((r, i) => ({ params: [r.at, r.at + 1, r.at + 2, r.at + 3], weight: BODY_END_KEEP, stay: true, eval: (xs) => [xs[r.at] - anchors[i][0], xs[r.at + 1] - anchors[i][1], xs[r.at + 2] - anchors[i][2], xs[r.at + 3] - anchors[i][3]] }))
+    blocks.push(...pointStays, ...endKeep)
+    for (let k = 0; k <= rings; k++) {
+      for (const b of pointStays) {
+        const { scale, radius, entity } = b.sparse!
+        const freed = (ringOf.get(entity) ?? Infinity) <= k
+        for (let i = 0; i < scale.length; i++) scale[i] = !freed ? SPARSE_HOLD : i === radius ? SPARSE_RADIUS_TRADE : 1
+      }
+      x.set(free0)
+      descend(blocks, its, step, gain)
+      // The ends' weight kept the line a little short of the hand: held
+      // where they now are instead, the line closes the gap.
+      if (endKeep.length) {
+        for (let round = 0, gap = miss(); round < BODY_CLOSE_ROUNDS && gap > reach + RING_CLOSE; round++) {
+          bodyEnds.forEach((r, i) => anchors[i].set(x.subarray(r.at, r.at + 4)))
+          descend(blocks, its, step, gain)
+          const now = miss()
+          if (now > gap * 0.5) break
+          gap = now
+        }
+        bodyEnds.forEach((r, i) => anchors[i].set(r.init))
+      }
+      const turned = bodyDrag ? blocks.reduce((m, b) => (b.heading ? Math.max(m, Math.abs(b.eval(x)[0]) / DRAG_DIRECTION_KEEP) : m), 0) : 0
+      const met = miss() <= reach + RING_REACH && worstHard(blocks, x) <= RING_CLOSE && turned <= RING_CLOSE * 10
+      if (met && !bodyEnds.length) break
+      if (met) tried.push({ x: Float64Array.from(x), ends: endMove() })
+    }
+    if (tried.length) {
+      const least = Math.min(...tried.map((t) => t.ends))
+      x.set(tried.find((t) => t.ends <= least * BODY_SPREAD + 1e-12)!.x)
+    }
+    blocks.splice(blocks.length - pointStays.length - endKeep.length, pointStays.length + endKeep.length)
+    // Settled so, the pieces wish weakly to stay there, and the dragged point
+    // closes the last of the gap to the hand that the held points' weight
+    // kept open.
+    for (const r of rests) for (let i = 0; i < r.init.length; i++) r.init[i] = x[r.at + i]
+    for (const b of blocks) if (b.stay && !b.kept) b.weight = FREE_WEIGHT
+    descend(blocks, its, step, gain)
+  }
   // A fitted spline's points found their feet on the curve where it began;
   // where it has moved they are found again and the curve settled to them,
   // until the feet stay put — a drawn curve pulled onto the slice moves the
@@ -1076,7 +1595,7 @@ function solveHeld(sketch: Sketch, options: SolveOptions, inspectOnly = false): 
     // A drag or a large dimension change can leave the same residual on
     // drawn geometry even when there are no fitted points.
     for (const r of rests) for (let i = 0; i < r.init.length; i++) r.init[i] = x[r.at + i]
-    descend(blocks.filter((b) => !pulls.includes(b) && (b.constraintId !== undefined || b.weight === FREE_WEIGHT)), RELEASE_ITERATIONS, 1e-9, 1e-12)
+    descend(blocks.filter((b) => !pulls.includes(b) && (b.constraintId !== undefined || b.stay)), RELEASE_ITERATIONS, 1e-9, 1e-12)
   }
 
   return finish(sketch, slots, x, blocks, iterations, softCount, quick)
@@ -1159,7 +1678,7 @@ function finish(
   for (const b of blocks) {
     const r = b.eval(x)
     if (b.constraintId === undefined) {
-      if (b.weight !== FREE_WEIGHT) for (const v of r) softSq += v * v
+      if (!b.stay) for (const v of r) softSq += v * v
       continue
     }
     const worst = Math.max(...r.map(Math.abs))

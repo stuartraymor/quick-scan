@@ -197,6 +197,8 @@ export interface FeatureFlags {
 }
 
 export interface SketchFeature extends FeatureFlags {
+  /** Identity of the independently editable sketch made at a Multiple sections station. */
+  multipleSection?: { batch: number; station: number }
   id: number
   kind: 'sketch'
   name: string
@@ -336,6 +338,10 @@ export interface RevolveFeature extends FeatureFlags {
   /** With a pitch: the screw turns clockwise seen down the way it climbs —
    *  a left-hand thread. Absent is right-handed. */
   leftHanded?: boolean
+  /** A plain revolve turned the other way about its axis from the sketch:
+   *  what a negative angle in the box means. Absent is the axis's own
+   *  right-hand sense; a coil's way round is its hand. */
+  reversed?: boolean
   op: BodyOp
   target?: number
   /** The expressions driving the numbers above, by the field as the box
@@ -724,6 +730,10 @@ export interface ImportFeature extends FeatureFlags {
   id: number
   kind: 'import'
   name: string
+  /** New imports collapse redundant straight boundary vertices. Legacy edge references keep their original indexing. */
+  simplifyPolygonBoundaries?: boolean
+  /** Restore full circular rims and cylindrical bands on new STEP imports. */
+  restorePeriodicBands?: boolean
   file: StepFileRef
   alignment?: import('../../../src/core/project/manifest').RigidJson
   /** A converted Freeform rebuilds from this preceding cage. The embedded
@@ -761,6 +771,8 @@ export type BooleanOp = 'join' | 'cut' | 'intersect'
 export interface BooleanFeature extends FeatureFlags {
   id: number
   kind: 'boolean'
+  /** How a standalone solid Boolean divides a full cylinder. Earlier saved features use true for a divided editable face. New features divide only the STEP export. */
+  divideClosedCylinders?: boolean | 'export'
   name: string
   op: BooleanOp
   body: number
@@ -1197,13 +1209,16 @@ export function constrainRefs(elements: ResolveContext['elements']): ConstrainRe
 /** What an automatic trim cuts space with: a surface body (a fitted
  *  surface, a sheet — or a solid, whose faces count) or a measured plane,
  *  cylinder, cone or sphere, reaching past the part. */
-export type TrimTool = { kind: 'body'; id: number } | { kind: 'element'; id: number }
+export type TrimTool = { kind: 'body'; id: number } | { kind: 'element'; id: number } | { kind: 'sketch'; id: number }
 
 /** A set of surfaces closed into a solid: a box round the scan is split by
  *  every tool, and of the faces that makes, the ones lying on the scan are
  *  kept and sewn. A set that does not close leaves a surface body of the
  *  kept faces, its open edges reported. */
 export interface TrimFeature extends FeatureFlags {
+  /** Restrict new automatic Refined trims to one open intersection path. */
+  singleOpenPath?: true
+  sewOnly?: boolean
   mergeFaces?: boolean
   groupFaces?: boolean
   corrections?: { at: Vec3; keep: boolean }[]
@@ -1321,7 +1336,7 @@ export function referencesOf(f: Feature): number[] {
       return refs
     }
     case 'trim':
-      return f.tools.filter((t) => t.kind === 'body').map((t) => t.id)
+      return f.tools.filter((t) => t.kind !== 'element').map((t) => t.id)
     case 'split':
       return [f.body, ...f.tools]
     case 'loft':

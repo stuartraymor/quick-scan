@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useShell } from '../../../src/state/shellStore'
 import { useMark } from '../../../src/state/markStore'
+import { useStore } from '../../../src/state/store'
 import { ExtractIcon, type ExtractIconName } from '../../../src/ui/ExtractIcon'
 import { meshHotkeys } from '../app/meshHotkeys'
 import { EditScanSelection } from './EditScanSelection'
@@ -20,6 +21,7 @@ type Props = {
 export function ScanEditor({busy,boundaries,createMesh,remove,inspect}: Props) {
   const health = useMeshHealth(busy)
   const step = useShell(s => s.prepareStep)
+  const cloud = useStore(s => s.vertexCount > 0 && s.triangleCount === 0)
   const count = useMark(s => s.count)
   const gesture = useMark(s => s.gesture)
   const enabled = useMark(s => s.quickTools)
@@ -41,6 +43,7 @@ export function ScanEditor({busy,boundaries,createMesh,remove,inspect}: Props) {
   ]
   const stage=document.querySelector('.stage')
   const ratio=window.devicePixelRatio || 1
+  if (cloud) return <aside className="scan-editor" data-test="edit-scan-dialog"><EditScanSelection busy={busy} pointCloud /></aside>
   return <aside className="scan-editor" data-test="edit-scan-dialog">
     <div className="scan-diagnostics">
       {([

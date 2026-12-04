@@ -73,7 +73,7 @@ try {
   })
   try {
     await dev.listen()
-    for (const check of ['e2e-import', 'e2e-sample', 'e2e-small-feature', 'e2e-recovery', 'e2e-history', 'e2e-agent', 'e2e-agent-warning', 'e2e-units', 'e2e-extract-display', 'e2e-datum-parity', ...pluginChecks()]) await run(check, dev.resolvedUrls.local[0])
+    for (const check of ['e2e-import', 'e2e-sample', 'e2e-small-feature', 'e2e-recovery', 'e2e-history', 'e2e-agent', 'e2e-agent-warning', 'e2e-units', 'e2e-extract-display', 'e2e-datum-parity', 'e2e-qs-widgets', 'e2e-flat', 'e2e-agent-edges', 'e2e-spline', 'e2e-section-shadow', 'e2e-section', 'e2e-section-construct', 'e2e-section-dimension', 'e2e-smoke', 'e2e-edit', 'e2e-project', 'e2e-saved-display', 'e2e-gdt', 'e2e-export-routes', 'e2e-torus', 'e2e-circle', 'e2e-align', 'e2e-ribbon-reach', 'e2e-persistence-risks', 'e2e-view-redraw', 'e2e-shader-reuse', 'e2e-spacemouse', 'e2e-thickness', 'e2e-dialog-keys-sheet-wheel', 'e2e-view-scan-switch', 'e2e-settings-keys', ...pluginChecks()]) await run(check, dev.resolvedUrls.local[0])
   } finally { await dev.close() }
 
   const production = await preview({ root, preview: { host: '127.0.0.1', port: 5194, strictPort: false, open: false } })

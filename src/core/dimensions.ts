@@ -844,6 +844,8 @@ export function pinNotes(row: EvaluatedDimension): string[] | undefined {
   const notes: string[] = []
   if (dimensionTypeInfo(row.dim.type).family === 'tolerance') notes.push(row.title)
   if (row.verdict) notes.push(...verdictLines(row.verdict))
+  // A tolerance read on a held fit says so on its pin too (1.3.74).
+  if (dimensionTypeInfo(row.dim.type).family === 'tolerance' && row.value.warning?.includes(' held (')) notes.push('⚠ on a held fit')
   return notes.length ? notes : undefined
 }
 

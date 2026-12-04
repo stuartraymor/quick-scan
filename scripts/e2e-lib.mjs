@@ -196,9 +196,102 @@ export async function click(page, sel, { timeout = 10_000 } = {}) {
  *  person does since the ribbon redesign: the Construct tab's key. The side
  *  panel's `fit-<kind>` keys share the handler but are not on screen in the
  *  desktop layout, so a click on them is refused as not clickable. */
+/** Delete an object the way the desktop layout does: right-click its row in
+ *  the Objects tree, Delete …, and Yes. `kind` is 'section' or 'element';
+ *  without an id, the first such row. The side panel's row crosses are not on
+ *  screen there. */
+export async function deleteFromObjects(page, kind, id) {
+  const row = id === undefined ? `[data-test^="explorer-${kind}-row-"]` : `[data-test="explorer-${kind}-row-${id}"]`
+  await page.waitForSelector(row, { visible: true })
+  await page.click(row, { button: 'right' })
+  await click(page, '[data-test="explorer-core-delete"]')
+  await click(page, '[data-test="explorer-delete-yes"]')
+  await sleep(200)
+}
+
+/** A constructed line or point the way a person starts one since the ribbon
+ *  redesign: Construct › Reference Line (from primitives) or Reference Point.
+ *  Where the side panel's `fit-<kind>` key is on screen, that key. */
+export async function startConstruct(page, kind, method) {
+  if (await page.$(`[data-test="fit-${kind}"]`).then((h) => h?.isVisible()).catch(() => false)) await click(page, `[data-test="fit-${kind}"]`)
+  else {
+    await click(page, '[data-test="ribbon-tab-construct"]')
+    await click(page, `[data-test="ribbon-reference-${kind}"]`)
+  }
+  if (method) {
+    await page.waitForSelector('[data-test="draft-method"]', { visible: true })
+    await page.select('[data-test="draft-method"]', method)
+    await sleep(150)
+  }
+}
+
 export async function startFit(page, kind) {
   await click(page, '[data-test="ribbon-tab-construct"]')
   await click(page, `[data-test="ribbon-${kind}"]`)
+}
+
+/** Click a key of the measuring panel the way a person reaches it in the
+ *  desktop layout: the panel is in the tool panel, closed at the start and
+ *  whenever Extract primitives closes, and brought back by its chip
+ *  ("Primitives & measurement") at the edge of the view. Hidden, not absent. */
+export async function panelClick(page, sel) {
+  const shown = () => page.$eval(sel, (b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0 }).catch(() => false)
+  if (!(await shown())) {
+    const chip = await page.$('[data-test="show-tool-inspector"]')
+    if (chip) { await chip.click(); await sleep(400) }
+  }
+  await click(page, sel)
+}
+
+/** Export ▾ (beside the Export key, Main tab) › one of its items: the
+ *  elements as STEP or the scan as a point cloud (1.3.72). */
+export async function exportVia(page, item) {
+  await click(page, '[data-test="workspace-elements"]')
+  await click(page, '[data-test="export-menu"] > summary')
+  await sleep(150)
+  await click(page, `[data-test="${item}"]:not([disabled])`)
+}
+
+/** Open the Section box (a cut or a shadow kept as a section) the way a
+ *  person does: the Analysis tab's Section key (Inspection group). The side
+ *  panel's fit-section key is not on screen in the desktop layout. */
+export async function startSection(page) {
+  await click(page, '[data-test="workspace-deviation"]')
+  await click(page, '[data-test="ribbon-section"]')
+  await page.waitForSelector('[data-test="section-editor"]', { visible: true })
+}
+
+/** Open the Dimension box (or, with 'tolerance', the GD&T box) the way a
+ *  person does since 1.3.71: the Analysis tab's Inspection group. Before,
+ *  the measuring panel's New dimension / New tolerance keys were the only way
+ *  in, and that panel is closed whenever Extract primitives is. Where the panel's key is
+ *  on screen, that key. */
+export async function startDimension(page, family = 'dimension') {
+  const typeBox = `[data-test="${family === 'tolerance' ? 'tol' : 'dim'}-type"]`
+  // Add leaves the next box of the kind in hand, as Create does: that is it.
+  if (await page.$eval(typeBox, (el) => el.getBoundingClientRect().width > 0).catch(() => false)) return
+  const panelKey = `[data-test="new-${family}"]`
+  const shown = await page.$eval(panelKey, (b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !b.disabled }).catch(() => false)
+  if (shown) await click(page, panelKey)
+  else {
+    await click(page, '[data-test="workspace-deviation"]')
+    await page.waitForSelector(`[data-test="ribbon-${family}"]:not([disabled])`, { timeout: 10_000 })
+    await click(page, `[data-test="ribbon-${family}"]`)
+  }
+  await page.waitForSelector(typeBox, { visible: true, timeout: 10_000 })
+}
+
+/** Go to 2D Measure the way a person does: the Analysis tab's Inspection
+ *  group. It had its own workspace tab before the ribbon redesign. */
+export async function openFlat(page) {
+  await click(page, '[data-test="workspace-deviation"]')
+  await click(page, '[data-test="ribbon-2d-measure"]')
+}
+
+/** Go to Wall thickness: the Analysis tab's Inspection group, as openFlat. */
+export async function openThickness(page) {
+  await click(page, '[data-test="workspace-deviation"]')
+  await click(page, '[data-test="ribbon-wall-thickness"]')
 }
 
 /** Choose the display units (mm or in) in the Settings tab, and come back to
@@ -254,12 +347,17 @@ export async function selectByLabel(page, sel, label) {
   const value = await page.$eval(
     sel,
     (el, want) => {
-      const opt = [...el.options].find((o) => o.textContent.trim() === want)
+      // Elements have been named as QUICKSURFACE names them, "Sphere(1)" and
+      // "Ref. Line(1)", since the ribbon redesign; older scripts ask for
+      // "Sphere 1" and "Line 1".
+      const alt = want.replace(/ (\d+)$/, '($1)')
+      const names = [want, alt, `Ref. ${alt}`]
+      const opt = names.map((n) => [...el.options].find((o) => o.textContent.trim() === n)).find(Boolean)
       return opt ? opt.value : ''
     },
     label,
   )
-  if (!value) throw new Error(`option "${label}" not found in ${sel}`)
+  if (!value) throw new Error(`option "${label}" not found in ${sel}: ${JSON.stringify(await page.$eval(sel, (el) => [...el.options].map((o) => o.textContent.trim())))}`)
   await page.select(sel, value)
 }
 
@@ -355,11 +453,98 @@ export function ballCandidates(rect, { farEnd = false, nears = [0.06, 0.1, 0.14,
   return out
 }
 
+/** Where a ball of a bar shows on screen, whatever the view: points on the
+ *  scan's longest axis a little in from one end (the low end, or the high one
+ *  for `farEnd`), projected through the camera, kept only where the stage's
+ *  canvas, not a panel over it, takes the click. The view a scan opens in has
+ *  been the isometric one since the ribbon redesign, so the screen sweep of
+ *  ballCandidates no longer finds the balls by itself. */
+export async function barEndPoints(page, farEnd, fractions = [0.05, 0.07, 0.09, 0.04, 0.11]) {
+  return page.evaluate((farEnd, fractions) => {
+    const sc = window.__scanruler?.scene?.()
+    const mesh = sc?.marking?.ctx?.mesh?.()
+    const cam = sc?.viewLink?.()?.camera
+    if (!mesh || !cam) return []
+    const g = mesh.geometry
+    if (!g.boundingBox) g.computeBoundingBox()
+    const { min, max } = g.boundingBox
+    const size = [max.x - min.x, max.y - min.y, max.z - min.z]
+    const axis = size.indexOf(Math.max(...size))
+    const canvas = document.querySelector('.viewslot:not([hidden]) .viewport canvas:not(.loupe)') ?? document.querySelector('.viewport canvas')
+    const r = canvas.getBoundingClientRect()
+    const out = []
+    for (const f of fractions) {
+      const p = min.clone().add(max).multiplyScalar(0.5)
+      p.setComponent(axis, farEnd ? max.getComponent(axis) - f * size[axis] : min.getComponent(axis) + f * size[axis])
+      mesh.localToWorld(p)
+      p.project(cam)
+      const x = r.x + ((p.x + 1) * r.width) / 2
+      const y = r.y + ((1 - p.y) * r.height) / 2
+      if (document.elementFromPoint(x, y) === canvas) out.push([x, y])
+    }
+    return out
+  }, farEnd, fractions)
+}
+
+/** Extract primitives as a person uses it: Main › Extract primitives, a
+ *  Magic Wand click at (x, y), the primitive's type, then Create, which also
+ *  closes the box. True when an element was created; on a miss the box is
+ *  emptied and closed again. */
+export async function openExtract(page, { timeout = 8_000 } = {}) {
+  if (await page.$('[data-test="extract-dialog"]')) return
+  await click(page, '[data-test="workspace-elements"]')
+  await click(page, '[data-test="ribbon-extract-primitives"]')
+  await page.waitForSelector('[data-test="extract-dialog"]', { visible: true, timeout })
+  await sleep(200)
+}
+
+/** `asFound`: untick Auto Constrain before Create, so the primitive is the
+ *  free fit of what was marked — as an inspection wants it — rather than held
+ *  on a nearby axis or plane (on by default, as in QUICKSURFACE). It stays
+ *  off for the rest of the session. */
+export async function extractAt(page, x, y, kind, { timeout = 8_000, asFound = false } = {}) {
+  await openExtract(page, { timeout })
+  const before = (await rowTexts(page)).length
+  await page.mouse.click(x, y)
+  await sleep(300)
+  const typed = await page.$(`[data-test="extract-type-${kind}"]:not([disabled])`)
+  if (typed) {
+    await typed.click()
+    let create = await page.waitForSelector('[data-test="extract-create"]', { visible: true, timeout }).catch(() => null)
+    if (create && asFound && (await page.$eval('[data-test="extract-auto-constrain"]', (e) => e.checked).catch(() => false))) {
+      await page.click('[data-test="extract-auto-constrain"]')
+      await sleep(300)
+      create = await page.waitForSelector('[data-test="extract-create"]', { visible: true, timeout }).catch(() => null)
+    }
+    if (create) {
+      await create.click()
+      await sleep(400)
+      if ((await rowTexts(page)).length > before) return true
+    }
+  }
+  await page.click('[data-test="extract-clear-preview"]').catch(() => {})
+  await page.click('[data-test="extract-deselect"]').catch(() => {})
+  await sleep(150)
+  return false
+}
+
 /** One ball of the bar: start a sphere draft, sweep for a point that previews,
  *  create it. `want` is the sphere count that proves this one landed. Returns
  *  the screen position that hit the ball (for later viewport picks), or null.
  *  `ready` lets a script wait its own way for the preview. */
 export async function fitBall(page, rect, farEnd, want, { ready } = {}) {
+  // Since the ribbon redesign the side panel's `fit-sphere` key is not on
+  // screen in the desktop layout; a fitted sphere is made the way it is in
+  // QUICKSURFACE, through Extract primitives.
+  if (!(await page.$('[data-test="fit-sphere"]').then((h) => h?.isVisible()).catch(() => false))) {
+    await openExtract(page)
+    for (const [x, y] of [...(await barEndPoints(page, farEnd)), ...ballCandidates(rect, { farEnd })]) {
+      if (await extractAt(page, x, y, 'sphere')) {
+        if ((await rowTexts(page)).filter((t) => t.includes('Ø')).length >= want) return [x, y]
+      }
+    }
+    return null
+  }
   const isReady = ready ?? (() => previewReady(page))
   for (const [x, y] of ballCandidates(rect, { farEnd })) {
     await click(page, '[data-test="fit-sphere"]')

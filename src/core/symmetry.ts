@@ -50,7 +50,7 @@ import { principalFrame } from './deviation/prealign'
 import { identityRigid, rigidApply } from './deviation/rigid'
 import { emptyHit, type NominalSurface } from './deviation/surface'
 import type { Vec3 } from './types'
-import { dot, normalize } from './vec'
+import { addScaled, dot, normalize } from './vec'
 
 export interface SeedPlane {
   normal: Vec3
@@ -86,6 +86,27 @@ export interface SymmetryPlane {
   /** Which candidate won: 0–2 a principal plane, 3 and up one of the
    *  directions the caller added, −1 a given seed. */
   candidate: number
+}
+
+export interface SymmetryAnalysis {
+  points: Float32Array
+  distances: Float32Array
+  rms: number
+}
+
+/** Measure the reflection about a fixed plane, independently of the optimizer. */
+export function analyzeSymmetryPlane(surface: NominalSurface, positions: Float32Array, plane: SeedPlane, vertices?: Uint32Array): SymmetryAnalysis {
+  const n = normalize(plane.normal)
+  if (!n) throw new Error('The symmetry plane has no direction.')
+  const marked = vertices ? Float32Array.from({ length: vertices.length * 3 },
+    (_, i) => positions[3 * vertices[Math.floor(i / 3)] + i % 3]) : positions
+  const sample = sampleScan(marked, null, 4000)
+  if (sample.count < 3) throw new Error('Too few points to analyze the symmetry plane.')
+  const mirrored = reflect(sample, n, plane.point)
+  const values = distances(surface, mirrored.xyz, mirrored.count, Infinity)
+  let sum = 0
+  for (const d of values) sum += d * d
+  return { points: Float32Array.from(mirrored.xyz), distances: Float32Array.from(values), rms: Math.sqrt(sum / sample.count) }
 }
 
 /** The mirror image may stand off the scan by this much, RMS, and the part
@@ -281,6 +302,16 @@ export function findSymmetryPlane(
     const normal = normalize(seed.normal)
     if (!normal) throw new Error('The seed plane has no direction.')
     candidates = [{ normal, point: seed.point }]
+    // Parallel side walls can hold a displaced seed in a local minimum.
+    // Try the same direction midway between the exposed ends of the scan.
+    let lo = Infinity, hi = -Infinity
+    for (let i = 0; i < pos.length; i += 3) {
+      const station = pos[i] * normal[0] + pos[i + 1] * normal[1] + pos[i + 2] * normal[2]
+      lo = Math.min(lo, station)
+      hi = Math.max(hi, station)
+    }
+    const shift = (lo + hi) / 2 - dot(seed.point, normal)
+    if (Math.abs(shift) > diag * 1e-6) candidates.push({ normal, point: addScaled(seed.point, normal, shift) })
   } else {
     const frame = principalFrame(samples.xyz)
     candidates = frame.axes.map((axis) => ({ normal: axis, point: frame.centroid }))
@@ -346,12 +377,15 @@ export function findSymmetryPlane(
   let field = candidates.map((cand, ci) => ({ plane: cand, ci, capped: 0 }))
   if (coarse !== samples) {
     for (const c of field) {
-      c.plane = settle(coarse, c.plane, COARSE_PASSES, false, (pass) =>
+      const settled = settle(coarse, c.plane, COARSE_PASSES, false, (pass) =>
         seed
           ? `Finding the symmetry plane — a first look, pass ${pass + 1}…`
           : `Finding the symmetry plane — trying plane ${c.ci + 1} of ${candidates.length}…`,
       )
-      c.capped = residual(surface, coarse, c.plane.normal, c.plane.point, reach).capped
+      const refined = residual(surface, coarse, settled.normal, settled.point, reach).capped
+      const initial = seed ? residual(surface, coarse, c.plane.normal, c.plane.point, reach).capped : Infinity
+      if (refined < initial) c.plane = settled
+      c.capped = Math.min(initial, refined)
     }
     // The winner goes on, and a runner-up too close to call on so few points.
     field.sort((a, b) => a.capped - b.capped)
@@ -361,8 +395,12 @@ export function findSymmetryPlane(
   // Stage two: the full sample and the tight registration.
   let best: (SymmetryPlane & { capped: number }) | null = null
   for (const c of field) {
-    const { normal: n, point: p } = settle(samples, c.plane, rounds, true, (pass) => `Finding the symmetry plane — refining, pass ${pass + 1}…`)
-    const r = residual(surface, samples, n, p, reach)
+    const settled = settle(samples, c.plane, rounds, true, (pass) => `Finding the symmetry plane — refining, pass ${pass + 1}…`)
+    const refined = residual(surface, samples, settled.normal, settled.point, reach)
+    const initial = seed ? residual(surface, samples, c.plane.normal, c.plane.point, reach) : null
+    const keptSeed = initial !== null && initial.capped <= refined.capped
+    const { normal: n, point: p } = keptSeed ? c.plane : settled
+    const r = keptSeed ? initial : refined
     if (!best || r.capped < best.capped) {
       best = {
         normal: n,

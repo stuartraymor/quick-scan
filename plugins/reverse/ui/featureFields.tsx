@@ -10,6 +10,7 @@ import { useStore } from '../../../src/state/store'
 import { InfoDot } from '../../../src/ui/InfoDot'
 import { NumberField } from '../../../src/ui/NumberField'
 import { relationWords } from '../core/autoConstrain'
+import { CAD_IMPORT_ACCEPT, cadFileText, cadImportText } from '../core/exchange/cadFile'
 import type { ParameterKind } from '../core/expression'
 import type { SketchFeature, StepFileRef } from '../core/features'
 import { LIVE_MAP_MIN_RANGE_MM } from '../core/liveMap'
@@ -20,31 +21,33 @@ import { useRePrefs } from '../state/rePrefs'
 import { type PreviewInfo, useReverse } from '../state/reStore'
 import { finishingSizeError } from '../state/finishingInput'
 import { ExprInput } from './ExprInput'
-import { lenShort } from './reLength'
+import { isNumericLiteral, lenShort } from './reLength'
 import { type ReactNode, useMemo, useRef } from 'react'
 
 /** The key beside a picker's count that lets every pick go, to pick
  *  again from nothing — a click on a picked face or edge lets that one go. */
-/** A key that opens a STEP file: read as text — a STEP file is one —
- *  kept in the store once, and handed on as the reference an Import holds
- *  it by. A file that does not begin as a STEP file is refused by name. */
+/** A key that opens a STEP or an IGES file: read as text, an IGES file's
+ *  surfaces written over as STEP (cadImportText), kept in the store once,
+ *  and handed on as the reference an Import holds it by. A file that is
+ *  neither is refused by name. */
 export function StepFileKey({ testId, title, disabled, onFile, children }: { testId: string; title: string; disabled?: boolean; onFile: (file: StepFileRef) => void; children: ReactNode }) {
   const input = useRef<HTMLInputElement | null>(null)
   const take = async (file: File | undefined) => {
     if (!file) return
-    const text = await file.text()
-    if (!/^\s*ISO-10303-21\s*;/.test(text.slice(0, 256))) {
-      useStore.getState().setError(`${file.name} is not a STEP file — it does not begin as one (ISO-10303-21).`)
-      return
+    try {
+      const cad = cadImportText(file.name, await cadFileText(file))
+      onFile(useReverse.getState().addStepFile(file.name, cad.text))
+      if (cad.note) useStore.getState().setStatus(cad.note)
+    } catch (e) {
+      useStore.getState().setError(e instanceof Error ? e.message : String(e))
     }
-    onFile(useReverse.getState().addStepFile(file.name, text))
   }
   return (
     <>
       <input
         ref={input}
         type="file"
-        accept=".step,.stp"
+        accept={CAD_IMPORT_ACCEPT}
         hidden
         data-test={`${testId}-file`}
         onChange={(e) => {
@@ -169,7 +172,7 @@ export function PreviewLine({ preview, testPrefix, manualTrim = false }: { previ
           {!edgeDrag && <span className="spinner" />} {edgeDrag ? 'Drag to adjust. Release to verify the size.' : testPrefix === 'import' ? 'Reading the file…' : 'Building the preview…'}
         </>
       )}
-      {preview.status === 'ok' && preview.trim && (preview.trim.closed ? `Closed: ${preview.trim.kept} of the ${preview.trim.faces} faces kept and sewn into a solid of ${vol}.` : manualTrim ? `Open sheet · ${preview.trim.kept} of ${preview.trim.faces} pieces kept · ${preview.trim.openEdges.length} boundary edges.` : `⚠ Not closed: ${preview.trim.kept} of ${preview.trim.faces} faces kept, leaving ${preview.trim.openEdges.length} open edge${preview.trim.openEdges.length === 1 ? '' : 's'} — drawn red on the part. Fit the surface that is missing there, or widen the tolerance; Create keeps the faces as a surface body meanwhile.`)}
+      {preview.status === 'ok' && preview.trim && (preview.trim.kept === 0 ? `0 of ${preview.trim.faces} pieces kept. Select a piece to keep it, or confirm the empty Trim.` : preview.trim.closed ? `Closed: ${preview.trim.kept} of the ${preview.trim.faces} faces kept and sewn into a solid of ${vol}.` : manualTrim ? `Open sheet · ${preview.trim.kept} of ${preview.trim.faces} pieces kept · ${preview.trim.openEdges.length} boundary edges.` : `⚠ Not closed: ${preview.trim.kept} of ${preview.trim.faces} faces kept, leaving ${preview.trim.openEdges.length} open edge${preview.trim.openEdges.length === 1 ? '' : 's'} — drawn red on the part. Fit the surface that is missing there, or widen the tolerance; Create keeps the faces as a surface body meanwhile.`)}
       {preview.status === 'ok' && preview.surface?.shape && (
         <span data-test="surface-held">
           {preview.surface.shape === 'plane' ? 'A plane' : `A ${preview.surface.shape} of R ${len.fmt(preview.surface.radius ?? NaN, 3)}`}: σ {len.fmt(preview.surface.rms, 3)} over {preview.surface.points.toLocaleString('en-US')} points
@@ -262,7 +265,7 @@ export function OpFields({ op, canCut, testPrefix, onOp }: { op: 'new' | 'join' 
  *  click to take — not while an expression drives it. `kind` is what the
  *  field wants, read off the unit when not given: no unit is a length,
  *  held in millimetres and shown in the display units. */
-export function Num({ label, value, unit, testId, nominal, slot, kind, passKeys, onCommit, hint, mapExpression, min, live, finishingLength }: { label: string; value: number; unit?: string; testId: string; nominal?: NominalKind; slot?: string; kind?: ParameterKind; mapExpression?: (expr: string) => string; live?: boolean; finishingLength?: boolean; min?: number; passKeys?: { enter: () => void }; onCommit: (v: number) => void; hint?: string }) {
+export function Num({ label, value, unit, testId, nominal, slot, kind, passKeys, onCommit, hint, mapExpression, min, live, finishingLength, places, signedNumber }: { label: string; value: number; unit?: string; testId: string; nominal?: NominalKind; slot?: string; kind?: ParameterKind; mapExpression?: (expr: string) => string; live?: boolean; finishingLength?: boolean; min?: number; passKeys?: { enter: () => void }; /** Returning false refuses the edit: the box goes back to what it showed. */ onCommit: (v: number) => boolean | void; hint?: string; /** Decimals shown; three unless given. */ places?: number; /** A number typed with a sign is a number, not an expression: the box shows what is kept of it. */ signedNumber?: boolean }) {
   const storedExpr = useReverse((s) => (slot ? (s.extrudeDraft ?? s.revolveDraft ?? s.featureDraft)?.exprs?.[slot] : undefined))
   const units = useLength().units
   const expr = storedExpr && mapExpression ? mapExpression(storedExpr) : storedExpr
@@ -293,9 +296,11 @@ export function Num({ label, value, unit, testId, nominal, slot, kind, passKeys,
         testId={testId}
         passKeys={passKeys}
         min={min}
+        {...(places !== undefined ? { places } : {})}
         onCommit={(v, e) => {
-          onCommit(v)
-          if (slot) useReverse.getState().setDraftExpr(slot, e && mapExpression ? mapExpression(e) : e)
+          if (onCommit(v) === false) return false
+          const typed = signedNumber && e !== null && isNumericLiteral(e) ? null : e
+          if (slot) useReverse.getState().setDraftExpr(slot, typed && mapExpression ? mapExpression(typed) : typed)
         }}
       />
     </label>

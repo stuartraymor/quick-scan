@@ -457,7 +457,7 @@ export class FreeformEditorLayer {
       surfaceGeometry.computeVertexNormals()
       const display = this.options.display
       const opacity = this.options.opacity ?? 1
-      const parameters = { vertexColors: true, side: THREE.DoubleSide, transparent: opacity < 1, opacity, depthWrite: opacity === 1, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }
+      const parameters = { vertexColors: true, side: THREE.DoubleSide, transparent: opacity < 1, opacity, depthWrite: opacity === 1, polygonOffset: true, polygonOffsetFactor: display === 'shaded' ? 0 : 1, polygonOffsetUnits: 1 }
       const material = this.drawingMaterial('surface', `${display}:${opacity}`, () => new THREE.MeshPhongMaterial({ ...parameters, shininess: 22, specular: 0x222222 }))
       material.colorWrite = true; material.depthWrite = opacity === 1
       // Native visible faces wind clockwise. Keep face selection/hover colors
@@ -530,6 +530,7 @@ export class FreeformEditorLayer {
         surfaceVertices.forEach((vertex, i) => { const n = sums[vertex].normalize(); normals.setXYZ(i, n.x, n.y, n.z) })
       }
       const surfaceMesh = new THREE.Mesh(surfaceGeometry, material)
+      surfaceMesh.userData.scanContact = display === 'shaded'
       surfaceMesh.renderOrder = 2
       surfaceMesh.userData.faceOwners = faceOwners
       this.group.add(surfaceMesh); this.faces.push(surfaceMesh)
@@ -543,6 +544,7 @@ export class FreeformEditorLayer {
       const faceHighlight = this.hovered?.kind === 'face' || selection.some(p => p.kind === 'face')
       if ((display === 'zebra' || (display === 'shaded' && !faceHighlight)) && finished?.hasAttribute('normal')) {
         const sheet = new THREE.Mesh(finished, this.drawingMaterial('finished', material.uuid, () => material.clone()))
+        sheet.userData.scanContact = display === 'shaded'
         sheet.name = 'freeform-finished-cad'
         sheet.material.vertexColors = false
         sheet.material.color.setHex(SURFACE)

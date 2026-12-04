@@ -6,7 +6,8 @@
 import { evaluateFlatDimensions } from '../core/flat/dimensions'
 import { buildFlatCsv, type FlatReportInput } from '../core/flat/report'
 import { describeCut, sectionRefName, tiltOf } from '../core/section/frame'
-import { fileSafe } from '../core/project/manifest'
+import { documentStem, fileSafe } from '../core/project/manifest'
+import { useDocument } from '../state/documentStore'
 import { useFlat } from '../state/flatStore'
 import { useStore } from '../state/store'
 import { textBytes, type BuiltFile } from './exports'
@@ -60,12 +61,14 @@ export function flatReportInput(units: DisplayUnits = 'mm'): FlatReportInput {
 }
 
 /** The stem every 2D export is named on: the section, or the project's
- *  name, or the image. */
+ *  name, or the project file (1.3.74), or the image. */
 export const flatExportStem = (): string => {
   const section = activeSectionInfo()?.name
   if (section) return section.replace(/\.[^.]+$/, '')
   const named = fileSafe(useStore.getState().projectName ?? '')
-  return named !== '' ? named : (useFlat.getState().imageName ?? 'scan').replace(/\.[^.]+$/, '')
+  if (named !== '') return named
+  const file = documentStem(useDocument.getState().name)
+  return file !== '' ? file : (useFlat.getState().imageName ?? 'scan').replace(/\.[^.]+$/, '')
 }
 
 /** The measurements as CSV, for a spreadsheet — its lengths in `units`, as

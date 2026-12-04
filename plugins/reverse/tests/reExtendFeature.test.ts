@@ -11,10 +11,13 @@ import type { SceneManager } from '../../../src/viewer/SceneManager'
 import { refused, run, soupOf, startHeadless, stlBytes, undoLabels, type Headless } from '../../../tests/commandKit'
 import { validateFeatureJson } from '../app/projectSection'
 import { createReverseSession, installReverseSession, type ReverseSession } from '../app/reSession'
+import { Builder } from '../core/build'
+import { ReKernel, type LoopPiece } from '../core/kernel'
 import { ReClient } from '../core/reClient'
 import { useReverse } from '../state/reStore'
 import plugin from '../plugin'
 import { gridScan } from './networkMeshes'
+import { build } from './reKit'
 import { localKernel } from './reLocal'
 import { resetReverse } from './reReset'
 
@@ -70,6 +73,76 @@ const plate = async () => {
 const slab = (from: string) => run<{ result?: { status: string; message?: string } }>('reverse.feature.add', { feature: { kind: 'thicken', name: 'Slab', sheet: from, thickness: 2, side: 'out' } })
 
 describe('reverse.freeform.extend', () => {
+  it('maps viewport edges to the physical sides and extends only those sides by the requested distance', async () => {
+    const kernel = await ReKernel.load()
+    const builder = new Builder(kernel)
+    const corners: Vec3[] = [[0, 0, 0], [100, 0, 0], [100, 80, 0], [0, 80, 0]]
+    const outer = corners.map((a, i): LoopPiece => ({ kind: 'line', a, b: corners[(i + 1) % corners.length] }))
+    const face = kernel.face({ outer, holes: [] })
+    try {
+      const step = kernel.exportStep([face])
+      builder.addStepFiles([['rectangle', step]])
+      const imported = await build(builder, [
+        { id: 1, kind: 'import', name: 'Rectangle', file: { key: 'rectangle', name: 'rectangle.step', size: step.length }, visible: true },
+      ])
+      const boundary = builder.extendBoundary(1)
+      expect(boundary).toHaveLength(4)
+      expect(new Set(boundary.map(edge => edge.side)).size).toBe(4)
+      const edges = imported.bodies[0].topology.edges
+      const onSide = (axis: 0 | 1, coordinate: number) => {
+        const edge = edges.find(candidate => Math.abs(candidate.fingerprint.mid[axis] - coordinate) < 1e-6)!
+        return boundary.find(candidate => candidate.hash === edge.hash)!.side
+      }
+      const right = onSide(0, 100), bottom = onSide(1, 0), left = onSide(0, 0)
+      const grip = (side: typeof right) => boundary.find(edge => edge.side === side)?.grip
+      expect(grip(right)?.position[0]).toBeCloseTo(100)
+      expect(grip(right)?.direction[0]).toBeCloseTo(1)
+      expect(grip(left)?.direction[0]).toBeCloseTo(-1)
+      expect(grip(bottom)?.direction[1]).toBeCloseTo(-1)
+      const limits = (positions: Float32Array) => {
+        const values = Array.from(positions)
+        const x = values.filter((_, i) => i % 3 === 0), y = values.filter((_, i) => i % 3 === 1)
+        return [Math.min(...x), Math.max(...x), Math.min(...y), Math.max(...y)]
+      }
+      for (const [type, offset, sides, expected] of [
+        ['natural', 1, [right], [0, 101, 0, 80]],
+        ['soft', 5, [right, bottom], [0, 105, -5, 80]],
+        ['linear', 10, [left, right], [-10, 110, 0, 80]],
+      ] as const) {
+        const preview = builder.preview({ id: -1, kind: 'extend', name: 'Preview', sheet: 1, offset, sides: [...sides], type, samples: 41 }, undefined)
+        expect(preview.sheetFaces).toBe(1)
+        limits(preview.mesh.positions).forEach((value, i) => expect(value).toBeCloseTo(expected[i], 4))
+      }
+    } finally {
+      builder.dispose()
+      kernel.release(face)
+    }
+  })
+
+  it('refuses to fill a small interior hole when extending the outer boundary', async () => {
+    const kernel = await ReKernel.load()
+    const builder = new Builder(kernel)
+    const corners: Vec3[] = [[0, 0, 0], [100, 0, 0], [100, 80, 0], [0, 80, 0]]
+    const outer = corners.map((a, i): LoopPiece => ({ kind: 'line', a, b: corners[(i + 1) % corners.length] }))
+    const face = kernel.face({ outer, holes: [[{ kind: 'circle', center: [50, 40, 0], normal: [0, 0, 1], radius: 2 }]] })
+    try {
+      const step = kernel.exportStep([face])
+      builder.addStepFiles([['sheet-with-hole', step]])
+      const imported = await build(builder, [
+        { id: 1, kind: 'import', name: 'Sheet with a hole', file: { key: 'sheet-with-hole', name: 'sheet.step', size: step.length }, visible: true },
+      ])
+      expect(imported.results[0].status).toBe('ok')
+      expect(kernel.wireCount(builder.body(1)!)).toBe(2)
+      expect(() => builder.extendBoundary(1)).toThrow(/whole patch/)
+      expect(() => builder.preview({
+        id: -1, kind: 'extend', name: 'Preview', sheet: 1, offset: 1, sides: ['u1'], type: 'natural', samples: 41,
+      }, undefined)).toThrow(/whole patch/)
+    } finally {
+      builder.dispose()
+      kernel.release(face)
+    }
+  })
+
   it('runs a patch on past all its edges, puts the sheet it was made from out of view, and says what it did', async () => {
     const area = await plate()
     const r = await extend({ sheet: 'Plate', offset: 6, name: 'Longer' })

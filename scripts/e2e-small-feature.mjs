@@ -13,7 +13,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { canvasRect, check as passes, click, fail, finish, launchApp, loadScan, shotPath, sleep } from './e2e-lib.mjs'
+import { canvasRect, check as passes, click, fail, finish, launchApp, loadScan, shotPath, sleep, startDimension } from './e2e-lib.mjs'
 
 const BEFORE = process.env.BEFORE === '1'
 const check = (ok, what) => (BEFORE ? console.log(`${ok ? 'holds' : 'DOES NOT HOLD'}: ${what}`) : passes(ok, what))
@@ -227,7 +227,7 @@ try {
 
   // ---- a click on the point from far off takes it, and its stroke follows the zoom -----
   check((await strokes()) === 0, 'nothing is selected yet')
-  await click(page, '[data-test="new-dimension"]')
+  await startDimension(page)
   await sleep(300)
   const [x, y] = await toClient([320, -210, 0])
   await page.mouse.move(x, y)

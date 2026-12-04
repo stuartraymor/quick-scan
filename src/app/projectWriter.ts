@@ -4,6 +4,6 @@
 export const recentProjectTargets = new WeakMap<File, string>()
 export interface ProjectWriter {
   saveProject(name: string, bytes: Uint8Array, saveAs: boolean, token: string | null, file: File | null):
-    Promise<{ canceled: true } | { canceled: false; name: string; token: string }>
+    Promise<{ canceled: true } | { canceled: false; name: string; token: string; /** The file replaced, kept as `<name>.bak` (1.3.95); absent from an older shell. */ backup?: string | null }>
 }
 export const desktopProjectWriter = () => (window as Window & { quickScanFiles?: ProjectWriter }).quickScanFiles

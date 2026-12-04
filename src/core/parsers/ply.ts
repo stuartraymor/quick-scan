@@ -39,6 +39,23 @@ const TYPE_SIZE: Record<string, number> = {
  */
 export const PLY_KEEP_WINDING = 'ScanRuler: keep winding'
 
+/** Where a vertex element keeps a colour as three bytes — red, green and
+ *  blue, or the diffuse_ names some scanners write — or null. */
+function colorProps(props: PlyProperty[]): [number, number, number] | null {
+  const at = (name: string) => props.findIndex((p) => !p.list && (p.name === name || p.name === `diffuse_${name}`) && (p.type === 'uchar' || p.type === 'uint8'))
+  const rgb: [number, number, number] = [at('red'), at('green'), at('blue')]
+  return rgb.every((i) => i >= 0) ? rgb : null
+}
+
+/** The colours read, unless every vertex has the same one: a file whose
+ *  colour column is a constant (often black) says nothing of the part, and
+ *  the scan is then drawn in its own colour as before. */
+function meaningful(colors: Uint8Array | null): Uint8Array | null {
+  if (!colors || colors.length < 6) return null
+  for (let i = 3; i < colors.length; i += 3) if (colors[i] !== colors[0] || colors[i + 1] !== colors[1] || colors[i + 2] !== colors[2]) return colors
+  return null
+}
+
 function readScalar(dv: DataView, off: number, type: string, little: boolean): number {
   switch (type) {
     case 'char': case 'int8': return dv.getInt8(off)
@@ -53,7 +70,7 @@ function readScalar(dv: DataView, off: number, type: string, little: boolean): n
   }
 }
 
-export function parsePLY(buffer: ArrayBuffer, onProgress?: (text: string) => void): ParsedMesh {
+export function parsePLY(buffer: ArrayBuffer, onProgress?: (text: string) => void, allowPointCloud = false): ParsedMesh {
   const bytes = new Uint8Array(buffer)
   // Locate "end_header" plus its newline in the raw bytes. The body offset
   // must not come from decoded text: a multi-byte character in a comment
@@ -91,8 +108,9 @@ export function parsePLY(buffer: ArrayBuffer, onProgress?: (text: string) => voi
   const vertexEl = elements.find((e) => e.name === 'vertex')
   const faceEl = elements.find((e) => e.name === 'face')
   if (!vertexEl) throw new Error('PLY file has no vertex element.')
-  if (!faceEl || faceEl.count === 0) {
-    throw new Error('This PLY contains no faces — point clouds are not supported yet.')
+  const pointCloud = !faceEl || faceEl.count === 0
+  if (pointCloud && !allowPointCloud) {
+    throw new Error('This PLY contains no faces. A reference mesh needs triangles.')
   }
 
   const little = format === 'binary_little_endian'
@@ -100,6 +118,7 @@ export function parsePLY(buffer: ArrayBuffer, onProgress?: (text: string) => voi
   const mesh = format === 'ascii'
     ? parseAsciiBody(bytes, bodyStart, elements, onProgress)
     : parseBinaryBody(buffer, bodyStart, elements, little, onProgress)
+  if (pointCloud) mesh.kind = 'points'
   if (keepWinding) mesh.keepWinding = true
   return mesh
 }
@@ -124,6 +143,7 @@ function parseBinaryBody(
   const dv = new DataView(buffer)
   let off = bodyStart
   let positions: Float32Array | null = null
+  let colors: Uint8Array | null = null
   let indices = new Uint32Array(0)
 
   for (const el of elements) {
@@ -134,6 +154,8 @@ function parseBinaryBody(
       if (xi < 0 || yi < 0 || zi < 0) throw new Error('PLY vertex element is missing x/y/z.')
       const hasList = el.props.some((p) => p.list)
       positions = new Float32Array(el.count * 3)
+      const rgb = colorProps(el.props)
+      if (rgb) colors = new Uint8Array(el.count * 3)
       if (!hasList) {
         // Fixed stride fast path.
         let stride = 0
@@ -147,6 +169,11 @@ function parseBinaryBody(
           positions[i * 3] = readScalar(dv, base + offsets[xi], el.props[xi].type, little)
           positions[i * 3 + 1] = readScalar(dv, base + offsets[yi], el.props[yi].type, little)
           positions[i * 3 + 2] = readScalar(dv, base + offsets[zi], el.props[zi].type, little)
+          if (rgb && colors) {
+            colors[i * 3] = dv.getUint8(base + offsets[rgb[0]])
+            colors[i * 3 + 1] = dv.getUint8(base + offsets[rgb[1]])
+            colors[i * 3 + 2] = dv.getUint8(base + offsets[rgb[2]])
+          }
           if (onProgress && (i & 0xfffff) === 0 && i > 0) {
             onProgress(`Reading PLY vertices… ${Math.round((i / el.count) * 100)}%`)
           }
@@ -164,6 +191,10 @@ function parseBinaryBody(
               if (p === xi) positions[i * 3] = v
               else if (p === yi) positions[i * 3 + 1] = v
               else if (p === zi) positions[i * 3 + 2] = v
+              else if (rgb && colors) {
+                const c = rgb.indexOf(p)
+                if (c >= 0) colors[i * 3 + c] = v
+              }
               off += TYPE_SIZE[prop.type]
             }
           }
@@ -231,7 +262,8 @@ function parseBinaryBody(
   }
 
   if (!positions) throw new Error('PLY file has no vertices.')
-  return { kind: 'indexed', positions, indices }
+  const kept = meaningful(colors)
+  return { kind: 'indexed', positions, indices, ...(kept ? { colors: kept } : {}) }
 }
 
 function parseAsciiBody(
@@ -248,6 +280,8 @@ function parseAsciiBody(
     for (let k = 0; k < n; k++) words.next()
   }
   let positions: Float32Array | null = null
+  let colors: Uint8Array | null = null
+  let rgb: [number, number, number] | null = null
   const indices = gatherIndices()
 
   for (const el of elements) {
@@ -257,6 +291,8 @@ function parseAsciiBody(
       const zi = el.props.findIndex((p) => p.name === 'z')
       if (xi < 0 || yi < 0 || zi < 0) throw new Error('PLY vertex element is missing x/y/z.')
       positions = new Float32Array(el.count * 3)
+      rgb = colorProps(el.props)
+      if (rgb) colors = new Uint8Array(el.count * 3)
       for (let i = 0; i < el.count; i++) {
         for (let p = 0; p < el.props.length; p++) {
           const prop = el.props[p]
@@ -267,6 +303,10 @@ function parseAsciiBody(
             if (p === xi) positions[i * 3] = v
             else if (p === yi) positions[i * 3 + 1] = v
             else if (p === zi) positions[i * 3 + 2] = v
+            else if (rgb && colors) {
+              const c = rgb.indexOf(p)
+              if (c >= 0) colors[i * 3 + c] = v
+            }
           }
         }
       }
@@ -305,5 +345,6 @@ function parseAsciiBody(
   }
 
   if (!positions) throw new Error('PLY file has no vertices.')
-  return { kind: 'indexed', positions, indices: indices.take() }
+  const kept = meaningful(colors)
+  return { kind: 'indexed', positions, indices: indices.take(), ...(kept ? { colors: kept } : {}) }
 }

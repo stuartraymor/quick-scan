@@ -28,7 +28,11 @@ try{
  for(const c of cases){
   const axis=c.section[0],offset=Number(c.section.slice(1)),basis=bases[axis];
   const origin=axis==='x'?[offset,0,0]:axis==='y'?[0,offset,0]:[0,0,offset];
-  await page.evaluate(({frame,lines,axis,offset})=>{const r=window.__re.store;r.setState({sketchDraft:null});r.getState().startSketch({kind:'world',axis,offset},frame,lines.map(([a,b])=>({kind:'line',a,b})));},{frame:{origin,basisU:basis[0],basisV:basis[1],normal:basis[2]},lines:[c.la,c.lb],axis,offset});
+  // The sheet comes down between corners, as it does when a sketch is closed
+  // in the app: each corner's sketch is then framed afresh (since 1.3.99 a
+  // sheet left up keeps the view the operator has).
+  await page.evaluate(()=>window.__re.store.setState({sketchDraft:null}));await sleep(300);
+  await page.evaluate(({frame,lines,axis,offset})=>{const r=window.__re.store;r.getState().startSketch({kind:'world',axis,offset},frame,lines.map(([a,b])=>({kind:'line',a,b})));},{frame:{origin,basisU:basis[0],basisV:basis[1],normal:basis[2]},lines:[c.la,c.lb],axis,offset});
   await sleep(2500);
   const xs=[...c.path,...c.la,...c.lb].map(p=>p[0]),ys=[...c.path,...c.la,...c.lb].map(p=>p[1]);
   const cx=(Math.min(...c.path.map(p=>p[0]))+Math.max(...c.path.map(p=>p[0])))/2,cy=(Math.min(...c.path.map(p=>p[1]))+Math.max(...c.path.map(p=>p[1])))/2;

@@ -24,6 +24,7 @@ import {
   sheetToScreen,
   shotPath,
   sleep,
+  openFlat,
 } from './e2e-lib.mjs'
 import { buildPng, DISC, H, PPM, RECT, W } from './e2e-flat-fixture.mjs'
 
@@ -60,7 +61,13 @@ await browser
     'clipboard-sanitized-write',
   ])
 
-await click(page, '[data-test=workspace-flat]')
+await openFlat(page)
+// The tool controls float over the left of the stage, where the rectangle's
+// left edge is: docked on the right, the sheet is framed in the canvas they
+// leave, so every pick below lands on it. (Floating, the first calibration
+// click hit the panel and Apply stayed greyed.)
+await click(page, '[data-test=toggle-inspector-dock]')
+await sleep(300)
 // The support card overlays the lower stage, exactly where picks on the
 // fixture's rectangle land — close it before measuring through it.
 await click(page, '[data-test=support-card] .sc-x').catch(() => {})
@@ -464,7 +471,13 @@ check(
   /^3 counted/.test(await page.$eval('[data-test=flat-count-status]', (el) => el.textContent)),
   'undo takes one back',
 )
-check((await page.$$('.pick-pin')).length >= 3, 'the tally wears its numbers on the sheet')
+// The pins are drawn on the next frame after the undo: wait for them rather
+// than count at once (failed once in the 1.3.71 CI run under load; 78/78 on
+// three runs alone).
+check(
+  await page.waitForFunction(() => document.querySelectorAll('.pick-pin').length >= 3, { timeout: 5_000 }).then(() => true, () => false),
+  'the tally wears its numbers on the sheet',
+)
 // Back on the sheet for a fourth; Enter then creates it, the way it does in
 // the 3D workspace.
 await page.mouse.click(...toScreen(mm(RECT.x0) + 11, RECT_TOP_Y))
@@ -494,6 +507,7 @@ const noteBox = await page.$eval('[data-test=flat-note-1]', (el) => {
   const r = el.getBoundingClientRect()
   return { x: r.x, y: r.y, w: r.width, h: r.height }
 })
+console.log('note box', JSON.stringify(noteBox), 'clicked at', JSON.stringify(noteAt))
 check(
   Math.abs(noteBox.x - noteAt[0]) < 3 && Math.abs(noteBox.y + noteBox.h - noteAt[1]) < 3,
   'anchored at its lower-left where the click landed',

@@ -18,7 +18,7 @@ import type { MarkGesture } from '../viewer/SceneManager'
 export type { MarkGesture }
 
 /** The Magic Wand's sensitivity range in degrees — fine steps, as the user asked. */
-export const WAND_MIN_DEG = 0.1
+export const WAND_MIN_DEG = 0
 export const WAND_MAX_DEG = 10
 /** White selected scan data contrasts with charcoal and the entity preview. */
 export const EXTRACT_MARK_COLOR = '#ffffff'

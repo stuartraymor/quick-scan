@@ -10,7 +10,7 @@ export type Vec3 = [number, number, number]
 /** Output of a file parser. STL produces a triangle soup (9 floats per
  *  triangle); PLY/OBJ are already indexed. */
 export interface ParsedMesh {
-  kind: 'soup' | 'indexed'
+  kind: 'soup' | 'indexed' | 'points'
   positions: Float32Array
   indices?: Uint32Array
   /** The file says its triangles face the way they are meant to (see
@@ -52,6 +52,8 @@ export type FitMethodId = 'gaussian'
 export interface FitSettings {
   method: FitMethodId
   sigma: SigmaPreset
+  /** Preserve the Extract Primitives fitting method when rebuilding this marking. */
+  extractPrimitive?: true
   /** A sphere's diameter as it is known to be, mm — a gauge ball's, a
    *  ballbar's — held by the fit, which then places the centre alone. An
    *  element's own, never the default a new one starts on. */
@@ -153,6 +155,19 @@ export interface FitBase {
    *  caliper-style distance range are read from. Absent with `formError`. */
   residualMin?: number
   residualMax?: number
+  /** How Extract primitives held the fit, when it did (1.3.74): what it was
+   *  held to, as the status line said it ("parallel to Plane(1), on the axis of
+   *  Cylinder(1)"), whether Auto Constrain chose it, and whether it was also
+   *  moved onto that feature (coincident, on its axis, at its centre). A
+   *  tolerance read on a held fit is read on the held shape: an orientation or
+   *  location one can come out 0 by construction. A refit is free again. */
+  constraint?: FitHold
+}
+
+export interface FitHold {
+  to: string
+  auto: boolean
+  coincident: boolean
 }
 
 /** A reference point: picked on the scan surface or constructed. */
@@ -186,6 +201,8 @@ export interface SphereFit extends FitBase {
 
 export interface CylinderFit extends FitBase {
   kind: 'cylinder'
+  /** End caps selected in Extract primitives. */
+  solid?: boolean
   /** Point on the axis at the middle of the fitted surface. */
   center: Vec3
   axis: Vec3
@@ -199,6 +216,7 @@ export interface CylinderFit extends FitBase {
 
 export interface ConeFit extends FitBase {
   kind: 'cone'
+  solid?: boolean
   /** Point on the axis at the middle of the fitted surface. */
   center: Vec3
   /** Unit axis, pointing the way the radius grows. */
@@ -285,6 +303,7 @@ export type ElementSource =
    *  again. Absent when the whole scan was searched. */
   | {
       type: 'constructed'
+      constructPanel?: true
       method: string
       refs: number[]
       params: number[]

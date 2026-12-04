@@ -12,7 +12,7 @@
 import * as THREE from 'three'
 import { INTERSECTED, NOT_INTERSECTED } from 'three-mesh-bvh'
 import type { RegionColors } from './regionColors'
-import { buildTriangleGraph, enlargeVertices, shrinkVertices, wandGrow, type TriangleGraph } from '../core/geometry/wand'
+import { buildTriangleGraph, enlargeVertices, shrinkVertices, wandGrowBoth, type TriangleGraph } from '../core/geometry/wand'
 import { DEFAULT_THEME, type ViewTheme } from './viewThemes'
 
 /** How a marking gesture takes surface: dragged over it with a round brush,
@@ -25,6 +25,7 @@ export type MarkGesture = 'brush' | 'window' | 'lasso' | 'wand' | 'circle' | 'li
  *  of on a region grown from a click or on the whole scan. */
 export interface PaintBrush {
   toggleWand?: boolean
+  selectWandFaces?: boolean
   /** Tint of the marked surface — the colour the pending element will get. */
   color: string
   /** Width of the brush on the surface, in the scan's own units (mm). */
@@ -342,6 +343,7 @@ export class SurfaceMarking {
       return true
     }
     this.lastWand = null
+    this.clearWandFaces()
     this.painting = true
     if (gesture === 'brush') {
       this.paintLast = null
@@ -373,6 +375,7 @@ export class SurfaceMarking {
    * laid down must survive reaching for the slider.
    */
   setPaintBrush(brush: PaintBrush | null): void {
+    if (!brush?.selectWandFaces) this.clearWandFaces()
     this.paint = brush
     // Only a live gesture takes the plain drags away from the camera. Idle —
     // and that is the state both marking sessions open in — the camera keeps
@@ -425,6 +428,8 @@ export class SurfaceMarking {
    */
   setPaintedVertices(vertices: Uint32Array, colorHex: string): void {
     this.lastWand = null
+    if (this.wandFaces && (vertices.length !== this.ctx.regions.paintCount ||
+        !vertices.every(v => this.ctx.regions.isMarked(v)))) this.clearWandFaces()
     if (!this.ctx.mesh()) return
     this.ctx.setPaintColor(colorToRgb(colorHex))
     if (!this.ctx.regions.setPaintedVertices(vertices)) return
@@ -437,6 +442,7 @@ export class SurfaceMarking {
   /** Rub out the whole marking. */
   clearPaint(): void {
     this.lastWand = null
+    this.clearWandFaces()
     if (!this.ctx.regions.clearPaint()) return
     const attr = this.ctx.paintAttr()
     if (attr) attr.needsUpdate = true
@@ -455,7 +461,20 @@ export class SurfaceMarking {
     if (!hit || typeof hit.faceIndex !== 'number' || !graph) return
     // Remembered so the degrees slider can grow or shrink this pick live.
     const toggleOff = this.paint.toggleWand && hit.face && [hit.face.a, hit.face.b, hit.face.c].every(v => this.ctx.regions.isMarked(v))
-    this.lastWand = { seed: hit.faceIndex, erase: erase || Boolean(toggleOff), before: this.ctx.regions.paintedVertices() }
+    let beforeFaces: Uint8Array | undefined
+    if (this.paint.selectWandFaces) {
+      const index = mesh.geometry.getIndex()!
+      const previous = this.selectedWandFaces(index)
+      beforeFaces = previous?.slice() ?? new Uint8Array(graph.count)
+      if (!previous && this.ctx.regions.paintCount) {
+        for (let t = 0; t < graph.count; t++) {
+          const j = t * 3
+          if (this.ctx.regions.isMarked(graph.corners[j]) && this.ctx.regions.isMarked(graph.corners[j + 1]) &&
+              this.ctx.regions.isMarked(graph.corners[j + 2])) beforeFaces[t] = 1
+        }
+      }
+    }
+    this.lastWand = { seed: hit.faceIndex, erase: erase || Boolean(toggleOff), before: this.ctx.regions.paintedVertices(), beforeFaces }
     this.applyWand()
     if (!erase && !toggleOff) this.ctx.onWandPick?.({ x: clientX, y: clientY })
   }
@@ -476,8 +495,56 @@ export class SurfaceMarking {
   }
 
   /** The last wand pick, and the marking as it stood before it. */
-  private lastWand: { seed: number; erase: boolean; before: Uint32Array } | null = null
+  private lastWand: { seed: number; erase: boolean; before: Uint32Array; beforeFaces?: Uint8Array } | null = null
   private wandFrame = 0
+  private wandFaces: { index: THREE.BufferAttribute; mask: Uint8Array } | null = null
+  private unmarkedFaces: THREE.Mesh | null = null
+
+  selectedWandFaces(index: THREE.BufferAttribute): Uint8Array | undefined {
+    return this.wandFaces?.index === index ? this.wandFaces.mask : undefined
+  }
+
+  private clearWandFaces(): void {
+    this.wandFaces = null
+    const correction = this.unmarkedFaces
+    if (!correction) return
+    correction.removeFromParent()
+    // The scan owns its position, normal, color and tint attributes.
+    for (const name of Object.keys(correction.geometry.attributes)) {
+      if (name !== 'paint') correction.geometry.deleteAttribute(name)
+    }
+    correction.geometry.dispose()
+    this.unmarkedFaces = null
+  }
+
+  private showWandFaces(graph: TriangleGraph, mask: Uint8Array): void {
+    const mesh = this.ctx.mesh()
+    const index = mesh?.geometry.getIndex()
+    if (!mesh || !index) return
+    this.clearWandFaces()
+    this.wandFaces = { index, mask }
+    // A selected vertex can belong to several faces. Where all three corners
+    // were reached by different paths, redraw the unreached face in scan color.
+    const bare: number[] = []
+    for (let t = 0; t < graph.count; t++) {
+      const j = 3 * t
+      if (!mask[t] && this.ctx.regions.isMarked(graph.corners[j]) &&
+          this.ctx.regions.isMarked(graph.corners[j + 1]) && this.ctx.regions.isMarked(graph.corners[j + 2])) {
+        bare.push(index.getX(j), index.getX(j + 1), index.getX(j + 2))
+      }
+    }
+    if (bare.length === 0) return
+    const geometry = new THREE.BufferGeometry()
+    for (const [name, attr] of Object.entries(mesh.geometry.attributes)) geometry.setAttribute(name, attr)
+    geometry.setAttribute('paint', new THREE.Uint8BufferAttribute(new Uint8Array(mesh.geometry.getAttribute('position').count), 1))
+    geometry.setIndex(bare)
+    const correction = new THREE.Mesh(geometry, mesh.material)
+    correction.renderOrder = mesh.renderOrder + 1
+    correction.raycast = () => {}
+    correction.frustumCulled = false
+    mesh.add(correction)
+    this.unmarkedFaces = correction
+  }
 
   /** The last wand pick laid down again at the current degrees: the marking
    *  goes back to how it was before the pick, then takes (or gives back) the
@@ -487,9 +554,20 @@ export class SurfaceMarking {
     const attr = this.ctx.paintAttr()
     const graph = this.triangleGraph()
     if (!w || !this.paint || !attr || !graph) return
-    const patch = wandGrow(graph, w.seed, this.paint.wandDegrees ?? 2)
+    const patch = wandGrowBoth(graph, w.seed, this.paint.wandDegrees ?? 2)
     if (!this.ctx.regions.setPaintedVertices(w.before)) return
-    for (let i = 0; i < patch.length; i++) this.ctx.regions.markVertex(patch[i], w.erase)
+    for (const v of patch.vertices) this.ctx.regions.markVertex(v, w.erase)
+    if (w.beforeFaces) {
+      const mask = w.beforeFaces.slice()
+      for (const t of patch.triangles) mask[t] = w.erase ? 0 : 1
+      if (w.erase) {
+        // Keep shared corners that still belong to a selected face.
+        for (let t = 0; t < mask.length; t++) if (mask[t]) {
+          for (let k = 0; k < 3; k++) this.ctx.regions.markVertex(graph.corners[t * 3 + k], false)
+        }
+      }
+      this.showWandFaces(graph, mask)
+    }
     attr.needsUpdate = true
     this.ctx.invalidate()
     this.ctx.onPaintChange(this.ctx.regions.paintCount)
@@ -510,6 +588,7 @@ export class SurfaceMarking {
   /** Enlarge (+1) or Shrink (-1) the marking by one ring of triangles. */
   resizePaint(direction: 1 | -1): void {
     this.lastWand = null
+    this.clearWandFaces()
     const mesh = this.ctx.mesh()
     const attr = this.ctx.paintAttr()
     const index = (mesh?.geometry as THREE.BufferGeometry | undefined)?.getIndex()
@@ -531,9 +610,18 @@ export class SurfaceMarking {
    *  it would a stroke. Only a marking session's marking is turned. */
   invertPaint(): void {
     this.lastWand = null
+    this.clearWandFaces()
     const mesh = this.ctx.mesh()
     const attr = this.ctx.paintAttr()
     if (!this.paint || !mesh || !attr) return
+    if (mesh.geometry.userData.pointCloud) {
+      const count = mesh.geometry.getAttribute('position').count
+      for (let i = 0; i < count; i++) this.ctx.regions.markVertex(i, this.ctx.regions.isMarked(i))
+      attr.needsUpdate = true
+      this.ctx.invalidate()
+      this.ctx.onPaintChange(this.ctx.regions.paintCount)
+      return
+    }
     const index = (mesh.geometry as THREE.BufferGeometry).getIndex()
     if (!index || !this.ctx.regions.invertPaint(index.array, this.ctx.graphVertex)) return
     attr.needsUpdate = true
@@ -581,6 +669,18 @@ export class SurfaceMarking {
 
     this.ctx.setPickRay(clientX, clientY)
     const geometry = mesh.geometry as THREE.BufferGeometry
+    if (geometry.userData.pointCloud) {
+      this.ctx.partGroup.updateWorldMatrix(true, false)
+      const localRay = this.ctx.raycaster.ray.clone().applyMatrix4(this.ctx.partGroup.matrixWorld.clone().invert())
+      const radiusSq = Math.max(brush.diameter / 2, 1e-6) ** 2
+      const position = geometry.getAttribute('position')
+      const point = new THREE.Vector3()
+      for (let i = 0; i < position.count; i++) {
+        point.fromBufferAttribute(position, i)
+        if (localRay.distanceSqToPoint(point) <= radiusSq) this.ctx.regions.markVertex(i, erase)
+      }
+      return
+    }
     const bvh = geometry.boundsTree
     const index = geometry.getIndex()
     if (!bvh || !index) return
@@ -750,6 +850,16 @@ export class SurfaceMarking {
       // Outside the depth range is behind a clipping plane, so it is not on
       // screen and must not be marked from here.
       clipped[v] = p.z < -1 || p.z > 1 ? 1 : 0
+    }
+
+    if (geometry.userData.pointCloud) {
+      const test = polygonTester(outline)
+      for (let v = 0; v < vertexCount; v++) {
+        if (!clipped[v] && test(sx[v], sy[v])) this.ctx.regions.markVertex(v, erase)
+      }
+      this.ctx.paintAttr()!.needsUpdate = true
+      this.ctx.invalidate()
+      return
     }
 
     // The view direction in the part's own coordinates, so the facing test is
@@ -962,6 +1072,7 @@ export class SurfaceMarking {
   }
 
   dispose(): void {
+    this.clearWandFaces()
     this.ctx.container.removeEventListener('contextmenu', this.onMarkContextMenu)
     document.removeEventListener('pointermove', this.onPaintMove)
     document.removeEventListener('pointerup', this.onPaintUp)

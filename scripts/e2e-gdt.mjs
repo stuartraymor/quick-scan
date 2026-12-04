@@ -13,7 +13,7 @@
 // Prereqs: dev server running (npm run dev), Chrome installed.
 //   node scripts/e2e-gdt.mjs
 // Env: CHROME (chrome.exe path), APP_URL, BLOCK (block scan), SHOT_DIR.
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { writeBinarySTL } from 'meshstep'
@@ -27,12 +27,16 @@ import {
   loadScan,
   repoFile,
   rowTexts,
+  extractAt,
+  openExtract,
   selectByLabel,
   shotPath,
   sleep,
+  startDimension,
 } from './e2e-lib.mjs'
+import { noisyBoxScan } from './e2e-fixtures.mjs'
 
-const BLOCK = process.env.BLOCK ?? repoFile('block-marius.stl')
+const REAL_BLOCK = repoFile('block-marius.stl')
 
 // ---- the stepped shaft ------------------------------------------------------
 
@@ -89,6 +93,13 @@ function steppedShaft(segments = 240) {
 const dir = mkdtempSync(join(tmpdir(), 'scanruler-gdt-'))
 const SHAFT = join(dir, 'shaft.stl')
 writeFileSync(SHAFT, Buffer.from(writeBinarySTL(steppedShaft())))
+// The real block scan where it is at hand (only a stub is kept since 1.3.69);
+// else a box whose faces carry 0.02 mm of noise, so a flatness reads above 0.
+let BLOCK = process.env.BLOCK ?? REAL_BLOCK
+if (!process.env.BLOCK && !(existsSync(REAL_BLOCK) && statSync(REAL_BLOCK).size > 1000)) {
+  BLOCK = join(dir, 'noisy-box.stl')
+  writeFileSync(BLOCK, noisyBoxScan().bytes)
+}
 
 const { browser, page, consoleErrors } = await launchApp()
 
@@ -139,8 +150,22 @@ const copySummary = async () => {
   return page.evaluate(() => window.__copied)
 }
 
+/** A name as it stands in a regular expression. */
+const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/** The store id of the element of that name. */
+const elementId = (name) => page.evaluate(async (n) => (await import('/src/state/store.ts')).useStore.getState().elements.find((e) => e.name === n)?.id, name)
+
 /** Fit an element at one viewport spot and create it; null if nothing previews. */
 async function fitAt(kind, rect, [fx, fy]) {
+  // Since the ribbon redesign the side panel's fit keys are not on screen in
+  // the desktop layout: an element is extracted at the spot, as in
+  // QUICKSURFACE (Main › Extract primitives).
+  if (!(await page.$(`[data-test="fit-${kind}"]`).then((h) => h?.isVisible()).catch(() => false))) {
+    // An inspection measures the part as it is: Auto Constrain, on by
+    // default as in QUICKSURFACE, held the pin (0.1 mm off) on the shaft's
+    // axis and read a coaxiality of 0 (1.3.71).
+    return extractAt(page, rect.x + rect.w * fx, rect.y + rect.h * fy, kind, { asFound: true })
+  }
   await click(page, `[data-test="fit-${kind}"]`)
   await page.mouse.click(rect.x + rect.w * fx, rect.y + rect.h * fy)
   await sleep(350)
@@ -173,7 +198,7 @@ let rect = await canvasRect(page)
 // The part is framed broadside, its long axis up the screen or across it:
 // sweep both, and tell the shaft from the pin by the diameter each fit
 // reports, until one of each has been created.
-const named = { shaft: null, pin: null }
+const named = { shaft: null, pin: null, pinSpot: null }
 const spots = [
   [0.5, 0.72], [0.5, 0.28], [0.72, 0.5], [0.28, 0.5],
   [0.5, 0.8], [0.5, 0.2], [0.8, 0.5], [0.2, 0.5],
@@ -184,10 +209,10 @@ for (const spot of spots) {
   if (!(await fitAt('cylinder', rect, spot))) continue
   const rows = await rowTexts(page)
   const last = rows[rows.length - 1]
-  const name = last.match(/^(Cylinder \d+)/)?.[1]
+  const name = last.match(/^(Cylinder(?: \d+|\(\d+\)))/)?.[1]
   const d = mmOf(last.match(/Ø ([\d.]+)/)?.[1])
   if (Math.abs(d - 2 * SHAFT_R) < 0.5 && !named.shaft) named.shaft = name
-  else if (Math.abs(d - 2 * PIN_R) < 0.5 && !named.pin) named.pin = name
+  else if (Math.abs(d - 2 * PIN_R) < 0.5 && !named.pin) { named.pin = name; named.pinSpot = spot }
 }
 console.log('elements:', JSON.stringify(await rowTexts(page)), JSON.stringify(named))
 if (!named.shaft || !named.pin) {
@@ -196,13 +221,16 @@ if (!named.shaft || !named.pin) {
   process.exit(1)
 }
 
+// The Analysis tab's Tolerance key (Inspection group) since 1.3.71; the side
+// panel's New tolerance key is not on screen in the desktop layout.
+await click(page, '[data-test="workspace-deviation"]')
 check(
-  await page.$eval('[data-test="new-tolerance"]', (b) => !b.disabled),
-  'New tolerance is offered once an element exists',
+  await page.$eval('[data-test="ribbon-tolerance"]', (b) => !b.disabled),
+  'Tolerance is offered once an element exists',
 )
 
 // ---- cylindricity of the shaft, held to a limit it meets --------------------
-await click(page, '[data-test="new-tolerance"]')
+await startDimension(page, 'tolerance')
 await page.select('[data-test="tol-type"]', 'form-cylindricity')
 await sleep(150)
 await selectByLabel(page, '[data-test="tol-ref-0"]', named.shaft)
@@ -225,7 +253,7 @@ check((await count('.viewport-label.distance-label')) === 1, 'it has a pin on th
 check((await count('.viewport-label.distance-label.over')) === 0, 'which is not red')
 
 // ---- parallelism of the pin to the shaft: zero ------------------------------
-await click(page, '[data-test="new-tolerance"]')
+await startDimension(page, 'tolerance')
 await page.select('[data-test="tol-type"]', 'orient-parallelism')
 await sleep(150)
 await selectByLabel(page, '[data-test="tol-ref-0"]', named.pin)
@@ -239,7 +267,7 @@ await click(page, '[data-test="add-tolerance"]')
 await sleep(300)
 
 // ---- coaxiality: Ø 0.200 mm, over a limit of 0.1 ------------------------------
-await click(page, '[data-test="new-tolerance"]')
+await startDimension(page, 'tolerance')
 await page.select('[data-test="tol-type"]', 'loc-coaxiality')
 await sleep(150)
 await selectByLabel(page, '[data-test="tol-ref-0"]', named.pin)
@@ -266,7 +294,7 @@ check(
 check(!coaxPin.includes('Δ'), 'and does not repeat the excess as a deviation')
 
 // ---- a diameter with a nominal and a tolerance -------------------------------
-await click(page, '[data-test="new-dimension"]')
+await startDimension(page)
 await page.select('[data-test="dim-type"]', 'size-diameter')
 await sleep(150)
 await selectByLabel(page, '[data-test="dim-ref-0"]', named.shaft)
@@ -304,27 +332,70 @@ await page.screenshot({ path: shotPath('e2e-gdt-1-shaft.png') })
 const summary = await copySummary()
 check(typeof summary === 'string' && summary.length > 0, 'the summary was copied')
 check(
-  new RegExp(`Cylindricity 1 \\(${named.shaft}\\) — Cylindricity: 0\\.00\\d mm\\n  limit 0\\.010 mm · Δ -0\\.0\\d\\d mm · PASS`).test(summary),
+  new RegExp(`Cylindricity 1 \\(${esc(named.shaft)}\\) — Cylindricity: 0\\.00\\d mm\\n  limit 0\\.010 mm · Δ -0\\.0\\d\\d mm · PASS`).test(summary),
   'the summary judges the cylindricity as passing',
 )
 check(
-  new RegExp(`Parallelism 1 \\(${named.pin} → ${named.shaft}\\) — Parallelism: 0\\.00\\d mm`).test(summary),
+  new RegExp(`Parallelism 1 \\(${esc(named.pin)} → ${esc(named.shaft)}\\) — Parallelism: 0\\.00\\d mm`).test(summary),
   'reports the parallelism with its datum',
 )
 check(
-  new RegExp(`Coaxiality 1 \\(${named.pin} → ${named.shaft}\\) — Coaxiality: Ø 0\\.\\d{3} mm\\n  limit 0\\.100 mm · 0\\.\\d{3} mm over the limit · FAIL`).test(summary),
+  new RegExp(`Coaxiality 1 \\(${esc(named.pin)} → ${esc(named.shaft)}\\) — Coaxiality: Ø 0\\.\\d{3} mm\\n  limit 0\\.100 mm · 0\\.\\d{3} mm over the limit · FAIL`).test(summary),
   'judges the coaxiality as failing, saying the excess once',
 )
 check(
-  new RegExp(`Diameter 1 \\(${named.shaft}\\) — Diameter: 40\\.000 mm\\n  nominal 40\\.050 mm \\+0\\.100 mm / −0\\.100 mm · Δ -0\\.050 mm · PASS`).test(summary),
+  new RegExp(`Diameter 1 \\(${esc(named.shaft)}\\) — Diameter: 40\\.000 mm\\n  nominal 40\\.050 mm \\+0\\.100 mm / −0\\.100 mm · Δ -0\\.050 mm · PASS`).test(summary),
   'and the diameter as passing',
 )
 check(/Checked against limits: 3 — 2 pass, 1 fail$/.test(summary.trimEnd()), 'and tallies them at the end')
+
+// ---- Auto Constrain on: the pin held on the shaft's axis, and said so ----------
+// Audit roadmap 14 (1.3.74). Extract primitives' Auto Constrain, on by
+// default as in QUICKSURFACE, holds a pin made 0.1 mm off the shaft onto the
+// shaft's axis: its coaxiality reads 0 by construction. The fit now records
+// the hold, and the tolerance read on it says so and what to do.
+{
+  await openExtract(page)
+  const before = (await rowTexts(page)).length
+  await page.mouse.click(rect.x + rect.w * named.pinSpot[0], rect.y + rect.h * named.pinSpot[1])
+  await sleep(300)
+  await click(page, '[data-test="extract-type-cylinder"]:not([disabled])')
+  await page.waitForSelector('[data-test="extract-create"]', { visible: true })
+  if (!(await page.$eval('[data-test="extract-auto-constrain"]', (e) => e.checked))) {
+    await page.click('[data-test="extract-auto-constrain"]')
+    await sleep(400)
+  }
+  await click(page, '[data-test="extract-create"]')
+  await sleep(500)
+  const rows = await rowTexts(page)
+  const held = rows.length > before ? rows[rows.length - 1].match(/^(Cylinder(?: \d+|\(\d+\)))/)?.[1] : null
+  check(!!held, `a second pin extracted with Auto Constrain on (${held})`)
+  const said = await text('.msg.grow')
+  check(/held/i.test(said ?? ''), `the status line names the hold: "${said}"`)
+  await click(page, '[data-test="extract-close"]').catch(() => {})
+  await sleep(300)
+  if (held) {
+    await startDimension(page, 'tolerance')
+    await page.select('[data-test="tol-type"]', 'loc-coaxiality')
+    await sleep(150)
+    await selectByLabel(page, '[data-test="tol-ref-0"]', held)
+    await selectByLabel(page, '[data-test="tol-ref-1"]', named.shaft)
+    await sleep(250)
+    const heldCoax = mmOf(await text('[data-test="tol-preview"]'))
+    check(heldCoax < 0.005, `held on the shaft's axis, its coaxiality reads 0 (${heldCoax} mm, against ${2 * PIN_OFFSET} as found)`)
+    const warn = await text('.draftbox .warnnote')
+    check(/Auto Constrain held/.test(warn ?? '') && /can read 0 by construction/.test(warn ?? '') && /Untick Auto Constrain/.test(warn ?? ''), `and the box says why and what to do: "${(warn ?? '').slice(0, 90)}…"`)
+    await click(page, '[data-test="cancel-tolerance"]')
+    await sleep(250)
+  }
+}
 
 // ============================================================================
 // Part 2 — the block: flatness off a real surface, parallelism, a renamed datum
 // ============================================================================
 
+// The shaft's tolerances are unsaved work: the leave-page warning asks.
+page.on('dialog', (d) => { if (d.type() === 'beforeunload') void d.accept() })
 await page.reload({ waitUntil: 'networkidle0' })
 await page.waitForSelector('.panel')
 await loadScan(page, BLOCK, { settle: 800 })
@@ -334,8 +405,12 @@ if (!p1) fail('no first plane could be fitted on the block')
 const p2 = await fitElement('plane', rect, [[0.25, 0.7], [0.75, 0.3], [0.2, 0.3], [0.8, 0.7], [0.3, 0.5], [0.7, 0.5]])
 if (!p2) fail('no second plane could be fitted on the block')
 
+const PLANE1 = (await rowTexts(page)).map((t) => t.match(/^(Plane(?: \d+|\(\d+\)))/)?.[1]).filter(Boolean)[0]
+const PLANE2 = (await rowTexts(page)).map((t) => t.match(/^(Plane(?: \d+|\(\d+\)))/)?.[1]).filter(Boolean)[1]
+console.log('planes:', PLANE1, PLANE2)
+
 // ---- flatness: a tight limit fails, a loose one passes -----------------------
-await click(page, '[data-test="new-tolerance"]')
+await startDimension(page, 'tolerance')
 await selectByLabel(page, '[data-test="tol-ref-0"]', 'Plane 1')
 await sleep(250)
 const flat = mmOf(await text('[data-test="tol-preview"]'))
@@ -359,7 +434,7 @@ check(
 )
 
 // ---- parallelism off the scanned surface ------------------------------------
-await click(page, '[data-test="new-tolerance"]')
+await startDimension(page, 'tolerance')
 await page.select('[data-test="tol-type"]', 'orient-parallelism')
 await sleep(150)
 await selectByLabel(page, '[data-test="tol-ref-0"]', 'Plane 2')
@@ -372,23 +447,42 @@ await click(page, '[data-test="add-tolerance"]')
 await sleep(300)
 let pins = await texts('.viewport-label.distance-label')
 check(
-  pins.some((t) => t.startsWith('Parallelism 1') && t.includes('Plane 2 → Plane 1')),
+  pins.some((t) => t.startsWith('Parallelism 1') && t.includes(`${PLANE2} → ${PLANE1}`)),
   `the parallelism pin names both planes: ${JSON.stringify(pins)}`,
 )
 
 // ---- rename the datum: the pin and the row follow ---------------------------
-await click(page, '[data-test="edit-element"]')
+// Add leaves the next tolerance box open, and a row picked in the Objects tree
+// fills its slot: put it down, then double-click the plane's row, as the
+// desktop layout re-opens an element.
+await click(page, '[data-test="cancel-tolerance"]')
 await sleep(200)
+await page.click(`button.explorer-item[data-test="explorer-element-${await elementId(PLANE1)}"]`, { count: 2 })
+await sleep(300)
 await setText('[data-test="draft-name"]', 'Base')
 await click(page, '[data-test="create-element"]')
 await sleep(500)
 pins = await texts('.viewport-label.distance-label')
 check(
-  pins.some((t) => t.startsWith('Parallelism 1') && t.includes('Plane 2 → Base')),
+  pins.some((t) => t.startsWith('Parallelism 1') && t.includes(`${PLANE2} → Base`)),
   `the pin follows the rename: ${JSON.stringify(pins)}`,
 )
 const rows = await texts('[data-test="tolerance-row"]')
-check(rows.some((t) => t.includes('Plane 2 → Base')), 'and so does the row')
+check(rows.some((t) => t.includes(`${PLANE2} → Base`)), 'and so does the row')
 await page.screenshot({ path: shotPath('e2e-gdt-2-block.png') })
+
+// The status strip counts the tolerances apart from the dimensions (1.3.72).
+const kinds = await page.evaluate(async () => {
+  const { useStore } = await import('/src/state/store.ts')
+  const { DIMENSION_TYPES } = await import('/src/core/dimensions.ts')
+  const all = useStore.getState().dimensions
+  const dims = all.filter((d) => DIMENSION_TYPES.some((t) => t.id === d.type)).length
+  return { dims, tols: all.length - dims }
+})
+const tally = await page.$eval('.strip', (el) => ({
+  dims: el.querySelector('[data-test="tally-dimensions"]')?.textContent,
+  tols: el.querySelector('[data-test="tally-tolerances"]')?.textContent,
+}))
+check(kinds.tols > 0 && tally.dims === String(kinds.dims) && tally.tols === String(kinds.tols), `the strip reads DIM ${tally.dims} · GD&T ${tally.tols} (${kinds.dims} dimensions, ${kinds.tols} tolerances)`)
 
 await finish(browser, consoleErrors)

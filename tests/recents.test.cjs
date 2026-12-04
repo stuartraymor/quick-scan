@@ -30,3 +30,28 @@ test('project save replaces the whole archive and preserves the old file on fail
   assert.ok(fs.statSync(locked).isDirectory());
   assert.equal(fs.readdirSync(dir).filter(name => name.endsWith('.tmp')).length, 0);
 });
+
+// 1.3.95: the file replaced is kept as <name>.bak, and the new one is read
+// back before Save says it is saved.
+test('project save keeps the file it replaces as .bak, and none for a new file', async () => {
+  const target = path.join(dir, 'kept.scanruler');
+  const first = Uint8Array.from([0x50, 0x4b, 1, 1]), second = Uint8Array.from([0x50, 0x4b, 2, 2, 2]);
+  assert.deepEqual(await r.writeProject(target, first), { backup: null });
+  assert.equal(fs.existsSync(`${target}.bak`), false);
+  assert.deepEqual(await r.writeProject(target, second), { backup: `${target}.bak` });
+  assert.deepEqual(fs.readFileSync(target), Buffer.from(second));
+  assert.deepEqual(fs.readFileSync(`${target}.bak`), Buffer.from(first));
+  assert.equal(fs.readdirSync(dir).filter(name => name.endsWith('.tmp')).length, 0);
+});
+test('project save refuses an archive that does not read back, and leaves the file there', async () => {
+  const target = path.join(dir, 'readback.scanruler');
+  const good = Uint8Array.from([0x50, 0x4b, 5, 5]);
+  await r.writeProject(target, good);
+  const readFile = fs.promises.readFile;
+  fs.promises.readFile = async (...args) => { const b = await readFile(...args); b[b.length - 1] ^= 0xff; return b; };
+  try {
+    await assert.rejects(r.writeProject(target, Uint8Array.from([0x50, 0x4b, 6, 6])), /did not read back/);
+  } finally { fs.promises.readFile = readFile; }
+  assert.deepEqual(fs.readFileSync(target), Buffer.from(good));
+  assert.equal(fs.readdirSync(dir).filter(name => name.endsWith('.tmp')).length, 0);
+});

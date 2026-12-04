@@ -800,14 +800,20 @@ export function createMeshToolsSession({
 
   // Each solid on offer, meshed once for each shape it has: what is drawn on
   // the part while the tool is in hand, and what the boolean is made with.
+  // A solid no longer on offer (its body or element deleted, or hidden) is
+  // let go when the next one is meshed: the cache used only to grow (1.3.91).
   const solidMeshes = new Map<string, { version: number; mesh: SolidMesh }>()
   const meshOfSolid = async (solid: OfferedSolid): Promise<SolidMesh> => {
     const have = solidMeshes.get(solid.key)
     if (have && have.version === solid.version) return have.mesh
     const mesh = await solid.mesh(BOOLEAN_CHORD_MM)
     solidMeshes.set(solid.key, { version: solid.version, mesh })
+    const onOffer = new Set(booleanSolids().map((s) => s.key))
+    for (const key of solidMeshes.keys()) if (key !== solid.key && !onOffer.has(key)) solidMeshes.delete(key)
     return mesh
   }
+  /** The solids meshed and kept, by key: for the tests. */
+  const keptSolidMeshes = (): string[] => [...solidMeshes.keys()]
 
   /** Make the mesh and the solids in hand one, as the panel says — several
    *  as their union, in one edit — and put the tool away once it is done. */
@@ -1005,6 +1011,7 @@ export function createMeshToolsSession({
     offsetScan,
     shellScan,
     meshOfSolid,
+    keptSolidMeshes,
     previewSplit,
     commitSplit:(preview:ScanEdited,method:'split'|'subtract'|'add',tool:string,run?:EditRun)=>editCopy(
       'Split mesh: '+tool,'Applying the preview…',async()=>{

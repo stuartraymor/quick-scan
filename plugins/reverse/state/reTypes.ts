@@ -243,6 +243,10 @@ export interface SketchDraft {
   /** The pieces selected, for a relation or a dimension. */
   selection: number[]
   selectedConstraint: number | null
+  /** An end point taken on its own by a click right on it (QUICKSURFACE's
+   *  point selection): good only while nothing else is selected — see
+   *  pointInHand. Not saved. */
+  selectedPoint?: Anchor | null
   /** The clicks a drawing tool has collected so far, sheet millimetres. */
   pending: Vec2[]
   /** What each of those clicks snapped to — the end of another piece, or
@@ -374,6 +378,8 @@ export interface RevolveDraft {
    *  — see RevolveFeature. */
   pitch: number
   leftHanded: boolean
+  /** A plain revolve turned the other way about its axis — see RevolveFeature. */
+  reversed?: boolean
   op: BodyOp
 }
 
@@ -429,7 +435,7 @@ export type FeatureDraft = { exprs?: ExprMap } & (
   | { kind: 'cutPlane'; featureId?: number; name?: string; body: number | null; plane: PlaneRef | null; keep: 1 | -1 }
   | { kind: 'mirror'; featureId?: number; name?: string; body: number | null; plane: MirrorPlane | null; join: boolean; symmetry: SymmetryFinding }
   /** `keep`: the tool stays a body of its own (BooleanFeature). */
-  | { kind: 'boolean'; featureId?: number; name?: string; op: BooleanOp; body: number | null; tool: number | null; keep: boolean }
+  | { kind: 'boolean'; featureId?: number; name?: string; divideClosedCylinders?: boolean | 'export'; op: BooleanOp; body: number | null; tool: number | null; keep: boolean }
   | { kind: 'sheet'; planar?: boolean; projectOnto?: number; featureId?: number; name?: string; sketchId: number | null; from: number; to: number }
   | { kind: 'split'; featureId?: number; name?: string; body: number | null; tools: number[]; keep: SplitKeep; tolerance: number; overlap: number; within?: number }
   | { kind: 'loft'; surface?: boolean; featureId?: number; name?: string; sketches: number[]; ruled: boolean; op: BodyOp }
@@ -466,7 +472,7 @@ export type FeatureDraft = { exprs?: ExprMap } & (
    *  and makes the offset a body of its own. */
   | { kind: 'offsetBody'; featureId?: number; name?: string; body: number | null; distance: number; keep: boolean }
   /** A STEP file brought in: the file chosen, its text in stepFiles. */
-  | { kind: 'import'; featureId?: number; name?: string; alignment?:import('../core/features').ImportFeature['alignment']; file: StepFileRef | null }
+  | { kind: 'import'; featureId?: number; name?: string; simplifyPolygonBoundaries?: boolean; restorePeriodicBands?: boolean; alignment?:import('../core/features').ImportFeature['alignment']; file: StepFileRef | null }
   /** Bodies moved and turned, or copies of them (MoveBodyFeature): clicks
    *  on the part pick the bodies, the pivot following them to their
    *  middle; the gizmo or the box's six numbers place them. */
@@ -477,7 +483,7 @@ export type FeatureDraft = { exprs?: ExprMap } & (
   | { kind: 'surface'; createdSheets?: number[]; awaitingType?: boolean; adjustingRegion?: boolean; useShapeExpansion?: boolean; featureId?: number; name?: string; region: Uint32Array; floodDeg: number; paint: boolean; fit: SurfaceFitParams; controlSurface?: PolynomialSurface; shape: SurfaceShape; constrain: ConstrainMode; regionBox?: RegionBox; regionStale?: true | string }
   /** The automatic trim: the surfaces and elements to close into a solid,
    *  the tolerance read off the surfaces' own fits until typed. */
-  | { kind: 'trim'; mergeFaces?: boolean; groupFaces?: boolean; corrections?: { at: Vec3; keep: boolean }[]; removed?: { body: number; at: Vec3 }[]; featureId?: number; name?: string; tools: TrimTool[]; tolerance: number; toleranceTyped: boolean; overlap: number }
+  | { kind: 'trim'; singleOpenPath?: true; sewOnly?: boolean; mergeFaces?: boolean; groupFaces?: boolean; corrections?: { at: Vec3; keep: boolean }[]; removed?: { body: number; at: Vec3 }[]; featureId?: number; name?: string; tools: TrimTool[]; tolerance: number; toleranceTyped: boolean; overlap: number }
   /** A patch network being drawn: the network as the feature holds it, the
    *  curve being drawn, the editor's own undo, and the patch picked in the
    *  readout. */

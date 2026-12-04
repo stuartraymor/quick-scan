@@ -22,7 +22,9 @@ beforeAll(async () => {
   await import('../plugin')
   ;({ sketchOf } = await import('../app/reSketchInput'))
   ;({ featureOf } = await import('../app/reSchemas'))
-})
+  // Loading the whole plugin cold takes 8–15 s on this machine; under the
+  // full suite's load it overran the default 10 s.
+}, 60_000)
 
 /** Two lines meeting at (10, 0), their relations inferred — ids 3 up. */
 function inferred(): Sketch {

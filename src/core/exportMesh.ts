@@ -5,32 +5,55 @@
 // parts apart. Because an STL cannot say its unit, it comes two ways: in
 // millimetres, as everything here is held, or in inches — the same mesh
 // with every vertex divided by 25.4 — for a program that reads an STL as
-// inches.
+// inches. A PLY or an OBJ (exportPlyObj) keeps the mesh indexed, and the
+// PLY its colours: the two forms QUICKSURFACE's Export Scan Data writes
+// beside the STL.
 
-import { build3mf, type MeshPart } from './export3mf'
+import { build3mf, weldExact, type MeshPart } from './export3mf'
+import { buildMeshObj, buildMeshPly } from './exportPlyObj'
 import { buildBinaryStl } from './exportStl'
 import { rigidApplyToPoints, type Rigid } from './deviation/rigid'
 import { MM_PER_INCH } from './units'
 
-/** What a mesh is written as. 'stl-in' is an STL in inches; the other two
+/** What a mesh is written as. 'stl-in' is an STL in inches; the others
  *  are in millimetres. */
-export type MeshFormat = 'stl' | 'stl-in' | '3mf'
+export type MeshFormat = 'stl' | 'stl-in' | '3mf' | 'ply' | 'obj'
 
 /** The formats the agent's commands take: the two in millimetres, which is
  *  what every command answers in. */
 export const MESH_FORMATS: readonly MeshFormat[] = ['stl', '3mf']
 
 /** Every format the export button offers. */
-export const MESH_EXPORT_FORMATS: readonly MeshFormat[] = ['stl', 'stl-in', '3mf']
+export const MESH_EXPORT_FORMATS: readonly MeshFormat[] = ['stl', 'stl-in', 'ply', 'obj', '3mf']
 
-export const MESH_FORMAT_LABEL: Record<MeshFormat, string> = { stl: 'STL', 'stl-in': 'STL in inches', '3mf': '3MF' }
+export const MESH_FORMAT_LABEL: Record<MeshFormat, string> = { stl: 'STL', 'stl-in': 'STL in inches', '3mf': '3MF', ply: 'PLY', obj: 'OBJ' }
 
 export interface MeshFile {
   bytes: Uint8Array
   mimeType: string
   /** The file name's ending, without the dot. */
-  extension: 'stl' | '3mf'
+  extension: 'stl' | '3mf' | 'ply' | 'obj'
   triangles: number
+}
+
+/** A part with each vertex once. The arrays a scan is drawn from carry a
+ *  second copy of a vertex on each sharp edge (so the two sides shade
+ *  apart), and a mesh read from an STL repeats a vertex for every corner:
+ *  written as they are, an indexed file would hold the mesh cut open along
+ *  those edges. Colours follow the vertex kept. */
+function once(part: MeshPart): MeshPart {
+  const welded = weldExact(part.positions, part.indices ?? null)
+  if (welded.vertices.length === part.positions.length && part.indices && welded.triangles.length === part.indices.length) return part
+  let colors: Uint8Array | null = null
+  if (part.colors && part.colors.length >= part.positions.length) {
+    colors = new Uint8Array(welded.first.length * 3)
+    for (let v = 0; v < welded.first.length; v++) {
+      colors[v * 3] = part.colors[welded.first[v] * 3]
+      colors[v * 3 + 1] = part.colors[welded.first[v] * 3 + 1]
+      colors[v * 3 + 2] = part.colors[welded.first[v] * 3 + 2]
+    }
+  }
+  return { ...part, positions: welded.vertices, indices: welded.triangles, colors }
 }
 
 /** The parts in one file. An STL has no parts: theirs are written one after
@@ -45,6 +68,8 @@ export function buildMeshFile(format: MeshFormat, parts: readonly MeshPart[], tr
   const one = parts.length === 1 ? parts[0] : mergeParts(parts)
   const triangles = Math.floor((one.indices ? one.indices.length : one.positions.length / 3) / 3)
   if (triangles === 0) return null
+  if (format === 'ply') return { bytes: new Uint8Array(buildMeshPly(once(one), transform, title)), mimeType: 'application/octet-stream', extension: 'ply', triangles }
+  if (format === 'obj') return { bytes: new TextEncoder().encode(buildMeshObj(parts.map(once), transform, title)), mimeType: 'model/obj', extension: 'obj', triangles }
   // In inches the pose is applied first, in the millimetres it is given in,
   // and the result divided down: scaled first, the move would be 25.4 times
   // too long.

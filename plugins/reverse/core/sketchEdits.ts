@@ -2,10 +2,10 @@
 // Independent sketch edits. Inputs are immutable; failed edits return no partial sketch.
 import type { Vec2 } from '../../../src/core/flat/types'
 import { finiteSplineCrossings } from './cornerJoin'
-import { nearestOnSpline, splineCurve, splineEnd, splineStretch } from './sketchSpline'
+import { isClosed, nearestOnSpline, splineCurve, splineEnd, splineStretch } from './sketchSpline'
 import { tangentArc } from './draw'
 import { mirrorPoint } from './mirrorRelation'
-import { addConstraint, addEntity, anchorPoint, arcPoint, cloneSketch, damagedPiece, entityOf, nearestOnEntity, patternPieces, removeEntities, type Anchor, type Constraint, type ConstraintInput, type EntityInput, type Sketch, type SketchEntity, type SketchLine } from './sketch'
+import { addConstraint, addEntity, anchorPoint, arcPoint, cloneSketch, constraintEntities, damagedPiece, entityOf, isDimension, nearestOnEntity, patternPieces, removeEntities, type Anchor, type AnchorAt, type Constraint, type OnTarget, type ConstraintInput, type EntityInput, type Sketch, type SketchEntity, type SketchLine } from './sketch'
 
 export type SketchEditResult = { ok: true; sketch: Sketch; ids: number[] } | { ok: false; error: string }
 const fail = (error: string): SketchEditResult => ({ ok: false, error })
@@ -42,35 +42,79 @@ export function duplicateSelected(input: Sketch, ids: readonly number[], delta: 
   return good(sketch, patternPieces(sketch, ids, { kind: 'rectangular', count: 2, step: delta }).flat())
 }
 
-/** Copy about exactly one selected construction line. No symmetry is added. */
+/** QUICKSURFACE's Mirror (8.0.128, read 2026-12-02): the pieces selected
+ *  with exactly one construction line, mirrored about that line at once,
+ *  each copy held to its original by Symmetric relations about it. */
 export function mirrorSelected(input: Sketch, ids: readonly number[]): SketchEditResult {
   const pieces = selected(input, ids)
   const axes = pieces.filter((e): e is SketchLine => e.kind === 'line' && Boolean(e.construction))
   if (axes.length !== 1) return fail('Select the pieces and exactly one construction line to mirror about.')
   const axis = axes[0]
-  return mirrorAbout(input, pieces.filter(e => e.id !== axis.id).map(e => e.id), { a: axis.a, b: axis.b })
+  return mirrorAbout(input, pieces.filter(e => e.id !== axis.id).map(e => e.id), { a: axis.a, b: axis.b, about: { line: axis.id } })
 }
 
-/** A mirror line: any two distinct points on it, in sheet millimetres. */
-export interface MirrorAxis { a: Vec2; b: Vec2 }
+/** What a Symmetric relation names as its mirror line. */
+export type SymmetricAbout = Extract<Constraint, { kind: 'symmetric' }>['about']
+
+/** A mirror line: any two distinct points on it, in sheet millimetres. With
+ *  `about` — the sketch line, sheet axis or plane it is — the copies stay
+ *  mirror images: each is held to its original by Symmetric relations about
+ *  it, as QUICKSURFACE does. Without it the copies are free. */
+export interface MirrorAxis { a: Vec2; b: Vec2; about?: SymmetricAbout }
+
+/** Whether a piece is its own mirror image about the line through `a` along
+ *  the unit `u`: a copy of it would lie on it. */
+function ownImage(e: SketchEntity, reflect: (p: Vec2) => Vec2, phi: number, tol: number): boolean {
+  const same = (p: Vec2, q: Vec2) => norm(sub(p, q)) <= tol
+  const onAxis = (p: Vec2) => same(reflect(p), p)
+  if (e.kind === 'point') return onAxis(e.p)
+  if (e.kind === 'circle') return onAxis(e.c)
+  if (e.kind === 'line') return (onAxis(e.a) && onAxis(e.b)) || (same(reflect(e.a), e.b) && same(reflect(e.b), e.a))
+  if (e.kind === 'arc') {
+    if (!onAxis(e.c)) return false
+    const start = mod(2 * phi - e.start - e.sweep), gap = Math.abs(start - mod(e.start))
+    return Math.min(gap, TAU - gap) * Math.max(e.r, 1) <= tol
+  }
+  const pts = e.pts.map(reflect)
+  return pts.every((p, i) => same(p, e.pts[i])) || pts.every((p, i) => same(p, e.pts[e.pts.length - 1 - i]))
+}
 
 /** Copies the pieces reflected about the line through `axis`. The pieces may
- *  lie anywhere — touching the line or far from it; their exact definitions
+ *  lie anywhere — touching the line or far from it, past its ends: the line
+ *  is taken as the whole straight line it lies on. Their exact definitions
  *  are reflected (ends, centres, control points, arc sweep, end directions)
- *  and the originals are left as they are. Nothing is joined to the line. */
+ *  and the originals are left as they are. A piece that is its own mirror
+ *  image (lying along the line, or centred on it and symmetric about it) is
+ *  not copied: the copy would lie on it.
+ *
+ *  With `axis.about`, as QUICKSURFACE's Mirror (8.0.128, 2026-12-02): every
+ *  copy is held to its original by Symmetric relations about the line — a
+ *  line by its ends, an arc by its ends and centre, a circle or a point by
+ *  its centre (a circle's size stays its own). Dimensions are not copied;
+ *  the joins among the pieces are, and so are the relations the Symmetric
+ *  ones do not already imply (a copied circle's Equal or Tangent, say). A
+ *  copy's point that falls on its original's — an end lying on the line —
+ *  is joined to it, so a half profile and its mirror make one closed
+ *  profile. A spline's copy is held point by point (its ends and fit
+ *  points or poles), as QUICKSURFACE ties it (read 2026-12-02, 1.3.88). */
 export function mirrorAbout(input: Sketch, ids: readonly number[], axis: MirrorAxis): SketchEditResult {
   if (!axis.a.every(Number.isFinite) || !axis.b.every(Number.isFinite)) return fail('The mirror line must be finite.')
   const damaged = damagedPiece(input, ids)
   if (damaged) return fail(damaged)
   const d = sub(axis.b, axis.a), length = norm(d)
   if (length < EPS) return fail('The mirror line has no length.')
-  const copyIds = selected(input, ids).map(e => e.id)
-  if (!copyIds.length) return fail('Select at least one piece to mirror.')
-  const anchor = axis.a
+  const axisLine = axis.about && typeof axis.about === 'object' && 'line' in axis.about ? axis.about.line : null
+  const chosen = selected(input, ids).filter(e => e.id !== axisLine)
+  if (!chosen.length) return fail('Select at least one piece to mirror.')
+  const anchor = axis.a, phi = Math.atan2(d[1], d[0])
+  const reflect = (p: Vec2): Vec2 => mirrorPoint(p, anchor, [d[0] / length, d[1] / length])
+  const tol = 1e-6 * (1 + Math.max(...chosen.flatMap(e => sketchExtent(e))))
+  const pieces = chosen.filter(e => !ownImage(e, reflect, phi, tol))
+  if (!pieces.length) return fail(chosen.length === 1 ? 'That piece is its own mirror image about this line: a copy would lie on it.' : 'Every piece selected is its own mirror image about this line: the copies would lie on them.')
+  const copyIds = pieces.map(e => e.id)
   const sketch = cloneSketch(input), oldConstraints = new Set(sketch.constraints.map(c => c.id))
   const made = patternPieces(sketch, copyIds, { kind: 'rectangular', count: 2, step: [0, 0] }).flat()
-  const set = new Set(made), arcs = new Set<number>(), phi = Math.atan2(d[1], d[0])
-  const reflect = (p: Vec2): Vec2 => mirrorPoint(p, anchor, [d[0] / length, d[1] / length])
+  const set = new Set(made), arcs = new Set<number>()
   for (const e of sketch.entities) {
     if (!set.has(e.id)) continue
     if (e.kind === 'line') { e.a = reflect(e.a); e.b = reflect(e.b) }
@@ -99,8 +143,85 @@ export function mirrorAbout(input: Sketch, ids: readonly number[], axis: MirrorA
     if (Math.abs(v[0]) < EPS) { c.kind = 'vertical'; return true }
     return false
   })
+  if (axis.about) linkMirror(sketch, pieces, made, axis.about, oldConstraints, tol)
   return good(sketch, made)
 }
+
+/** The largest coordinate size a piece reaches, for a tolerance. */
+function sketchExtent(e: SketchEntity): number[] {
+  const abs = (p: Vec2) => [Math.abs(p[0]), Math.abs(p[1])]
+  if (e.kind === 'line') return [...abs(e.a), ...abs(e.b)]
+  if (e.kind === 'arc' || e.kind === 'circle') return [...abs(e.c), e.r]
+  if (e.kind === 'point') return abs(e.p)
+  return e.pts.flatMap(abs)
+}
+
+/** QUICKSURFACE's link between a mirror's copies and their originals (see
+ *  mirrorAbout). The copies' new relations are pruned to what the
+ *  Symmetric ones leave unsaid, so a mirror adds nothing redundant. */
+function linkMirror(sketch: Sketch, originals: readonly SketchEntity[], copies: readonly number[], about: SymmetricAbout, before: ReadonlySet<number>, tol: number): void {
+  const copySet = new Set(copies)
+  const kindOf = (id: number) => entityOf(sketch, id)?.kind
+  // Pinned whole by its Symmetric relations: a line, an arc, a point; a
+  // circle only by its centre. A spline is held by its points but not its
+  // end directions, so the relations it shares are kept.
+  const held = (id: number) => { const k = kindOf(id); return k === 'line' || k === 'arc' || k === 'point' }
+  const anchorHeld = (a: Anchor) => held(a.entity) || (kindOf(a.entity) === 'circle' && a.at === 'center')
+  sketch.constraints = sketch.constraints.filter(c => {
+    if (before.has(c.id)) return true
+    if (isDimension(c)) return false
+    if (c.kind === 'coincident') return true
+    if (c.kind === 'concentric') return !(['arc', 'circle'].includes(kindOf(c.a) ?? '') && ['arc', 'circle'].includes(kindOf(c.b) ?? ''))
+    if (c.kind === 'pointOn') return !(anchorHeld(c.p) && 'line' in c.on && held(c.on.line)) && !(anchorHeld(c.p) && 'curve' in c.on && held(c.on.curve))
+    return !constraintEntities(c).every(held)
+  })
+  // The copies' anchors joined among themselves count once.
+  const parent = new Map<string, string>()
+  const key = (a: Anchor) => `${a.entity}:${a.at}`
+  const find = (k: string): string => { let r = k; while (parent.has(r) && parent.get(r) !== r) r = parent.get(r)!; return r }
+  for (const c of sketch.constraints) {
+    if (before.has(c.id) || c.kind !== 'coincident' || !copySet.has(c.p.entity) || !copySet.has(c.q.entity)) continue
+    const a = find(key(c.p)), b = find(key(c.q))
+    if (a !== b) parent.set(a, b)
+  }
+  const done = new Set<string>()
+  originals.forEach((orig, i) => {
+    const copy = entityOf(sketch, copies[i])
+    if (!copy) return
+    // A reflection runs an arc the other way round: its start is the
+    // image of the original's end.
+    const pairs: [AnchorAt, AnchorAt][] =
+      copy.kind === 'line' ? [['a', 'a'], ['b', 'b']]
+        : copy.kind === 'arc' ? [['a', 'b'], ['b', 'a'], ['center', 'center']]
+          : copy.kind === 'circle' || copy.kind === 'point' ? [['center', 'center']]
+            // A spline point by point, in the same order: its ends as ends
+            // (so a join between copies counts once), every other point by
+            // its index; a closed one has no ends, only points.
+            : copy.pts.map((_, i): [AnchorAt, AnchorAt] => { const at: AnchorAt = isClosed(copy) ? `p${i}` : i === 0 ? 'a' : i === copy.pts.length - 1 ? 'b' : `p${i}`; return [at, at] })
+    for (const [ca, oa] of pairs) {
+      const group = find(key({ entity: copy.id, at: ca }))
+      if (done.has(group)) continue
+      done.add(group)
+      const q: Anchor = { entity: copy.id, at: ca }, p: Anchor = { entity: orig.id, at: oa }
+      // On the line the copy's point is the original's own: joined, as
+      // QUICKSURFACE's copy of a line ending on the axis starts there.
+      if (norm(sub(anchorPoint(copy, ca), anchorPoint(orig, oa))) <= tol) {
+        addConstraint(sketch, { kind: 'coincident', p: q, q: p })
+        // And kept on the line, so the shared point dragged stays a mirror
+        // point — unless something already holds it there.
+        if (typeof about === 'object') {
+          const on: OnTarget = 'line' in about ? { line: about.line } : { datum: about.datum }
+          const same = (a: Anchor) => a.entity === p.entity && a.at === p.at
+          const already = sketch.constraints.some(c =>
+            (c.kind === 'pointOn' && same(c.p) && JSON.stringify(c.on) === JSON.stringify(on)) ||
+            ('line' in about && c.kind === 'coincident' && ((same(c.p) && c.q.entity === about.line) || (same(c.q) && c.p.entity === about.line))))
+          if (!already) addConstraint(sketch, { kind: 'pointOn', p, on })
+        }
+      } else addConstraint(sketch, { kind: 'symmetric', p, q, about })
+    }
+  })
+}
+
 
 /** Positive distance is left of a line's direction, inward on CCW round pieces.
  * Connected line corners use intersections. Curved joins and spline offsets are rejected. */

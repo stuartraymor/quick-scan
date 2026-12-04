@@ -10,7 +10,8 @@
 // results, read only — are listed here with Copy and boxed over the view.
 
 import { useDialogDrag } from './useDialogDrag'
-import { useEffect, useRef, useState } from 'react'
+import { useViewRedraw } from './useViewRedraw'
+import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useShell } from '../state/shellStore'
 import { snapFlags, useSnapFilter } from '../state/snapFilterStore'
@@ -270,13 +271,9 @@ function MeasureLayer() {
   const pending = useMeasureTool((s) => s.pending)
   const preview = useMeasureTool((s) => s.preview)
   const len = useLength()
-  const [, redraw] = useState(0)
-  useEffect(() => {
-    let id = 0
-    const tick = () => { redraw((n) => n + 1); id = requestAnimationFrame(tick) }
-    id = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(id)
-  }, [])
+  // Follows the view as it moves, and only then (1.3.75: it re-rendered on
+  // every frame the tool was open).
+  useViewRedraw(items.length > 0 || Boolean(pending) || Boolean(preview))
   const at = useShell.getState().screenPointOf
   if (!at) return null
   const fig = (mm: number) => `${len.toDisplay(mm).toFixed(4)} ${len.word()}`

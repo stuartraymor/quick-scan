@@ -9,7 +9,7 @@ import { InfoDot } from '../../../src/ui/InfoDot'
 import { RefPicker } from '../../../src/ui/RefPicker'
 import { NameField } from '../../../src/ui/RefSelect'
 import type { AxisRef, SketchFeature } from '../core/features'
-import { revolveAngle, revolveDraftReady, useReverse } from '../state/reStore'
+import { revolveAngle, revolveDraftReady, revolveShown, revolveTyped, useReverse } from '../state/reStore'
 import { AnalysisRow, Num, OpFields, PreviewLine, ProfilesField, useRegionCount } from './featureFields'
 
 export function RevolveEditor() {
@@ -101,11 +101,27 @@ export function RevolveEditor() {
         label="Angle"
         unit="°"
         testId="revolve-angle" slot="angleDeg"
-        value={draft.angleDeg}
+        value={revolveShown(draft)}
         nominal="angle"
-        onCommit={(v) => set({ angleDeg: revolveAngle(v, draft.pitch) })}
-        hint={coil ? 'Degrees turned — any number of turns: 1080° is three. The ring about the axis drags it, round and round.' : "360° for a whole body of revolution — a full turn at most; tick Coil to turn on past it. The ring about the axis drags it."}
+        places={6}
+        signedNumber
+        onCommit={(v) => {
+          // Typed past what a revolve takes — 400°, or a sign on a coil — and
+          // so left as it was: the box goes back to what is kept.
+          const next = revolveTyped(v, draft.pitch)
+          if (next.angleDeg === draft.angleDeg && Boolean(next.reversed) === Boolean(draft.reversed && !coil)) return revolveShown(draft) === v
+          set(next)
+        }}
+        hint={coil ? 'Degrees turned — any number of turns: 1080° is three. The ring about the axis drags it, round and round.' : "360° for a whole body of revolution — a full turn at most; tick Coil to turn on past it. Kept as typed: 33.75 is 33.75°. A negative angle turns the other way from the sketch. The ring about the axis drags it."}
       />
+      {!coil && (
+        <div className="toolrow">
+          <button className="withicon" data-test="revolve-reverse" aria-pressed={Boolean(draft.reversed)} disabled={draft.angleDeg >= 360} title={draft.angleDeg >= 360 ? 'A full turn is the same both ways round' : 'Turn the other way from the sketch about the axis — the same as a negative angle'} onClick={() => set({ reversed: !draft.reversed })}>
+            <Icon name="flip" size={16} />
+            Reverse direction
+          </button>
+        </div>
+      )}
       {coil && (
         <>
           <Num

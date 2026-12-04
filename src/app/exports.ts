@@ -3,15 +3,19 @@
 // analytic STEP, and the scan itself as a mesh (STL or 3MF) or a point cloud
 // in the pose it is shown in.
 import type { RefObject } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { drawnFit } from '../core/elements/assumed'
-import type { StepSection } from '../core/exportStep'
+import type { StepSection, StepStyle } from '../core/exportStep'
 import { buildMeshFile, type MeshFormat } from '../core/exportMesh'
+import { MAP_Z_TO_Y, mapPoints, MODEL_PRIMITIVE_KINDS, type ModelExportFile, type ModelExportLine, type ModelExportPrimitive, pointsAsc } from '../core/exportModel'
 import type { CloudFormat } from '../core/exportPointCloud'
+import { rigidApplyToPoints } from '../core/deviation/rigid'
 import { computeVertexNormals } from '../core/geometry/normals'
 import { liftFlatFit } from '../core/section/lift'
 import { shadowRegions } from '../core/section/shadow'
 import type { PrismInput } from '../core/stepBrep'
-import { fileSafe } from '../core/project/manifest'
+import { documentStem, fileSafe } from '../core/project/manifest'
+import { useDocument } from '../state/documentStore'
 import { isExtruded } from '../state/sectionModel'
 import { useStore, type Section } from '../state/store'
 import { useDeviation } from '../state/deviationStore'
@@ -34,12 +38,18 @@ export const saveFile = (name: string, blob: Blob) => {
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
-/** The stem every export is built on: the project's name, else the scan's
- *  without its extension, else `fallback`. */
+/** The stem every export is built on: the project's name, else the project
+ *  file it was opened from or saved to, else the scan's without its
+ *  extension, else `fallback`. Before 1.3.74 an unnamed project opened from
+ *  `part.scanruler` exported under its scan's name while its title bar read
+ *  "part". */
 export const exportStem = (fallback = 'scan'): string => {
   const s = useStore.getState()
   const named = s.projectName ? fileSafe(s.projectName) : ''
-  return named !== '' ? named : s.fileName ? s.fileName.replace(/\.[^.]+$/, '') : fallback
+  if (named !== '') return named
+  const file = documentStem(useDocument.getState().name)
+  if (file !== '') return file
+  return s.fileName ? s.fileName.replace(/\.[^.]+$/, '') : fallback
 }
 
 /** Lazy export modules can fail to load (for example after a deployment).
@@ -104,6 +114,29 @@ export const saveBuilt = (file: BuiltFile | null) => {
   useStore.getState().setStatus(file.status)
 }
 
+/** Whether the elements' STEP file would hold anything in that style: a
+ *  fitted element, something measured on a section's sheet in 2D Measure, or,
+ *  as solids, a section's extruded shadow. Every Export-elements key asks
+ *  this — the measuring panel's, the ribbon's and the app menu's — so they
+ *  agree on when there is nothing to write (1.3.72; before, only the panel had
+ *  the key). */
+export function elementsStepHasContent(
+  style: StepStyle,
+  { elements, sections }: { elements: readonly { fit?: unknown }[]; sections: readonly Section[] },
+  flat: Parameters<typeof sectionElementsOf>[0],
+): boolean {
+  if (elements.some((e) => e.fit)) return true
+  if (sections.some((sec) => sectionElementsOf(flat, sec.id).some((el) => el.fit))) return true
+  return style === 'solids' && sections.some((sec) => isExtruded(sec) && !!sec.cut?.shadow)
+}
+
+/** The same, live, for a key's disabled state. */
+export function useElementsStepReady(style: StepStyle): boolean {
+  const store = useStore(useShallow((s) => ({ elements: s.elements, sections: s.sections })))
+  const flat = useFlat(useShallow((f) => ({ subject: f.subject, elements: f.elements, sheets: f.sheets })))
+  return elementsStepHasContent(style, store, flat)
+}
+
 /** The created elements as analytic STEP geometry — and with them, in a
  *  group per section, what was measured on the sections. Null with nothing
  *  to export. */
@@ -147,8 +180,49 @@ export async function buildElementsStep(): Promise<BuiltFile | null> {
   }
 }
 
+/** The fitted primitives Export Model writes with the CAD model, as
+ *  QUICKSURFACE writes the primitives it extracted: every shown plane as a
+ *  bounded face, every shown cylinder, cone, sphere and torus as a closed
+ *  solid — at the extents drawn, with an assumed diameter where one was
+ *  given — each a STEP file of its own. Points, lines and circles are
+ *  measurements, not model: those stay Export Elements'. */
+export async function buildModelPrimitives(): Promise<ModelExportPrimitive[]> {
+  const store = useStore.getState()
+  if (store.elementsHidden) return []
+  const els = store.elements.filter((e) => e.visible && e.fit && MODEL_PRIMITIVE_KINDS.has(e.fit.kind))
+  if (els.length === 0) return []
+  const { buildStepFile } = await import('../core/exportStep')
+  const stamp = new Date().toISOString().slice(0, 19)
+  return els.map((e) => ({
+    id: e.id,
+    name: e.name,
+    color: e.color,
+    step: buildStepFile([{ name: e.name, fit: drawnFit(e.fit!, e.assumed, e.extend) }], store.fileName ?? 'scan', stamp, 'solids'),
+  }))
+}
+
+/** The visible fitted lines as Export Model's IGES writes them: each the
+ *  stretch that is drawn, end to end. */
+export function buildModelLines(): ModelExportLine[] {
+  const store = useStore.getState()
+  if (store.elementsHidden) return []
+  return store.elements.flatMap((e) => {
+    if (!e.visible || e.fit?.kind !== 'line' || !(e.fit.length > 0)) return []
+    const { center: c, dir: d, length } = e.fit
+    const h = length / 2
+    return [{ name: e.name, a: [c[0] - d[0] * h, c[1] - d[1] * h, c[2] - d[2] * h], b: [c[0] + d[0] * h, c[1] + d[1] * h, c[2] + d[2] * h] } satisfies ModelExportLine]
+  })
+}
+
 /** Hand the created elements over as analytic STEP geometry. */
 export const exportElementsStep = () => runExport(async () => saveBuilt(await buildElementsStep()))
+
+/** The ribbon's and the app menu's Elements as STEP: the form is chosen with
+ *  the command, and remembered as the panel's STEP form is. */
+export const exportElementsStepAs = (style: StepStyle) => {
+  useStore.getState().setStepStyle(style)
+  return exportElementsStep()
+}
 
 /** The scan as a mesh file — an STL or a 3MF — in the pose it is being
  *  shown in. Null with no scan on the viewport.
@@ -158,14 +232,17 @@ export const exportElementsStep = () => runExport(async () => saveBuilt(await bu
  *  on the scan's group matrix so the fit can be watched and undone, and it
  *  has to be applied on the way out. Either way what lands on disk is the
  *  part where the user can see it. A 3MF keeps the scan's own colours, a
- *  textured scan's. */
-export function buildScanMesh(scene: SceneManager | null, format: MeshFormat): BuiltFile | null {
+ *  textured scan's. `shownOnly` leaves out the triangles hidden on the
+ *  viewport (Export Visible); otherwise every triangle is written. */
+export function buildScanMesh(scene: SceneManager | null, format: MeshFormat, shownOnly = false): BuiltFile | null {
   const store = useStore.getState()
   const geometry = scene?.scanGeometry()
-  if (!geometry || !store.fileName) return null
+  if (!scene || !geometry || !store.fileName) return null
   const positions = geometry.getAttribute('position')?.array as Float32Array | undefined
   if (!positions) return null
-  const index = geometry.getIndex()?.array as Uint32Array | Uint16Array | undefined
+  // The whole scan: triangles hidden by Hide Selected / Isolate are still
+  // the scan's (Export Visible is the command that leaves them out).
+  const index = (shownOnly ? geometry.getIndex() : scene.scanWholeIndex())?.array as Uint32Array | Uint16Array | undefined
   const colors = geometry.getAttribute('surface')?.array as Uint8Array | undefined
   const align = useDeviation.getState().align
   const moved = align !== null || store.appliedAlignment !== null
@@ -174,7 +251,7 @@ export function buildScanMesh(scene: SceneManager | null, format: MeshFormat): B
     format,
     [{ name: stem, positions, indices: index ?? null, colors: colors ?? null }],
     align?.transform ?? null,
-    `ScanRuler scan export - ${stem}`,
+    `Quick Scan scan export - ${stem}`,
   )
   if (!file) return null
   // Never the name it came in under, however little has happened to it: the
@@ -206,7 +283,7 @@ export const exportVisibleScan = (sceneRef: RefObject<SceneManager | null>) =>
       useStore.getState().setStatus('Nothing to export — the scan is hidden. Show it, then Export Visible.')
       return
     }
-    saveBuilt(buildScanMesh(scene, 'stl'))
+    saveBuilt(buildScanMesh(scene, 'stl', true))
   })
 
 /** The scan as a point cloud — every vertex with its normal, in the pose it
@@ -243,7 +320,7 @@ export async function buildScanPointCloud(scene: SceneManager | null, format: Cl
   const transform = align?.transform ?? null
   const bytes =
     format === 'ply'
-      ? new Uint8Array(buildPointCloudPly(positions, normals, transform, `ScanRuler point cloud - ${stem}`))
+      ? new Uint8Array(buildPointCloudPly(positions, normals, transform, `Quick Scan point cloud - ${stem}`))
       : textBytes(buildPointCloudXyz(positions, normals, transform))
   const points = positions.length / 3
   return {
@@ -254,6 +331,27 @@ export async function buildScanPointCloud(scene: SceneManager | null, format: Cl
       normals ? ' with normals' : ''
     }${moved ? ', in its aligned position' : ''}.`,
   }
+}
+
+/** Export Model › Scan or Sketch points: the scan's own vertices, a line
+ *  each as `x,y,z` — the ASC QUICKSURFACE writes — in the pose the scan is
+ *  shown in. Null with no scan on the viewport. */
+export function buildScanAsc(scene: SceneManager | null, mapZToY: boolean): ModelExportFile | null {
+  const store = useStore.getState()
+  const geometry = scene?.scanGeometry()
+  if (!scene || !geometry || !store.fileName) return null
+  const drawn = geometry.getAttribute('position')?.array as Float32Array | undefined
+  if (!drawn) return null
+  let xyz = drawn.subarray(0, scene.scanVertexCount() * 3)
+  if (xyz.length === 0) return null
+  const align = useDeviation.getState().align
+  if (align) {
+    xyz = new Float32Array(xyz)
+    rigidApplyToPoints(align.transform, xyz)
+  }
+  if (mapZToY) xyz = mapPoints(xyz, MAP_Z_TO_Y)
+  const points = xyz.length / 3
+  return { mimeType: 'text/plain', bytes: textBytes(pointsAsc(xyz)), what: `${points.toLocaleString('en-US')} scan point${points === 1 ? '' : 's'}` }
 }
 
 /** Hand the scan back as a point cloud. */

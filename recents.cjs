@@ -7,7 +7,7 @@ const path = require('node:path');
 
 const MAX = 12;
 const LARGEST = 1.5 * 1024 ** 3;
-const OPENABLE = new Set(['.scanruler', '.stl', '.ply', '.obj', '.3mf', '.step', '.stp', '.png', '.jpg', '.jpeg']);
+const OPENABLE = new Set(['.scanruler', '.stl', '.ply', '.obj', '.3mf', '.step', '.stp', '.iges', '.igs', '.asc', '.xyz', '.png', '.jpg', '.jpeg']);
 
 const allowed = p => typeof p === 'string' && path.isAbsolute(p) && OPENABLE.has(path.extname(p).toLowerCase());
 
@@ -38,18 +38,41 @@ function read(file, p) {
   if (size > LARGEST) throw new Error('That file is too large to open from the recent list.');
   return { name: path.basename(p), data: fs.readFileSync(p) };
 }
+/** Whether `file` holds exactly `bytes`, read back from the disk. */
+async function holds(file, bytes) {
+  const back = await fs.promises.readFile(file);
+  return back.length === bytes.byteLength && Buffer.compare(back, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)) === 0;
+}
 /** Replace only a complete project archive. A failed write leaves the previous
- *  file intact, including when the disk is full or the destination is locked. */
+ *  file intact, including when the disk is full or the destination is locked.
+ *  The archive is read back before it takes the file's place, and again once
+ *  it has; the file it replaces is kept beside it as `<name>.bak` (1.3.95).
+ *  Returns that backup's path, or null when there was no file to replace. */
 async function writeProject(file, bytes) {
   if (!path.isAbsolute(file) || path.extname(file).toLowerCase() !== '.scanruler') throw Error('Choose a .scanruler project file.');
   if (!(bytes instanceof Uint8Array) || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw Error('Invalid project archive.');
-  const temp = path.join(path.dirname(file), `.quickscan-${require('node:crypto').randomUUID()}.tmp`);
-  const handle = await fs.promises.open(temp, 'wx');
+  const id = require('node:crypto').randomUUID();
+  const temp = path.join(path.dirname(file), `.quickscan-${id}.tmp`);
+  const kept = path.join(path.dirname(file), `.quickscan-${id}.bak.tmp`);
+  let backup = null;
   try {
+    const handle = await fs.promises.open(temp, 'wx');
     try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
+    if (!(await holds(temp, bytes))) throw Error('The project did not read back as it was written; the file already there is unchanged.');
+    const previous = await fs.promises.stat(file).catch(e => { if (e.code === 'ENOENT') return null; throw e; });
+    if (previous && !previous.isFile()) throw Error('A folder has that name.');
+    if (previous) {
+      // Copied, then renamed into place, so a backup is never half written.
+      await fs.promises.copyFile(file, kept);
+      backup = `${file}.bak`;
+      await fs.promises.rename(kept, backup);
+    }
     await fs.promises.rename(temp, file);
   } finally {
     await fs.promises.rm(temp, { force: true }).catch(() => {});
+    await fs.promises.rm(kept, { force: true }).catch(() => {});
   }
+  if (!(await holds(file, bytes))) throw Error(`The saved project did not read back as it was written.${backup ? ` The version before is kept as ${path.basename(backup)}.` : ''}`);
+  return { backup };
 }
 module.exports = { writeProject, MAX, allowed, load, remember, clear, describe, read };

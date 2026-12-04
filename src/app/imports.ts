@@ -39,21 +39,25 @@ export interface PreparedImage {
 }
 
 /** Busy/error reporting belongs to the whole import, not its individual
- *  members. Failures preserve the session and its previous status message. */
+ *  members. Failures preserve the session and its previous status message.
+ *  True when the job ran through; false when it was not started or failed
+ *  (1.3.74: a recovery checkpoint is let go once its restore went through). */
 export function runImport(
   queue: ImportQueue,
   statusText: string,
   job: () => Promise<void>,
   shouldStart: () => boolean = () => true,
-): Promise<void> {
+): Promise<boolean> {
   return queue.run(async () => {
-    if (!shouldStart()) return
+    if (!shouldStart()) return false
     const previousStatus = useStore.getState().statusText
     useStore.setState({ busy: true, errorText: null, statusText })
     try {
       await job()
+      return true
     } catch (e) {
       useStore.setState({ statusText: previousStatus, errorText: e instanceof Error ? e.message : String(e) })
+      return false
     } finally {
       useStore.setState({ busy: false })
     }
@@ -74,7 +78,7 @@ const NO_VIEW: PreparedView = { commit() {}, dispose() {} }
 export async function prepareScan(client: MeshWorkerClient, scene: SceneManager | null, file: File, crease: CreaseSetting, transform?: Rigid, given: MeshUnits = 'mm'): Promise<PreparedScan> {
   if (!isModelFile(file.name)) throw new Error(isTextureFile(file.name)
     ? `${file.name} is part of a textured scan — open it together with its OBJ (pick or drop the OBJ, the .mtl and the image at once, or drop their folder).`
-    : 'Unsupported file type — use STL, PLY, OBJ, 3MF or STEP.')
+    : 'Unsupported scan type — use STL, PLY, OBJ, 3MF, STEP or ASC.')
   const units = is3mfFile(file.name) ? 'mm' : given // units-ok: a 3MF file is in millimetres, a MeshUnits id
   const buffer = await file.arrayBuffer()
   const extras = await companionBytes(companionsOf(file))

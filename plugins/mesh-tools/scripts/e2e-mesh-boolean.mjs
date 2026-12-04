@@ -75,7 +75,11 @@ check((await text('[data-test=chip-move-face]')) === 'Move faces', 'the cylinder
 await click(page, '[data-test=chip-move-face]')
 await page.waitForSelector('[data-test=move-face-editor]')
 check(/3 faces picked/.test(await text('[data-test=move-face-face]')), 'the box holds the wall and both ends')
+// Changing what made the faces is the box's to choose (a Move face is added
+// by default): ticked, the ends go into the extrude and the wall into the circle.
 await re(() => window.__re.store.getState().setFeatureDraft({ offset: 0.5 }))
+await page.waitForSelector('[data-test=move-face-history]')
+if (!(await page.$eval('[data-test=move-face-history]', (e) => e.checked))) await click(page, '[data-test=move-face-history]')
 await page.waitForSelector('[data-test=move-face-plan]')
 const plan = await text('[data-test=move-face-plan]')
 console.log('plan:', plan)
@@ -168,10 +172,21 @@ await sleep(600)
 // ---- the copy exported as an STL, read back --------------------------------------------
 const dir = mkdtempSync(join(tmpdir(), 'scanruler-boolean-'))
 const cdp = await downloadsTo(page, dir)
+// Export is a menu of formats. At the foot of the scrolled inspector, opening
+// it moved the inspector's scroll, and the menu shut as it opened (1.3.93).
 await click(page, '[data-test=export-edited]')
+await sleep(300)
+check((await page.$eval('[data-test=export-edited]', (b) => b.getAttribute('aria-expanded'))) === 'true', 'Export ▾ at the foot of the inspector opens, and stays open')
+await click(page, '[data-test=export-edited-stl]')
 const stlFile = await awaitDownload(dir, '.stl')
 const stl = stlFile ? { name: stlFile, bytes: readFileSync(join(dir, stlFile)) } : null
 check(Boolean(stl), `the edited copy downloaded${stl ? ` as ${stl.name}` : ''}`)
+// A scroll of the panel once the menu is open still closes it.
+await click(page, '[data-test=export-edited]')
+await sleep(300)
+await page.$eval('[data-test=export-edited]', (b) => { const body = b.closest('.inspector-body'); body.scrollTop = Math.max(0, body.scrollTop - 40) })
+await sleep(300)
+check((await page.$eval('[data-test=export-edited]', (b) => b.getAttribute('aria-expanded'))) === 'false', 'and a scroll of the panel afterwards closes it')
 if (stl) {
   const n = stl.bytes.readUInt32LE(80)
   check(n === copyTriangles && stl.bytes.length === 84 + 50 * n, `the STL holds the copy's ${n} triangles`)

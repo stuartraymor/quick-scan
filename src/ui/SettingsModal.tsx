@@ -7,7 +7,7 @@
 // are not here: those change with the job in hand and live on the view bar,
 // in the corner of the stage.
 
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore, type InputHTMLAttributes } from 'react'
 import { useAgentConnectionHint } from '../commands/agentSetup'
 import { COLORMAPS, colormapById, cssRgb, legendGradient } from '../core/field/colormap'
 import { CREASE_ANGLE_DEG, CREASE_ANGLE_MAX, CREASE_ANGLE_MIN, CREASE_ANGLE_STEP, type CreaseMode } from '../core/geometry/crease'
@@ -16,7 +16,7 @@ import { DISPLAY_UNITS } from '../core/units'
 import { useAgentLink } from '../commands/agentLink'
 import { betaOn, betaPlugins, pluginEnabled, plugins, setBetaOn } from '../plugins/registry'
 import { useHintPrefs } from '../state/hintStore'
-import { UI_THEMES, usePrefs } from '../state/prefsStore'
+import { UI_THEMES, usePrefs, type SettingsPageId } from '../state/prefsStore'
 import { useStore } from '../state/store'
 import { LINE_MAX, LINE_MIN, LINE_STEP } from '../viewer/lineWidths'
 import { SCHEMES, schemeById } from '../viewer/navSchemes'
@@ -86,19 +86,47 @@ function BetaWorkspaces() {
   )
 }
 
+/** A whole-number box of Settings, committed on Enter or on leaving it. It
+ *  used to write every keystroke: cleared, it snapped to its default at once,
+ *  and a value typed next was appended to that default (1.3.92). Left empty
+ *  or unchanged it changes nothing; out of range, the store keeps it in range
+ *  and the box shows what was kept. */
+function SettingsNumber({ value, commit, ...input }: { value: number; commit: (v: number) => void } & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'defaultValue' | 'onChange' | 'type'>) {
+  return (
+    <input
+      {...input}
+      type="number"
+      key={value}
+      defaultValue={value}
+      onBlur={(e) => {
+        const text = e.target.value.trim()
+        if (text !== '' && Number.isFinite(Number(text)) && Number(text) !== value) commit(Number(text))
+        // Shown again either way: a commit the store keeps at the value held
+        // re-renders nothing, and the text typed would stay on screen.
+        e.target.value = String(value)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+      }}
+    />
+  )
+}
+
 const SETTINGS_PAGES = [
   { id: 'navigation', label: 'Navigation' },
   { id: 'display', label: 'Display' },
   { id: 'other', label: 'Other' },
   { id: 'workspace', label: 'Workspace' },
   { id: 'agents', label: 'AI & beta' },
-] as const
+] as const satisfies readonly { id: SettingsPageId; label: string }[]
 type SettingsPage = (typeof SETTINGS_PAGES)[number]['id']
 
 export function SettingsModal() {
   // The page shown; Navigation first, as QUICKSURFACE opens its options.
   const [page, setPage] = useState<SettingsPage>('navigation')
   const open = usePrefs((s) => s.settingsOpen)
+  const target = usePrefs((s) => s.settingsTarget)
+  useEffect(() => { if (open && target) setPage(target) }, [open, target])
   const close = usePrefs((s) => s.openSettings)
   const uiTheme = usePrefs((s) => s.uiTheme)
   const setUiTheme = usePrefs((s) => s.setUiTheme)
@@ -165,6 +193,7 @@ export function SettingsModal() {
     <div className="modalback" onClick={() => close(false)}>
       <div
         className="modal settings"
+        data-ai-theme={page === 'agents' ? '' : undefined}
         data-test="settings-modal"
         role="dialog"
         aria-labelledby="settings-title"
@@ -370,12 +399,12 @@ export function SettingsModal() {
         </label>
         <div className="settings-line">
           <label htmlFor="arrowrotate">When pressing CTRL + arrow key rotate by</label>
-          <input id="arrowrotate" data-test="arrow-rotate" type="number" min={1} max={180} step={1} value={arrowRotate} onChange={(e) => usePrefs.getState().setArrowRotateDeg(Number(e.target.value))} />
+          <SettingsNumber id="arrowrotate" data-test="arrow-rotate" min={1} max={180} step={1} value={arrowRotate} commit={(v) => usePrefs.getState().setArrowRotateDeg(v)} />
           <span>degrees</span>
         </div>
         <div className="settings-line">
           <label htmlFor="arrowroll">When pressing ALT + arrow key rotate around view direction by</label>
-          <input id="arrowroll" data-test="arrow-roll" type="number" min={1} max={180} step={1} value={arrowRoll} onChange={(e) => usePrefs.getState().setArrowRollDeg(Number(e.target.value))} />
+          <SettingsNumber id="arrowroll" data-test="arrow-roll" min={1} max={180} step={1} value={arrowRoll} commit={(v) => usePrefs.getState().setArrowRollDeg(v)} />
           <span>degrees</span>
         </div>
         <button type="button" data-test="navigation-defaults" onClick={() => usePrefs.getState().navigationDefaults()}>Defaults</button>
@@ -457,7 +486,7 @@ export function SettingsModal() {
           </label>
           <div className="settings-line">
             <span />
-            <input type="number" min={1} max={240} step={1} data-test="save-warn-minutes" value={saveWarnMinutes} disabled={!saveWarn} onChange={(e) => usePrefs.getState().setSaveWarnMinutes(Number(e.target.value))} />
+            <SettingsNumber min={1} max={240} step={1} data-test="save-warn-minutes" value={saveWarnMinutes} disabled={!saveWarn} commit={(v) => usePrefs.getState().setSaveWarnMinutes(v)} />
             <span>minutes</span>
           </div>
           <small>A local checkpoint of the work is kept every few seconds as well, offered back after a crash.</small>
@@ -598,14 +627,13 @@ export function SettingsModal() {
         </label>
         <div className="setting">
           <label htmlFor="agentport">Port</label>
-          <input
+          <SettingsNumber
             id="agentport"
             data-test="agent-port"
-            type="number"
             min={1}
             max={65535}
             value={agentPort}
-            onChange={(e) => setAgentPort(Number(e.target.value))}
+            commit={setAgentPort}
           />
           <label htmlFor="agenttoken">Token</label>
           <input

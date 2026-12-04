@@ -29,6 +29,10 @@ export type PackedProject = { name: string; bytes: Uint8Array } | { error: strin
 export interface ProjectHost {
   /** The session as a project file — what Save Project downloads. */
   save(): Promise<PackedProject>
+  /** The host wrote the file save() handed it and read it back as `sha256`:
+   *  the session counts as saved as it was then (1.3.95). False when it is
+   *  not that file. Absent where nothing keeps a saved state (headless). */
+  confirmSaved?(sha256: string, path?: string): boolean
   /** Open a project in place of the session. `discard` stands in for the
    *  question a person is asked before work is thrown away. */
   open(file: File, discard: boolean): Promise<void>
@@ -74,6 +78,10 @@ export interface CommandHost {
 
 let host: CommandHost | null = null
 
+/** Whether a file is being read into the session: the document is being
+ *  replaced, and nothing of the old one should be changed meanwhile. */
+export const sessionImporting = (): boolean => Boolean(host?.session.imports.busy)
+
 /** What the session is busy with right now, in a few words, or null when a
  *  command may change it. */
 export function sessionBusy(): string | null {
@@ -90,7 +98,6 @@ export function sessionBusy(): string | null {
   // by whatever set it off: a picture taken before it lands is bare.
   if (d.referenceStatus === 'running') return 'the deviation map on the reference is being measured'
   if (useThickness.getState().status === 'running') return 'the wall thickness is being measured'
-  if (useFlat.getState().imageBusy) return 'the image is being read'
   if (s.draft?.status === 'fitting' || s.elements.some((e) => e.status === 'fitting')) return 'an element is being fitted'
   return pluginBusy()
 }

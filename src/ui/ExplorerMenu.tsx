@@ -3,7 +3,7 @@
 // rows so every object reads and behaves alike: one right-click menu with
 // check items and shortcuts, the Delete confirmation that lists dependents,
 // Properties, and the system colour picker behind "Color ...".
-import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useDismiss } from './useDismiss'
 
@@ -39,11 +39,21 @@ function tidy(items: readonly (ExplorerMenuItem | false | null | undefined)[]): 
   return out
 }
 
-export function ExplorerMenu({ at, head, items, onClose, testId }: { at: ExplorerMenuAt; head?: string; items: readonly (ExplorerMenuItem | false | null | undefined)[]; onClose: () => void; testId?: string }) {
+export function ExplorerMenu({ at, head, items, onClose, testId, note }: { at: ExplorerMenuAt; head?: string; items: readonly (ExplorerMenuItem | false | null | undefined)[]; onClose: () => void; testId?: string;
+  /** Why commands here are greyed — an open tool to finish first, work to
+   *  wait for — shown under the list while any of them is. */
+  note?: string | null }) {
   const ref = useRef<HTMLDivElement>(null)
   useDismiss(true, onClose, { outside: '.explorer-core-menu' })
   useEffect(() => { ref.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true }) }, [])
   const list = tidy(items)
+  // Kept on screen by its real height: the row count the caller guessed does
+  // not know of the reason line, nor of commands a plugin added.
+  const [top, setTop] = useState(at.y)
+  useLayoutEffect(() => {
+    const height = ref.current?.getBoundingClientRect().height ?? 0
+    setTop(Math.max(4, Math.min(at.y, window.innerHeight - height - 4)))
+  }, [at.y, list.length, note])
   const move = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     event.preventDefault()
@@ -52,7 +62,7 @@ export function ExplorerMenu({ at, head, items, onClose, testId }: { at: Explore
     const at = buttons.indexOf(document.activeElement as HTMLButtonElement)
     buttons[(at + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length].focus()
   }
-  return createPortal(<div ref={ref} role="menu" aria-label={head ? `${head} actions` : 'Object actions'} className="explorer-core-menu" data-test={testId} style={{ left: at.x, top: at.y, zIndex: 1000 }} onKeyDown={move} onContextMenu={event => event.preventDefault()}>
+  return createPortal(<div ref={ref} role="menu" aria-label={head ? `${head} actions` : 'Object actions'} className="explorer-core-menu" data-test={testId} style={{ left: at.x, top, zIndex: 1000 }} onKeyDown={move} onContextMenu={event => event.preventDefault()}>
     {head && <div className="explorer-core-menu-head">{head}</div>}
     {list.map((item, index) => item === 'separator'
       ? <div key={`sep-${index}`} role="separator" className="explorer-core-menu-sep" />
@@ -63,6 +73,7 @@ export function ExplorerMenu({ at, head, items, onClose, testId }: { at: Explore
           <span className="explorer-core-menu-label">{item.label}</span>
           {item.shortcut && <kbd>{item.shortcut}</kbd>}
         </button>)}
+    {note && list.some(item => item !== 'separator' && item.disabled) && <div className="explorer-core-menu-note" data-test="explorer-menu-note">Greyed commands: {note}</div>}
   </div>, document.body)
 }
 

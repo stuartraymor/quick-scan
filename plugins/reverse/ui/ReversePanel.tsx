@@ -18,7 +18,6 @@ import { SuppressedRow, SuppressKey, useFeatureMenu } from './FeatureMenu'
 import { SweepIcon } from './SweepFields'
 import { useStore } from '../../../src/state/store'
 import { useDocumentOrder } from '../../../src/state/documentOrderStore'
-import { useThickness } from '../../../src/state/thicknessStore'
 import { useLength } from '../../../src/app/useUnits'
 import type { SketchChains } from '../app/useReverseWorkspace'
 import { ElementRow } from '../../../src/ui/ElementRow'
@@ -35,13 +34,16 @@ import { bodiesOfPick } from '../core/bodyFolders'
 import { ThreadIcon } from './ThreadIcon'
 import { bodyFeatureReading, FEATURE_ICONS, keyParameter } from './featureReading'
 import { PlaybackBar, PlaybackKey } from './Playback'
+import { shellWallFromMap } from '../app/shellWall'
 import { KeyIcon } from './reIcons'
 import { StepFileKey } from './featureFields'
+import { cadImportName } from '../core/exchange/cadFile'
 import { PlaneSelect } from './PlaneSelect'
 import { ExtrudeEditor } from './ExtrudeEditor'
 import { RevolveEditor } from './RevolveEditor'
 import { FeatureEditor } from './FeatureEditor'
 import { NoteList } from './NoteList'
+import { usePlaneEyes } from '../state/rePlaneEyes'
 import { fittedOf, useFitMarks } from '../app/reFitMarks'
 
 /** The coordinate planes' rows in the body list, in CAD's order: XY, XZ, YZ. */
@@ -70,7 +72,7 @@ export function ReversePanel({ onOpenScan, onExportStep, onCompare, chainsOf }: 
   const results = useReverse((s) => s.results)
   const bodies = useReverse((s) => s.bodies)
   const bodyStyles = useReverse((s) => s.bodyStyles)
-  const planesShown = useReverse((s) => s.planesShown)
+  const planesShown = usePlaneEyes()
   const building = useReverse((s) => s.building)
   const buildError = useReverse((s) => s.buildError)
   const sketchDraft = useReverse((s) => s.sketchDraft)
@@ -108,14 +110,9 @@ export function ReversePanel({ onOpenScan, onExportStep, onCompare, chainsOf }: 
     return met.length > 0 ? `Cuts ${met.map(bodyNames).join(', ')}` : 'Cut'
   }
   /** The shell's wall from the Thickness map's reading of the part, when
-   *  one was measured: its mean, to the twentieth of a millimetre — or, in
-   *  inches, to the round inch step beside it (0.005 in). */
+   *  one was measured (shellWallFromMap). */
   const startShell = (init?: Partial<FeatureDraft>) => {
-    const t = useThickness.getState()
-    const mean = t.status === 'ready' && t.stats && Number.isFinite(t.stats.mean) && t.stats.mean > 0 ? t.stats.mean : null
-    const inchStep = len.step(0.05)
-    const wall = mean === null ? null : len.units === 'mm' ? Math.round(mean * 20) / 20 : len.fromDisplay(Math.round(len.toDisplay(mean) / inchStep) * inchStep)
-    re.getState().startFeature('shell', { ...(wall !== null ? { thickness: wall, thicknessFrom: 'map' as const } : {}), ...init })
+    re.getState().startFeature('shell', { ...shellWallFromMap(), ...init })
   }
   const ready = kernelStatus === 'ready'
   const sketches = features.filter((f): f is SketchFeature => f.kind === 'sketch')
@@ -132,7 +129,7 @@ export function ReversePanel({ onOpenScan, onExportStep, onCompare, chainsOf }: 
   const hasShadow = sections.some((x) => x.kind === 'shadow')
   // A Patch network's sheet is a skin of the part: it goes into the file too.
   const canExport = bodies.some((b) => b.visible && (b.closed || b.surface)) && !building
-  const canCompare = Boolean(fileName) && bodies.some((b) => b.visible && !b.surface) && !building && !busy
+  const canCompare = Boolean(fileName) && bodies.some((b) => b.visible) && !building && !busy
 
   // The rollback bar: dragged between the rows, it lands in the gap nearest
   // the cursor — counted in rows above it — and the list is rolled there as
@@ -287,9 +284,9 @@ export function ReversePanel({ onOpenScan, onExportStep, onCompare, chainsOf }: 
               <Icon name="extract" />
               <span>Extract</span>
             </button>
-            <StepFileKey testId="feature-import" disabled={!ready} title="Bring a STEP file in as bodies of its own — a bought-in part, a mating part, the CAD model to check the scan against. A body for every solid in the file, named as the file names its parts; Move body puts them where they belong" onFile={(file) => re.getState().startFeature('import', { file, name: file.name.replace(/\.(step|stp)$/i, '') })}>
+            <StepFileKey testId="feature-import" disabled={!ready} title="Bring a STEP or IGES file in as bodies of its own — a bought-in part, a mating part, the CAD model to check the scan against. A body for every solid in the file (an IGES file’s faces are sewn into bodies), named as the file names its parts; Move body puts them where they belong" onFile={(file) => re.getState().startFeature('import', { file, name: cadImportName(file.name) })}>
               <KeyIcon name="importStep" />
-              <span>Import STEP</span>
+              <span>Import CAD</span>
             </StepFileKey>
             <button data-test="feature-shell" disabled={!hasBody} title="Hollow the body to a wall — click the faces to open, or none for a closed hollow; the wall comes from the Thickness map when one was measured" onClick={() => startShell()}>
               <Icon name="shell" />
@@ -311,7 +308,7 @@ export function ReversePanel({ onOpenScan, onExportStep, onCompare, chainsOf }: 
               <Icon name="moveFace" />
               <span>Move face</span>
             </button>
-            <button data-test="feature-delete-face" disabled={!hasBody} title="Delete faces of the body and heal the gap — a fillet, a chamfer, a hole or a boss taken out, the faces round it run on to close over where it was: click a face of it, and the rest of the round or hole comes with it" onClick={() => re.getState().startFeature('deleteFace')}>
+            <button data-test="feature-delete-face" disabled={!hasBody} title="Delete faces of the body and heal the gap — a fillet, a chamfer, a hole or a boss taken out, the faces round it run on to close over where it was: click a face of it, and the rest of the round or hole comes with it. On a surface the faces are taken off and the rest stays" onClick={() => re.getState().startFeature('deleteFace')}>
               <KeyIcon name="deleteFace" />
               <span>Delete face</span>
             </button>
@@ -441,7 +438,7 @@ export function ReversePanel({ onOpenScan, onExportStep, onCompare, chainsOf }: 
                   ? `${resultText(f, r)} · ${keyParameter(f, len.units)}${exprNote(f)} · ${f.kind === 'extrude' && f.face ? `pulls a face of ${bodyNames(f.face.body)}` : `${f.regions.length} profile${f.regions.length === 1 ? '' : 's'} of ${features.find((g) => g.id === f.sketchId)?.name ?? 'a sketch'}`}`
                   : (() => {
                       const b = bodyFeatureReading(f, bodyNames, { sections, elements }, len.units)
-                      const extra = r?.surface ? ` · σ ${len.fmt(r.surface.rms, 3)}` : r?.trim ? (r.trim.closed ? ` · solid, ${r.trim.kept} of ${r.trim.faces} faces` : ` · open, ${r.trim.openEdges.length} open edge${r.trim.openEdges.length === 1 ? '' : 's'}`) : ''
+                      const extra = r?.surface ? ` · σ ${len.fmt(r.surface.rms, 3)}` : r?.trim ? (r.trim.kept === 0 ? ' · 0 faces' : r.trim.closed ? ` · solid, ${r.trim.kept} of ${r.trim.faces} faces` : ` · open, ${r.trim.openEdges.length} open edge${r.trim.openEdges.length === 1 ? '' : 's'}`) : ''
                       return `${b.text}${extra} — ${b.title}`
                     })()
             // A number an agent had fitted to the scan: said so, with how well.
@@ -451,7 +448,9 @@ export function ReversePanel({ onOpenScan, onExportStep, onCompare, chainsOf }: 
                 <b className="warn" data-test="feature-failed" title={r.message}>
                   ⚠
                 </b>
-              ) : r?.trim && !r.trim.closed ? (
+              ) : r?.trim?.kept === 0 ? (
+                  <b title={about}>0 faces</b>
+                ) : r?.trim && !r.trim.closed ? (
                 <b className="warn" title={about}>
                   ⚠ open
                 </b>

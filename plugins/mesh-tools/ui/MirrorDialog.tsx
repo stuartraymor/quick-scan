@@ -3,6 +3,7 @@
 // origin, picked from three tiles as in QUICKSURFACE.
 
 import { useState } from 'react'
+import { usePanelTool } from '../../../src/state/panelAccess'
 
 export type MirrorPlane = 'OXY' | 'OYZ' | 'OXZ'
 
@@ -25,10 +26,11 @@ interface Props {
 }
 
 export function MirrorDialog({ planes, onApply, onApplyPlane, onClose }: Props) {
+  usePanelTool('Mirror')
   const [plane, setPlane] = useState<MirrorPlane | null>('OXY')
   const [fitted, setFitted] = useState<number | null>(null)
   return (
-    <div className="modalback" data-test="mirror-dialog" onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}>
+    <div className="modalback tool-backdrop" data-test="mirror-dialog" onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}>
       <form className="modal" style={{ width: 260, display: 'grid', gap: 10, padding: 14 }}
         onSubmit={(e) => { e.preventDefault(); const f = planes.find((p) => p.id === fitted); if (f) onApplyPlane(f); else if (plane) onApply(plane); onClose() }}>
         <header style={{ fontWeight: 600 }}>Mirror</header>

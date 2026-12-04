@@ -19,6 +19,7 @@ const { DesktopRibbon } = await import('../src/ui/DesktopRibbon')
 
 const noop = () => {}
 const props = {
+  canRegister: false, registrationOpen: false,
   onFit: noop, onSection: noop, onAlign: noop, onAutoAlign: noop, onFineAlign: noop, onPointAlign: noop,
   onExport: noop, onOpen: noop, onSave: noop, onSaveAs: noop, onDeselect: noop, onSnapshot: noop, onSurfaceArea: noop, onVolume: noop, onHideSelected: noop,
   onIsolate: noop, onShowHidden: noop, savable: false,
@@ -58,7 +59,7 @@ describe('QUICKSURFACE ribbon parity', () => {
     const html = render('analysis')
     expect(groups(html)).toEqual(['Tools', 'Control', 'Inspection', 'Assistant'])
     const keys = [...html.matchAll(/class="ribbon-text-key[^"]*"[^>]*>(?:<[^>]+>)*([^<]+)</g)].map(m => m[1])
-    expect([...tools(html), ...keys]).toEqual(expect.arrayContaining(['Measure', 'Surface Area', 'Volume', 'Zebra Stripes', 'Environment Map', 'Draft', 'Snapshot', 'Compare', 'Compare to other meshes', 'Wall thickness', '2D Measure']))
+    expect([...tools(html), ...keys]).toEqual(expect.arrayContaining(['Measure', 'Surface Area', 'Volume', 'Zebra Stripes', 'Environment Map', 'Draft', 'Snapshot', 'Compare', 'Compare to other meshes', 'Section', 'Wall thickness', '2D Measure']))
   })
 
   it('Scan Data › Export Visible exports the scan mesh, not the elements STEP (audit W-01)', () => {
@@ -101,7 +102,7 @@ describe('QUICKSURFACE ribbon parity', () => {
     const html = render('construct')
     expect(groups(html)).toEqual(['From scan data', 'Primitives', 'Assistant'])
     const keys = [...html.matchAll(/<button class="(?:desktop-ribbon-tool|ribbon-text-key(?: with-icon)?)"[^>]*>(?:<[^>]+>)*?<span>([^<]*)<\/span>/g)].map((m) => m[1])
-    expect(keys.slice(0, 12)).toEqual(['Extract primitives', 'Plane', 'Middle plane', 'Plane along path', 'Plane through sketch line', 'Plane from 2D sketch', 'Cylinder', 'Cone', 'Sphere', 'Symmetry Plane', 'Reference Line', 'Reference Point'])
+    expect(keys.slice(0, 16)).toEqual(['Extract primitives', 'Plane', 'Middle plane', 'Plane along path', 'Plane through sketch line', 'Plane from 2D sketch', 'Plane from current view', 'Cylinder', 'Cone', 'Sphere', 'Symmetry Plane', 'Reference Line', 'Reference Point', 'Plane from CAD', 'Cylinder from CAD', 'Cone from CAD'])
   })
 
   it('Edit / View exposes Edit and the standard View commands in reference order', () => {
@@ -112,12 +113,15 @@ describe('QUICKSURFACE ribbon parity', () => {
     expect(keys.slice(0, 11)).toEqual(['Undo', 'Redo', 'Rebuild', 'Top', 'Left', 'Front', 'Bottom', 'Right', 'Back', 'Linear', 'Studio'])
   })
 
-  it('keeps the AI tab while the Align menu has the four observed reference commands', () => {
+  it('keeps the AI tab and exposes Auto Align in the Align menu', () => {
     expect(groups(render('ai'))).toEqual(expect.arrayContaining(['Connection', 'Rebuild', 'Notes']))
     const html = render('main')
     const menu = html.match(/data-test="align-menu"[\s\S]*?<\/details>/)?.[0] ?? ''
-    expect((menu.match(/data-test="ribbon-/g) ?? []).length).toBe(4)
-    expect(menu).not.toContain('Automatic alignment')
+    // QUICKSURFACE's five methods, then Quick Scan's Move / rotate by numbers
+    // (1.3.74; Reset alignment too where the host wires it).
+    expect((menu.match(/data-test="ribbon-/g) ?? []).length).toBe(6)
+    expect(menu).toContain('data-test="ribbon-move-rotate-by-numbers-"')
+    expect(menu).toContain('data-test="ribbon-auto-align-"')
     expect(menu).toContain('Align Interactive')
   })
 
@@ -138,6 +142,9 @@ describe('QUICKSURFACE ribbon parity', () => {
         const name = decode(m[2])
         const native = NATIVE_TIPS[name]
         if (!native) continue
+        // QUICKSURFACE's CAD Mirror (a body about a plane) has no tooltip of
+        // its own; the scan Mirror's text would tell the wrong story there.
+        if (tab !== 'scan' && name === 'Mirror') { expect(decode(m[1]), `${tab} › Mirror`).not.toContain('scan data'); continue }
         expect(decode(m[1]).split('\n')[0], `${tab} › ${name}`).toBe(native)
         checked++
       }

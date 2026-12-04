@@ -7,7 +7,7 @@
 // Prereqs: dev server running (npm run dev), Chrome installed.
 //   node scripts/e2e-project.mjs
 import { existsSync, mkdirSync, readdirSync, statSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import {
   canvasRect,
   check,
@@ -22,9 +22,14 @@ import {
   selectByLabel,
   shotPath,
   sleep,
+  startDimension,
 } from './e2e-lib.mjs'
+import { ballPairScan } from './e2e-fixtures.mjs'
 
-const STL = process.env.STL ?? repoFile('ballbar.stl')
+// The real scan where it is at hand; else two balls at its measured distance
+// (only an 84-byte stub of ballbar.stl is kept, since 1.3.69).
+const REAL = repoFile('ballbar.stl')
+const STL = process.env.STL ?? (existsSync(REAL) && statSync(REAL).size > 1000 ? REAL : ballPairScan({ distance: 148.64 }))
 const DL_DIR = repoFile('e2e-out/project-dl')
 rmSync(DL_DIR, { recursive: true, force: true })
 mkdirSync(DL_DIR, { recursive: true })
@@ -43,7 +48,7 @@ const posA = await fitBall(page, rect, false, 1)
 const posB = await fitBall(page, rect, true, 2)
 if (!posA || !posB) fail('both spheres fitted')
 
-await click(page, '[data-test="new-dimension"]')
+await startDimension(page)
 await selectByLabel(page, '[data-test="dim-ref-0"]', 'Sphere 1')
 await selectByLabel(page, '[data-test="dim-ref-1"]', 'Sphere 2')
 await page.waitForSelector('[data-test="add-dimension"]:not([disabled])', { timeout: 10_000 })
@@ -68,12 +73,13 @@ for (let i = 0; i < 100 && !file; i++) {
 }
 check(!!file, 'a .scanruler file was downloaded')
 if (!file) await finish(browser, consoleErrors)
-check(file.endsWith('ballbar.scanruler'), `named after the scan: ${file}`)
+const stem = basename(STL).replace(/\.stl$/i, '')
+check(file.endsWith(`${stem}.scanruler`), `named after the scan: ${file}`)
 const saved = statSync(file).size
 const stl = statSync(STL).size
 console.log(`sizes: stl ${stl} → project ${saved}`)
 check(saved < stl, 'the archive is smaller than the STL alone')
-check(/Project saved/.test(await page.$eval('.strip', (el) => el.textContent)), 'status says saved')
+check(/Project downloaded — [\d.]+ MB\. Not marked saved/.test(await page.$eval('.strip', (el) => el.textContent)), 'status says downloaded, not saved (1.3.95: a browser download is out of sight)')
 
 // ---- reload and open ----
 await page.reload({ waitUntil: 'networkidle0' })
@@ -94,9 +100,13 @@ check(
 )
 check(JSON.stringify(after.dims) === JSON.stringify(before.dims), 'dimension value comes back identical')
 check(
-  /ballbar\.stl/.test(await page.$eval('.file-info', (el) => el.textContent)),
+  (await page.$eval('.file-info', (el) => el.textContent)).includes(basename(STL)),
   'scan file name restored',
 )
+// Not "Untitled project": the document goes by the file it was opened from (1.3.72).
+const title = await page.$eval('[data-test="project-name"]', (el) => ({ value: el.value, placeholder: el.placeholder, tab: document.title }))
+check(title.value === '' && title.placeholder === basename(file).replace(/\.scanruler$/, ''), `the title bar goes by the opened file: ${title.placeholder}`)
+check(title.tab.startsWith(`${title.placeholder} — Quick Scan`), `so does the browser tab: ${title.tab}`)
 await page.screenshot({ path: shotPath('project-reopened.png') })
 
 // ---- dirty guard: opening again over work asks first ----

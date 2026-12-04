@@ -36,17 +36,23 @@ export function dimensionSketchSelection(): void {
   else re.setSketchTool('dimension')
 }
 
-/** With exactly one construction line among the selection, mirror about it
- *  at once (the quick path); otherwise open Mirror mode to pick the axis. */
+/** Mirror Entities. Pieces selected with exactly one construction line are
+ *  mirrored about it at once, as QUICKSURFACE does. Anything else — nothing
+ *  selected, no construction line, several — opens Mirror mode, where the
+ *  pieces and the one mirror line are picked on the sheet (QUICKSURFACE
+ *  refuses those with a message). A lone construction line selected comes
+ *  in as the mirror line. */
 export function mirrorSelectedSketchEntities(): void {
   const draft = useReverse.getState().sketchDraft
-  if (!draft?.selection.length) return
+  if (!draft) return
   const chosen = new Set(draft.selection)
   const axes = draft.sketch.entities.filter((e) => chosen.has(e.id) && e.kind === 'line' && e.construction)
   closeSketchToolOverlays()
   if (axes.length === 1 && draft.selection.length > 1) { mirrorSketchSelection(); return }
   activateSketchTool('select')
-  useSketchMirror.getState().start(draft.selection)
+  const only = axes.length === 1 ? axes[0] : null
+  const axis = only?.kind === 'line' ? { a: only.a, b: only.b, entity: only.id, infinite: false, label: `Construction line ${only.id}`, about: { line: only.id } } : null
+  useSketchMirror.getState().start(axis)
 }
 
 /** Duplicate / Pattern: the selected pieces copied in one of four modes,

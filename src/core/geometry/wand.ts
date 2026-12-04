@@ -89,6 +89,10 @@ export function wandGrow(graph: TriangleGraph, seed: number, degrees: number): U
 export function wandGrowBoth(graph: TriangleGraph, seed: number, degrees: number): { vertices: Uint32Array; triangles: Uint32Array } {
   const { count, normals, corners, next, vertexSpan } = graph
   if (!(seed >= 0 && seed < count) || !Number.isFinite(degrees)) return { vertices: new Uint32Array(0), triangles: new Uint32Array(0) }
+  if (degrees === 0) {
+    const vertices = Uint32Array.from(new Set(corners.subarray(seed * 3, seed * 3 + 3))).sort()
+    return { vertices, triangles: Uint32Array.of(seed) }
+  }
   // A small tolerance so an exact fold at the slider's value is taken.
   const limit = Math.cos((Math.min(Math.max(degrees, 0), 180) * Math.PI) / 180) - 1e-9
   const taken = new Uint8Array(count)

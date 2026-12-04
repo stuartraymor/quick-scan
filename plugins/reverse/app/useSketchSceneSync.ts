@@ -34,8 +34,8 @@ import { useHeldDimension } from '../state/heldDimensionStore'
 import { fmtLen } from '../../../src/core/units'
 import { useRePrefs } from '../state/rePrefs'
 import { arcThrough, chainArcStart, dragHandleAt, sketchHoverAt, splineClosesAt, useReverse, type SketchHover } from '../state/reStore'
-import { sketchDragGuide, sketchDragSnap } from '../state/reSketchSlice'
-import type { FlatScene, SketchDimensionItem } from '../../../src/viewer/FlatScene'
+import { pointInHand, sketchDragGuide, sketchDragSnap } from '../state/reSketchSlice'
+import type { DraftStroke, FlatScene, SketchDimensionItem } from '../../../src/viewer/FlatScene'
 import { SKETCH_DOT, SKETCH_LINE, sketchPalette } from '../viewer/sketchPalette'
 import { exactComb } from '../core/curvatureComb'
 import { useSketchCurvature } from '../state/sketchCurvatureStore'
@@ -280,6 +280,39 @@ export function controlPolygonMarks(points: readonly Vec2[], unitsPerPixel: numb
   return result
 }
 
+/** A dashed guide from `a` to `b` only — the alignment a dragged end was
+ *  put on (QUICKSURFACE draws the run-on of a level line out to the end, or
+ *  the line come level or plumb along itself). */
+export function dragAlignMarks(a: Vec2, b: Vec2, radius: number): FlatFit[] {
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1])
+  if (!(length > 1e-9) || !(radius > 0) || !Number.isFinite(radius)) return []
+  const dir: Vec2 = [(b[0] - a[0]) / length, (b[1] - a[1]) / length]
+  const step = Math.max(radius * 0.8, length / 180)
+  const fits: FlatFit[] = []
+  for (let t = 0; t < length; t += step) {
+    const last = Math.min(length, t + step * 0.5)
+    const fit = lineFit([a[0] + dir[0] * t, a[1] + dir[1] * t], [a[0] + dir[0] * last, a[1] + dir[1] * last])
+    if (fit) fits.push(fit)
+  }
+  return fits
+}
+
+/** Above every piece, the lit one in hand included (4.5, and Analysis's
+ *  4.6): the plumb guide lies along the very line being dragged. */
+export const ALIGN_GUIDE_ORDER = 4.8
+
+/** The alignment guide as QUICKSURFACE draws it, white dashes, here edged
+ *  in near-black so they read on the pale lit line as well as on the
+ *  sheet. */
+export function alignGuideStrokes(a: Vec2, b: Vec2, radius: number): DraftStroke[] {
+  const fits = dragAlignMarks(a, b, radius)
+  if (fits.length === 0) return []
+  return [
+    { fits, color: '#111111', width: SKETCH_LINE.piece + 1, drawOrder: ALIGN_GUIDE_ORDER },
+    { fits, color: '#ffffff', width: SKETCH_LINE.piece - 0.5, drawOrder: ALIGN_GUIDE_ORDER + 0.05 },
+  ]
+}
+
 export function dragCarrierMarks(a: Vec2, b: Vec2, at: Vec2, radius: number): FlatFit[] {
   const dx = b[0] - a[0]
   const dy = b[1] - a[1]
@@ -458,6 +491,13 @@ export function useSketchSceneSync({
   /** The bounds pushSheet last laid the sheet to, since the sheet was
    *  mounted — null before the first, which is framed at once. */
   const laidBounds = useRef<string | null>(null)
+  /** Whether this sheet is still owed its one flight: it was laid while the
+   *  scan was being cut for it, and no slice has been on it yet. */
+  const cutAwaited = useRef(false)
+  const sliceSeen = useRef(false)
+  /** The sketch the sheet was laid for: another one put on the same sheet
+   *  (a saved sketch opened over the one in hand) is framed as a first lay. */
+  const laidFor = useRef<number | 'new' | null>(null)
   const candidates = (): Projectable[] => {
     const d = useReverse.getState()
     const key = `${d.bodiesVersion}:${d.sketchDraft?.featureId ?? 'new'}:${d.sketchDraft ? JSON.stringify(d.sketchDraft.frame) : ''}`
@@ -499,11 +539,31 @@ export function useSketchSceneSync({
       y1 = 50
     }
     const pad = Math.max(5, 0.15 * Math.hypot(x1 - x0, y1 - y0))
-    // Laid again — the slice came in, or moved with the plane — the view
-    // flies to the new framing, and the 3D view under it with it; bounds
-    // that did not change leave the view as the operator has it.
+    // The sheet is framed at once when it is first laid. The view flies
+    // once more only for the slice that sheet was waiting on — the scan was
+    // still being cut when the sketch opened — and the 3D view under it
+    // with it. Any later change of the reference (Clear, another section,
+    // the plane moved to a level) lays the sheet under the view as the
+    // operator has it: a view that leaves on its own takes the work in hand
+    // off the screen (1.3.99).
     const bounds = [x0 - pad, y0 - pad, x1 + pad, y1 + pad].map((v) => v.toFixed(3)).join(',')
-    if (bounds !== laidBounds.current) view.setBlankSheet([x0 - pad, y0 - pad], [x1 + pad, y1 + pad], laidBounds.current === null ? 0 : 350)
+    const owner = draft.featureId ?? 'new'
+    if (laidFor.current !== owner) laidBounds.current = null
+    laidFor.current = owner
+    const first = laidBounds.current === null
+    const status = useReverse.getState().chainsStatus
+    const sliced = chains !== null && chains.edges.points.length > 0
+    if (first) {
+      cutAwaited.current = false
+      sliceSeen.current = false
+    }
+    if (status === 'cutting' && !sliceSeen.current) cutAwaited.current = true
+    const landing = !first && cutAwaited.current && sliced && status !== 'cutting'
+    if (bounds !== laidBounds.current) view.setBlankSheet([x0 - pad, y0 - pad], [x1 + pad, y1 + pad], first ? 0 : landing ? 350 : null)
+    if (sliced && status !== 'cutting') {
+      sliceSeen.current = true
+      cutAwaited.current = false
+    }
     laidBounds.current = bounds
     // The sheet's zero — the part's origin projected onto the plane — is
     // marked when it lies on the sheet: on an unaligned scan the scanner's
@@ -584,6 +644,7 @@ export function useSketchSceneSync({
     // The Pattern box open: the copies it would make, drawn where they land.
     if (draft.pattern && draft.selection.length > 0) fits.push(...patternPreview(draft.sketch, draft.selection, draft.pattern))
     const guide = draft.tool === 'select' ? sketchDragGuide() : null
+    const strokes: DraftStroke[] = []
     if (guide) {
       fits.push(...dragCarrierMarks(guide.a, guide.b, guide.at, guide.radius))
       // Keep the original endpoints and nearby virtual crossings visible
@@ -591,6 +652,7 @@ export function useSketchSceneSync({
       const reach = Math.max(len2(sub2(guide.a, guide.b)), len2(sub2(guide.a, guide.at))) + guide.radius * 5
       for (const p of [guide.a, guide.b, ...guide.crossings.filter(p => len2(sub2(p, guide.a)) <= reach)])
         fits.push(...snapMark('entity', p, guide.radius * 0.22))
+      if (guide.align) strokes.push(...alignGuideStrokes(guide.align.from, guide.align.to, guide.radius))
     }
     // The handle in the hand, once it has caught something: ringed on a
     // point, boxed on a piece, as QUICKSURFACE marks it.
@@ -601,7 +663,7 @@ export function useSketchSceneSync({
     // the piece and not a pan of the sheet.
     view.setDragHover(overHandle)
     // A chain's carried-on start is an end already drawn, not a pick to pin.
-    view.setDraftMarks(draft.chain ? [] : draft.pending, fits, undefined, colors().free, undefined, draft.tool === 'spline')
+    view.setDraftMarks(draft.chain ? [] : draft.pending, fits, undefined, colors().free, undefined, draft.tool === 'spline', strokes)
   }
 
   /** The pieces, the coordinate planes' lines and the dots on the ends, in
@@ -619,6 +681,10 @@ export function useSketchSceneSync({
     const lit = new Set([...(pick?.pieces ?? []), ...(boxed.current?.ids ?? []), ...(held ? constraintEntities(held) : []), ...(fixPointed !== null ? [fixPointed] : [])])
     const litPoints: Vec2[] = []
     if (pick?.point) litPoints.push(pick.point)
+    // An end point selected alone is lit as a picked point is.
+    const inHand = pointInHand(draft)
+    const handOwner = inHand ? entityOf(sketch, inHand.entity) : null
+    if (inHand && handOwner) litPoints.push(anchorPoint(handOwner, inHand.at))
     for (const a of held ? constraintAnchors(held) : []) {
       const e = entityOf(sketch, a.entity)
       if (e) litPoints.push(anchorPoint(e, a.at))
@@ -746,9 +812,9 @@ export function useSketchSceneSync({
     // polygon explains what the square grips control without replacing the
     // exact spline with that polygon.
     for (const e of sketch.entities) {
-      if (e.kind !== 'spline' || !e.controlKnots ||
+      if (e.kind !== 'spline' || !(e.controlKnots || e.periodicControl) ||
         !sketchPointVisible(useRePrefs.getState().sketchControlPoints, selected.has(e.id), lit.has(e.id))) continue
-      for (const fit of controlPolygonMarks(e.pts, view.unitsPerScreenPx()))
+      for (const fit of controlPolygonMarks(e.closed ? [...e.pts, e.pts[0]] : e.pts, view.unitsPerScreenPx()))
         items.push({fit, color: palette.construction, name:'', value:'', label:false, width:1, drawOrder:3.8})
     }
     view.setFlatElements(items)

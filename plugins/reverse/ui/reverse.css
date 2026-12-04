@@ -1502,8 +1502,12 @@
 }
 
 /* A note's text beside its pin in the viewport, right of the badge; the
-   whole of it under the cursor, the start of it otherwise. */
-.note-label {
+   whole of it under the cursor, the start of it otherwise. Only the AI note
+   pins (viewer/notePins): the core's own note labels (2D Measure's text
+   notes, the sketch's glyphs) are .viewport-label.note-label, and before
+   1.3.68 these rules reached them too — a 2D Measure note began 34 px right
+   of and 17 px above where it was placed, and was cut off at 220 px. */
+.note-label:not(.viewport-label) {
   margin: -17px 0 0 34px;
   max-width: 220px;
   padding: 2px 7px;
@@ -1519,26 +1523,26 @@
   text-overflow: ellipsis;
 }
 
-.note-label:empty,
-.nolabels .note-label {
+.note-label:not(.viewport-label):empty,
+.nolabels .note-label:not(.viewport-label) {
   display: none;
 }
 
-.note-label.lit {
+.note-label.lit:not(.viewport-label) {
   max-width: 300px;
   white-space: normal;
 }
 
-.note-label.agent {
+.note-label.agent:not(.viewport-label) {
   border-left: 3px solid #1877c0;
 }
 
-.note-label.done {
+.note-label.done:not(.viewport-label) {
   color: var(--dim);
   text-decoration: line-through;
 }
 
-.note-label.away {
+.note-label.away:not(.viewport-label) {
   opacity: 0.5;
 }
 

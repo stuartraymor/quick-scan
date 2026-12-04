@@ -18,9 +18,10 @@ export interface Circle2d {
  * Best-fit circle through 2D points — algebraic (Coope) start, exactly
  * determined for three points and least squares beyond, then the 2D form of
  * the orthogonal-distance fixed-point iteration (a no-op for three points).
+ * An optional fixed V coordinate holds the center on a specified line.
  * Null when the points do not determine a circle.
  */
-export function fitCircle2d(pu0: ArrayLike<number>, pv0: ArrayLike<number>): Circle2d | null {
+export function fitCircle2d(pu0: ArrayLike<number>, pv0: ArrayLike<number>, fixedV?: number, refinement: 'geometric' | 'algebraic' = 'geometric'): Circle2d | null {
   const n = pu0.length
   if (n < 3) return null
 
@@ -34,7 +35,7 @@ export function fitCircle2d(pu0: ArrayLike<number>, pv0: ArrayLike<number>): Cir
     mv += pv0[i]
   }
   mu /= n
-  mv /= n
+  mv = fixedV ?? mv / n
   const pu = new Float64Array(n)
   const pv = new Float64Array(n)
   for (let i = 0; i < n; i++) {
@@ -55,9 +56,16 @@ export function fitCircle2d(pu0: ArrayLike<number>, pv0: ArrayLike<number>): Cir
     svb += pv[i] * b
     sb += b
   }
+  if (fixedV !== undefined) {
+    // V is centered at the hold. Eliminate its unknown from the normal
+    // equations while keeping each sample's full squared distance in b.
+    suv = 0
+    sv = 0
+    svb = 0
+  }
   const a = new Float64Array([
     4 * suu, 4 * suv, 2 * su,
-    4 * suv, 4 * svv, 2 * sv,
+    4 * suv, fixedV === undefined ? 4 * svv : n, 2 * sv,
     2 * su, 2 * sv, n,
   ])
   const sol = solveLinear(3, a, new Float64Array([2 * sub, 2 * svb, sb]))
@@ -67,6 +75,8 @@ export function fitCircle2d(pu0: ArrayLike<number>, pv0: ArrayLike<number>): Cir
   const r2 = sol[2] + cu * cu + cv * cv
   if (!(r2 > 0) || !Number.isFinite(r2)) return null
   let r = Math.sqrt(r2)
+
+  if (refinement === 'algebraic') return { cu: cu + mu, cv: cv + mv, r }
 
   // Orthogonal-distance refinement.
   for (let iter = 0; iter < 100; iter++) {
@@ -84,7 +94,7 @@ export function fitCircle2d(pu0: ArrayLike<number>, pv0: ArrayLike<number>): Cir
     if (m === 0) break
     const rNew = sd / m
     const nu = su / n - rNew * (sxu / m)
-    const nv = sv / n - rNew * (sxv / m)
+    const nv = fixedV === undefined ? sv / n - rNew * (sxv / m) : 0
     const move = Math.hypot(nu - cu, nv - cv)
     cu = nu
     cv = nv

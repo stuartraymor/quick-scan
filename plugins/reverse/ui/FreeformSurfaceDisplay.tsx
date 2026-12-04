@@ -81,12 +81,18 @@ export function FreeformSurfaceDisplay({ positions, measured, edge }: { position
   }, [surfaceOnly, setSurfaceOnly, options])
   useEffect(() => {
     const scene = reverseSession()?.sceneRef.current
-    if (!scene || !edge || surfaceOnly) return
+    if (!scene || !measured || deviation) return
+    scene.setInspectionLighting(true)
+    return () => scene.setInspectionLighting(false)
+  }, [measured, deviation])
+  useEffect(() => {
+    const scene = reverseSession()?.sceneRef.current
+    if (!scene || !edge || surfaceOnly || !deviation) return
     // Push only the reference scan's rendered depth behind the fitted skin.
     // Exposed scan areas stay visible and all distance and pick coordinates stay exact.
     scene.setScanDepthOffset(Math.min(0.2 * edge, 0.01 * scene.layerHost().modelRadius()))
     return () => scene.setScanDepthOffset(0)
-  }, [positions, edge, surfaceOnly])
+  }, [positions, edge, surfaceOnly, deviation])
   return <section data-test="freeform-surface-display" style={{ display: 'grid', gap: 8 }}>
     <fieldset className="ff-display"><legend>Surface Display</legend>
       <button type="button" aria-label="Shaded" title="Shaded" aria-pressed={!deviation} onClick={() => { setDeviation(false); setOptions(false) }}><FreeformIcon name="shaded" /><span className="ff-accessible-label">Shaded</span></button>

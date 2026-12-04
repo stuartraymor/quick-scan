@@ -14,7 +14,7 @@
 // Prereqs: dev server running (npm run dev), Chrome installed.
 //   node scripts/e2e-section.mjs
 // Env: CHROME (chrome.exe path), APP_URL, STL (scan path), SHOT_DIR.
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -34,9 +34,17 @@ import {
   selectByLabel,
   shotPath,
   sleep,
+  startSection,
+  startConstruct,
+  deleteFromObjects,
+  openFlat,
 } from './e2e-lib.mjs'
+import { ballPairScan } from './e2e-fixtures.mjs'
 
-const STL = process.env.STL ?? repoFile('ballbar.stl')
+// The real ball bar where it is at hand; otherwise two generated balls the
+// same 148.64 mm apart, so the check runs in CI (as e2e-agent does).
+const REAL = repoFile('ballbar.stl')
+const STL = process.env.STL ?? (existsSync(REAL) ? REAL : ballPairScan())
 // The ball bar's centre distance — what the smoke test measures it at.
 const HALF_SPAN = 148.64 / 2
 
@@ -56,7 +64,7 @@ const spheres = await rowTexts(page)
 const ballDia = spheres.map((t) => Number((t.match(/Ø ([\d.]+)/) ?? [])[1]))
 console.log('balls:', JSON.stringify(spheres))
 
-await click(page, '[data-test="fit-line"]')
+await startConstruct(page, 'line', 'line-two-points')
 await selectByLabel(page, '[data-test="draft-ref-0"]', 'Sphere 1')
 await selectByLabel(page, '[data-test="draft-ref-1"]', 'Sphere 2')
 await page.waitForSelector('[data-test="create-element"]:not([disabled])', { timeout: 10_000 })
@@ -65,7 +73,7 @@ await sleep(200)
 check((await rowTexts(page)).length === 3, 'a line runs through the two balls')
 
 // ---- the section ------------------------------------------------------------
-await click(page, '[data-test="fit-section"]')
+await startSection(page)
 check((await page.$('[data-test="section-editor"]')) !== null, 'the Section key opens its box')
 check(
   /No element chosen/.test(await page.$eval('[data-test="section-status"]', (e) => e.textContent)),
@@ -174,12 +182,12 @@ check(/1 edge/.test(sectionRows[0]), 'and it is one closed chain — the ball’
 check((await page.$('[data-test="section-editor"]')) === null, 'the box closes on create')
 
 // ---- measured in the 2D workspace ------------------------------------------
-await click(page, '[data-test="workspace-flat"]')
+await openFlat(page)
 await click(page, '[data-test="support-card"] .sc-x').catch(() => {})
 await page.waitForSelector('[data-test="flat-source"]', { timeout: 5_000 })
 const source = await page.$eval('[data-test="flat-source"]', (el) => el.options[el.selectedIndex].text)
 check(/^Section 1/.test(source), `the new section is the sheet’s source (${source})`)
-check(/along Line 1/.test(source), 'named after the line it was cut along')
+check(/along (Ref\. )?Line ?\(?1\)?/.test(source), 'named after the line it was cut along')
 await page.waitForFunction(
   () => /from the cut/.test(document.querySelector('[data-test="flat-edge-status"]')?.textContent ?? ''),
   { timeout: 10_000 },
@@ -329,11 +337,9 @@ if (stepText) {
 }
 
 // ---- deleting the section takes its source away ----------------------------
-const sectionX = await page.$('[data-test="section-row"] .x:not(.edit):not(.eye)')
-await sectionX.click()
-await sleep(200)
+await deleteFromObjects(page, 'section')
 check((await page.$$('[data-test="section-row"]')).length === 0, 'the cross deletes the section')
-await click(page, '[data-test="workspace-flat"]')
+await openFlat(page)
 await sleep(300)
 check((await page.$('[data-test="flat-source"]')) === null, 'with no section left there is no source to choose')
 check((await page.$('[data-test="slot-image"]')) !== null, 'the image slot is back')

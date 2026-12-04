@@ -6,9 +6,9 @@
 // and re-exports these.
 
 import { transformFit } from '../core/alignment'
-import type { Rigid } from '../core/deviation/rigid'
+import { rigidApply, rigidRotate, type Rigid } from '../core/deviation/rigid'
 import type { Limit, SphereAnchor } from '../core/dimensions'
-import { ConstructionError, creationMethod, evaluateConstruction, takesSurface } from '../core/elements/construct'
+import { CONSTRUCT_METHODS, ConstructionError, creationMethod, evaluateConstruction, takesSurface } from '../core/elements/construct'
 import type { Extension } from '../core/elements/extend'
 import { isOrientable, type Orient, OrientError, orientFit, referenceNormal } from '../core/elements/orient'
 import type { ElementKind, ElementSource, FitData, FitOutput, FitSettings, Vec3 } from '../core/types'
@@ -84,6 +84,12 @@ export interface Draft {
   settings: FitSettings
   refs: (number | null)[]
   params: number[]
+  constructPanel?: boolean
+  lockOnCreate?: boolean
+  pickCoordinates?: number
+  pickSource?: boolean
+  pathOffset?: number
+  sourceChoices?: readonly { label: string; params: number[] }[]
   status: 'empty' | 'fitting' | 'ready' | 'failed'
   fit?: FitData
   /** The extension being set up with the geometry: a re-opened element brings
@@ -167,7 +173,8 @@ export function freshDraft(
     pickPoints: [],
     settings,
     refs: m.slots.map(() => null),
-    params: m.params.map(() => NaN),
+    params: m.defaults ? [...m.defaults] : m.params.map(() => NaN),
+    ...(method === 'plane-path' || method === 'plane-sketch-line' ? { pickSource: true } : {}),
     status: 'empty',
     ...edit,
   }
@@ -254,6 +261,7 @@ export function draftFromElement(
     return evalConstructDraft(
       {
         ...base,
+        constructPanel: el.source.constructPanel || CONSTRUCT_METHODS.some(method => method.id === base.method),
         refs: [...el.source.refs],
         params: [...el.source.params],
         selection: el.source.selection,
@@ -349,7 +357,9 @@ function orientElement(el: Element, byId: ReadonlyMap<number, FitData>): Element
 export function evalConstructDraft(d: Draft, elements: readonly Pick<Element, 'id' | 'fit'>[], modelSize: number): Draft {
   const m = creationMethod(d.kind, d.method)
   if (m.mode !== 'construct') return d
-  if (d.refs.some((r) => r === null) || d.params.some((p) => !Number.isFinite(p))) {
+  const missingCurve = (d.method === 'plane-path' && d.params.length < 9) ||
+    (d.method === 'plane-sketch-line' && d.params.length < 10)
+  if (missingCurve || d.refs.some((r) => r === null) || d.params.some((p) => !Number.isFinite(p))) {
     return { ...d, status: 'empty', fit: undefined, message: undefined }
   }
   const fits: FitData[] = []
@@ -437,14 +447,48 @@ function sameFit(a: FitData, b: FitData): boolean {
  *  to other elements. */
 export function transformSource(source: ElementSource, m: Rigid): ElementSource {
   if (source.type !== 'constructed') return source
-  if (source.method === 'point-coords' || source.method === 'point-centroid') {
+  const { method } = source
+  if (method === 'line-typed' || method === 'plane-sketch-line' || method === 'plane-path' ||
+      method === 'cylinder-typed' || method === 'cylinder-from-cad' ||
+      method === 'cone-typed' || method === 'cone-from-cad' || method === 'sphere-typed') {
+    const params = [...source.params]
+    const out = new Float64Array(3)
+    const triplet = (at: number, vector = false) => {
+      const [x, y, z] = params.slice(at, at + 3)
+      ;(vector ? rigidRotate : rigidApply)(m, x, y, z, out)
+      params.splice(at, 3, ...out)
+    }
+    if (method === 'plane-path') {
+      const shape = params[2]
+      if (shape === 3) {
+        const poleEnd = 7 + 3 * params[4]
+        for (let i = 7; i + 2 < Math.min(poleEnd, params.length); i += 3) triplet(i)
+      } else if (shape === 1 || shape === 4) {
+        triplet(3)
+        triplet(6, true)
+        triplet(9, true)
+      } else {
+        for (let i = 3; i + 2 < params.length; i += 3) triplet(i)
+      }
+    } else if (method === 'plane-sketch-line') {
+      triplet(1)
+      triplet(4)
+      triplet(7, true)
+    } else {
+      triplet(0)
+      if (method === 'line-typed') triplet(3)
+      else if (method !== 'sphere-typed') triplet(3, true)
+    }
+    return { ...source, params }
+  }
+  if (method === 'point-coords' || method === 'point-centroid' || method === 'point-typed') {
     const p = transformFit(
       { kind: 'point', center: source.params.slice(0, 3) as Vec3, sigma: 0, usedPoints: 0, regionSize: 0 },
       m,
     )
     return { ...source, params: [...p.center] }
   }
-  if (source.method === 'plane-coords' || source.method === 'plane-symmetry') {
+  if (['plane-coords', 'plane-symmetry', 'plane-typed', 'plane-from-view', 'plane-from-sketch', 'plane-from-cad'].includes(method)) {
     // A symmetry plane carries its search's residual and counts after the
     // six numbers of the plane; a rigid motion leaves those as they are.
     const [nx, ny, nz, px, py, pz, ...rest] = source.params

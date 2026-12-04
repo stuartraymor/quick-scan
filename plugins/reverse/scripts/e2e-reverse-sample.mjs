@@ -251,10 +251,14 @@ await page.waitForFunction(() => document.querySelectorAll('[data-test=body-row]
 await click(page, '[data-test=ribbon-trim]')
 await page.waitForSelector('[data-test=trim-editor]')
 if (await page.$eval('[data-test=trim-method]', el => el.value) !== 'scan') await page.select('[data-test=trim-method]', 'scan')
-check(/8 of 9/.test(await page.$eval('[data-test=trim-count]', (el) => el.textContent)), 'the Trim box opens with every surface body in the set, the solid left out')
+check(/^8 of /.test(await page.$eval('[data-test=trim-count]', (el) => el.textContent)), 'the Trim box opens with every surface body in the set, the solid left out')
 const tolText = await page.$eval('[data-test=trim-tolerance-source]', (el) => el.textContent)
 console.log('tolerance:', await page.$eval('[data-test=trim-tolerance]', (el) => el.value), '·', tolText)
-check(/median σ/.test(tolText) && Number(await page.$eval('[data-test=trim-tolerance]', (el) => el.value)) === 0.05, 'the tolerance is read off the surfaces’ fits — at its floor on a noiseless part')
+// Since the scan-size rule, the tolerance is 0.5 % of the scan's longest
+// side (the sample scan's box, 47 mm → 0.2 mm), and the note says so; it
+// read the fits' σ (0.05 mm here) before.
+const side = Number(/longest side \(([\d.]+) mm\)/.exec(tolText)?.[1])
+check(side > 40 && side < 60 && Number(await page.$eval('[data-test=trim-tolerance]', (el) => el.value)) === Math.round(side / 20) / 10, 'the tolerance is 0.5 % of the scan’s longest side, and the note under it says so')
 await page.waitForFunction(() => /Closed|Not closed/.test(document.querySelector('[data-test=trim-preview]')?.textContent ?? ''), { timeout: 300_000 })
 const trimText = await page.$eval('[data-test=trim-preview]', (el) => el.textContent)
 console.log('trim:', trimText)

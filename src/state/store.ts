@@ -8,6 +8,8 @@
 // sectionModel; a few settings remembered per browser are here too — the
 // navigation, the colour scheme, the export forms, the sharp edges.
 
+import type { Extent } from '../core/geometry/bounds'
+import type { HiddenTrianglesJson } from '../core/hiddenTriangles'
 import { create } from 'zustand'
 import { elementKindInfo, elementNameStem } from '../core/elements/kinds'
 import {
@@ -102,6 +104,7 @@ interface AppState {
   /** Half the scan's bounding-box diagonal — the scale constructed elements
    *  without an inherent size are drawn at. */
   modelSize: number
+  modelBounds: Extent | null
   /** Centre of the scan's bounding box, carried through every applied
    *  alignment — what a first alignment centres on the origin. */
   modelCenter: Vec3
@@ -175,6 +178,14 @@ interface AppState {
   translucent: boolean
   /** Draw the triangle edges on the scan. */
   wireframe: boolean
+  /** The colour the scan wears by the operator's choice (Auto colorize, the
+   *  scan row's colour), 0-255 a channel, or null for the stage's own.
+   *  Saved with the project since 1.3.98. */
+  scanTint: [number, number, number] | null
+  /** The scan's triangles put away with Hide Selected / Isolate, as the
+   *  project keeps them (core/hiddenTriangles), or null when none is. The
+   *  viewport holds what is drawn; this follows it. */
+  scanHiddenTriangles: HiddenTrianglesJson | null
   /** The scan came with colours of its own — a textured OBJ — which bare
    *  surface wears in place of the stage's scan colour. */
   scanColors: boolean
@@ -221,8 +232,8 @@ interface AppState {
     triangleCount: number,
     modelSize: number,
     modelCenter: Vec3,
+    modelBounds?: Extent | null,
   ) => void
-  loadFailed: (message: string) => void
   resolveFit: (id: number, r: FitOutput) => void
   failFit: (id: number, message: string) => void
   removeElement: (id: number) => void
@@ -239,6 +250,7 @@ interface AppState {
   editElement: (id: number) => void
   setDraftName: (name: string) => void
   setDraftMethod: (method: string) => void
+  setDraftRefs: (refs: number[]) => void
   /** The picked surface points of the open draft — vertex triples for the
    *  fit pipeline, plus the exact hit points for the pick-mode methods that
    *  need coordinates (a circle through picked points). */
@@ -302,7 +314,7 @@ interface AppState {
   restoreDraft: () => void
   /** Let the discarded draft and its marking go for good. */
   forgetDiscarded: () => void
-  commitDraft: () => number | null
+  commitDraft: (stay?: boolean) => number | null
   /** Open the box a section is made in: choose the element to cut along and
    *  the offset, watch the cut on the part, create. Closes any other editor. */
   startSection: () => void
@@ -406,6 +418,7 @@ interface AppState {
   setShowBackfaces: (v: boolean) => void
   setTranslucent: (v: boolean) => void
   setWireframe: (v: boolean) => void
+  setScanTint: (rgb: [number, number, number] | null) => void
   setShowScanColors: (v: boolean) => void
   setNavScheme: (id: string) => void
   setViewTheme: (id: string) => void
@@ -580,6 +593,7 @@ export const useStore = create<AppState>()((set, get) => ({
   fileName: null,
   ...freshScanState(),
   modelSize: 1,
+  modelBounds: null,
   modelCenter: [0, 0, 0],
   busy: false,
   working: null,
@@ -594,6 +608,8 @@ export const useStore = create<AppState>()((set, get) => ({
   showBackfaces: true,
   translucent: false,
   wireframe: false,
+  scanTint: null,
+  scanHiddenTriangles: null,
   scanColors: false,
   showScanColors: true,
   navScheme: storedNavScheme(),
@@ -613,18 +629,18 @@ export const useStore = create<AppState>()((set, get) => ({
     set({
       busy: true,
       fileName: name,
+      modelBounds: null,
       statusText: 'Reading file…',
       errorText: null,
+      // What was hidden was hidden on the scan there was.
+      scanHiddenTriangles: null,
       ...freshScanState(),
     }),
 
   // The brush is sized to the part it will be used on — see markStore, which
   // holds it for both workspaces.
-  finishLoad: (vertexCount, triangleCount, modelSize, modelCenter) =>
-    set({ busy: false, vertexCount, triangleCount, modelSize, modelCenter }),
-
-  loadFailed: (message) =>
-    set({ busy: false, fileName: null, statusText: '', errorText: message }),
+  finishLoad: (vertexCount, triangleCount, modelSize, modelCenter, modelBounds = null) =>
+    set({ busy: false, vertexCount, triangleCount, modelSize, modelCenter, modelBounds }),
 
   resolveFit: (id, r) =>
     set((s) => ({
@@ -711,14 +727,22 @@ export const useStore = create<AppState>()((set, get) => ({
   setDraftMethod: (method) =>
     set((s) => {
       if (!s.draft) return {}
-      const { editId, name, settings } = s.draft
+      const { editId, name, settings, constructPanel } = s.draft
       return {
         draft: evalConstructDraft(
-          freshDraft(s.draft.kind, method, settings, { editId, name }),
-          s.elements,
+          { ...freshDraft(s.draft.kind, method, settings, { editId, name }), constructPanel },
+          dimensionRefsOf(s.elements, s.sections),
           s.modelSize,
         ),
       }
+    }),
+
+  setDraftRefs: (refs) =>
+    set((s) => {
+      if (s.draft?.method !== 'line-average') return {}
+      const blocked = blockedRefs(s.draft.editId, s.elements)
+      if (refs.some((id) => blocked.has(id))) return {}
+      return { draft: evalConstructDraft({ ...s.draft, refs: refs.length ? refs : [null] }, s.elements, s.modelSize) }
     }),
 
   setDraftPicks: (picks, points) =>
@@ -751,6 +775,7 @@ export const useStore = create<AppState>()((set, get) => ({
       // asked about. The centroid measures itself again, the symmetry plane
       // waits to be asked.
       if (m.mode === 'construct') {
+        if (!m.surface) return {}
         return {
           draft: {
             ...s.draft,
@@ -795,10 +820,12 @@ export const useStore = create<AppState>()((set, get) => ({
     set((s) => {
       if (!s.draft) return {}
       const m = creationMethod(s.draft.kind, s.draft.method)
-      if (m.mode !== 'construct' || m.slots[slot]?.role !== 'point') return {}
-      const refs = s.draft.refs.map((r, i) => (i === slot ? null : r))
+      if (m.mode !== 'construct' || !m.slots[slot]) return {}
+      if (!s.draft.constructPanel && m.slots[slot].role !== 'point') return {}
+      const draft = { ...s.draft, pickSlot: slot }
+      const refs = draft.refs.map((ref, index) => index === slot ? null : ref)
       return {
-        draft: { ...evalConstructDraft({ ...s.draft, refs }, dimensionRefsOf(s.elements, s.sections), s.modelSize), pickSlot: slot },
+        draft: s.draft.constructPanel ? draft : evalConstructDraft({ ...draft, refs }, dimensionRefsOf(s.elements, s.sections), s.modelSize),
         errorText: null,
       }
     }),
@@ -810,6 +837,7 @@ export const useStore = create<AppState>()((set, get) => ({
     const d = get().draft
     if (!d || d.pickSlot == null) return null
     const slot = d.pickSlot
+    if (creationMethod(d.kind, d.method).slots[slot]?.role !== 'point') return null
     const fit: PointFit = { kind: 'point', center: point, sigma: 0, usedPoints: 0, regionSize: 0 }
     const id = get().nextId
     const num = get().nextNumber
@@ -992,8 +1020,11 @@ export const useStore = create<AppState>()((set, get) => ({
 
   forgetDiscarded: () => set({ discarded: null }),
 
-  commitDraft: () => {
-    const d = get().draft
+  commitDraft: (stay) => {
+    const { draft, elements, sections, modelSize } = get()
+    const d = draft?.method === 'plane-path' && draft.pathOffset !== undefined
+      ? evalConstructDraft({ ...draft, params: [draft.pathOffset, ...draft.params.slice(1)] }, dimensionRefsOf(elements, sections), modelSize)
+      : draft
     if (!d || d.status !== 'ready' || !d.fit) return null
     const m = creationMethod(d.kind, d.method)
     // An extension only travels with geometry that can carry it: a draft that
@@ -1026,6 +1057,7 @@ export const useStore = create<AppState>()((set, get) => ({
           ? { type: 'picked' }
           : {
               type: 'constructed',
+              ...(d.constructPanel ? { constructPanel: true } : {}),
               method: d.method,
               refs: d.refs as number[],
               params: d.params,
@@ -1054,6 +1086,7 @@ export const useStore = create<AppState>()((set, get) => ({
                   extend,
                   assumed,
                   message: undefined,
+                  locked: d.lockOnCreate || e.locked,
                 }
               : e,
           ),
@@ -1074,7 +1107,11 @@ export const useStore = create<AppState>()((set, get) => ({
       nextId: id + 1,
       nextNumber: num + 1,
       nextOfKind: { ...s.nextOfKind, [d.kind]: ofKind + 1 },
-      draft: forSlot ? null : freshDraft(d.kind, d.method, d.settings),
+      draft: forSlot || !(stay ?? !d.constructPanel) ? null : evalConstructDraft({
+        ...freshDraft(d.kind, d.method, d.settings),
+        constructPanel: d.constructPanel,
+        sourceChoices: d.sourceChoices,
+      }, dimensionRefsOf(s.elements, s.sections), s.modelSize),
       elements: rebuilt(
         [
           ...s.elements,
@@ -1091,6 +1128,7 @@ export const useStore = create<AppState>()((set, get) => ({
             orient,
             extend,
             assumed,
+            locked: d.lockOnCreate || undefined,
           },
         ],
         s,
@@ -1778,6 +1816,7 @@ export const useStore = create<AppState>()((set, get) => ({
   setShowBackfaces: (showBackfaces) => set({ showBackfaces }),
   setTranslucent: (translucent) => set({ translucent }),
   setWireframe: (wireframe) => set({ wireframe }),
+  setScanTint: (scanTint) => set({ scanTint }),
   setShowScanColors: (showScanColors) => set({ showScanColors }),
   setNavScheme: (navScheme) => {
     try {

@@ -6,6 +6,7 @@
 // hidden brings it back); Delete non-visible deletes it, one undo step.
 
 import { useEffect, useRef, useState } from 'react'
+import { useViewRedraw } from '../../../src/ui/useViewRedraw'
 import { createPortal } from 'react-dom'
 import { meshHotkeys, type ClipBox } from '../app/meshHotkeys'
 
@@ -32,18 +33,12 @@ export function dragFace(b: ClipBox, axis: 0 | 1 | 2, end: 'min' | 'max', mm: nu
 export function ClippingBox({ onClose }: { onClose: () => void }) {
   const [box, setBox] = useState<ClipBox | null>(() => meshHotkeys.clip?.bounds() ?? null)
   const start = useRef<ClipBox | null>(box)
-  const [, redraw] = useState(0)
   const drag = useRef<{ axis: 0 | 1 | 2; end: 'min' | 'max'; x: number; y: number; from: ClipBox; dir: [number, number]; perMm: number } | null>(null)
 
   useEffect(() => { meshHotkeys.clip?.set(box) }, [box])
   useEffect(() => () => meshHotkeys.clip?.set(null), [])
-  // The handles follow the view as it turns.
-  useEffect(() => {
-    let id = 0
-    const tick = () => { redraw((n) => n + 1); id = requestAnimationFrame(tick) }
-    id = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(id)
-  }, [])
+  // The handles follow the view as it turns, and only when it does.
+  useViewRedraw()
   useEffect(() => {
     const move = (e: PointerEvent) => {
       const d = drag.current

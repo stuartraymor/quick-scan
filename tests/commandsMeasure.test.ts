@@ -50,7 +50,7 @@ describe('the command list', () => {
       'session.state', 'session.reset', 'workspace.set', 'scan.open', 'scan.nearest', 'scan.query', 'scan.fit_surface', 'scan.draft',
       'element.fit', 'element.fit_marked', 'element.construct', 'element.rename', 'element.remove', 'element.set_visible',
       'dimension.add', 'dimension.set_limit', 'dimension.set_basic', 'dimension.remove',
-      'align.datum', 'align.auto', 'align.symmetry', 'align.clear', 'section.cut', 'section.get',
+      'align.datum', 'align.auto', 'align.symmetry', 'align.clear', 'align.manual', 'section.cut', 'section.get',
       'deviation.open_reference', 'deviation.align', 'deviation.measure', 'deviation.set_target', 'deviation.settings', 'deviation.hotspots',
       'thickness.measure', 'thickness.settings',
       'flat.open_image', 'flat.calibrate', 'flat.set_alignment', 'flat.detect_edges', 'flat.fit', 'flat.dimension_add', 'flat.report',
@@ -389,6 +389,26 @@ describe('alignment', () => {
     expect(useStore.getState().appliedAlignment).toBeNull()
     expect((await refused('align.clear')).code).toBe('invalid_state')
     expect(undoLabels()).toEqual(['Agent: datum alignment', 'Agent: reset alignment', 'Agent: datum alignment', 'Agent: reset alignment'])
+  })
+
+  // 1.3.74: the Move / rotate box as a command, so the agent can do what the
+  // panel's box and Align ▾ do.
+  it('align.manual turns then moves the part by numbers, the elements with it, one step', async () => {
+    const top = await fitFace([0, 0, 20])
+    const before = (elements()[0].fit as { center: Vec3 }).center
+    const r = await run<{ applied: { rotationDeg: number }; elements: number }>('align.manual', { move: [5, 0, 0], rotate: [0, 0, 90] })
+    expect(r.applied.rotationDeg).toBeCloseTo(90, 3)
+    expect(r.elements).toBe(1)
+    // About Z by 90° takes (x, y) to (-y, x); then 5 mm along X.
+    const after = (elements().find((e) => e.id === top.id)!.fit as { center: Vec3 }).center
+    expect(after[0]).toBeCloseTo(-before[1] + 5, 4)
+    expect(after[1]).toBeCloseTo(before[0], 4)
+    expect(after[2]).toBeCloseTo(before[2], 4)
+    expect(undoLabels()).toEqual(['Agent: fit plane', 'Agent: move / rotate part'])
+    expect((await refused('align.manual', {})).code).toBe('invalid_input')
+    await run('align.clear')
+    const back = (elements()[0].fit as { center: Vec3 }).center
+    for (let i = 0; i < 3; i++) expect(back[i]).toBeCloseTo(before[i], 4)
   })
 
   it('align.auto and align.symmetry apply the pose read off the scan, a step each', async () => {

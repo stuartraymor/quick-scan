@@ -19,6 +19,8 @@ interface ExtractState {
   coincidenceMm: number
   analysis: boolean
   analysisMm: number
+  appliedAnalysisMm: number
+  solid: boolean
   /** What Analysis found on the preview on show, until it is changed. */
   analysed: { far: number; total: number; worst: number } | null
   setConstraint: (c: ConstraintId) => void
@@ -28,6 +30,8 @@ interface ExtractState {
   setCoincidenceMm: (v: number) => void
   setAnalysis: (on: boolean) => void
   setAnalysisMm: (v: number) => void
+  applyAnalysis: () => void
+  setSolid: (solid: boolean) => void
   setAnalysed: (a: ExtractState['analysed']) => void
 }
 
@@ -41,13 +45,17 @@ export const useExtract = create<ExtractState>((set) => ({
   coincidenceMm: DEFAULT_TOLERANCES.coincidenceMm,
   analysis: false,
   analysisMm: DEFAULT_ANALYSIS_MM,
+  appliedAnalysisMm: DEFAULT_ANALYSIS_MM,
+  solid: true,
   analysed: null,
   setConstraint: (constraint) => set({ constraint, autoConstrain: false }),
   setAutoConstrain: (autoConstrain) => set({ autoConstrain, constraint: 'none', coincidentAxis: false }),
   setCoincidentAxis: (coincidentAxis) => set({ coincidentAxis }),
   setTiltDeg: (tiltDeg) => set({ tiltDeg }),
   setCoincidenceMm: (coincidenceMm) => set({ coincidenceMm }),
-  setAnalysis: (analysis) => set(analysis ? { analysis } : { analysis, analysed: null }),
+  setAnalysis: (analysis) => set(s => ({ analysis, appliedAnalysisMm: s.analysisMm, analysed: null })),
   setAnalysisMm: (analysisMm) => set({ analysisMm, analysed: null }),
+  applyAnalysis: () => set(s => ({ appliedAnalysisMm: s.analysisMm })),
+  setSolid: (solid) => set({ solid }),
   setAnalysed: (analysed) => set({ analysed }),
 }))

@@ -6,6 +6,7 @@
 import { useLength } from '../../../src/app/useUnits'
 import { Icon } from '../../../src/ui/icons'
 import { InfoDot } from '../../../src/ui/InfoDot'
+import { useViewRedraw } from '../../../src/ui/useViewRedraw'
 import { NameField } from '../../../src/ui/RefSelect'
 import type { FaceRef, PlaneRef, SketchFeature } from '../core/features'
 import { MAX_TAPER_DEG } from '../core/preview'
@@ -332,14 +333,8 @@ export function ExtrudeEditor() {
 function GripLabels() {
   const labels = useGripLabels((s) => s.labels)
   const shown = useGripLabels((s) => s.shown)
-  const [, redraw] = useState(0)
-  useEffect(() => {
-    if (!shown || labels.length === 0) return
-    let id = 0
-    const tick = () => { redraw((n) => n + 1); id = requestAnimationFrame(tick) }
-    id = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(id)
-  }, [shown, labels])
+  // Follows the view as it moves, and only then.
+  useViewRedraw(shown && labels.length > 0)
   const at = useShell.getState().screenPointOf
   if (!shown || !at || labels.length === 0) return null
   return createPortal(

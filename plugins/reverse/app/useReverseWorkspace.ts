@@ -18,6 +18,7 @@ import { displayedTrimPieces, useTrimDisplay, resetTrimDisplay } from '../state/
 import { useStack } from '../state/stackStore'
 import { useMeasureTool } from '../../../src/state/measureToolStore'
 import { stackDistances } from '../core/stackedReference'
+import { SECTION_FIT_COLOR } from '../../../src/viewer/multipleSectionsOverlay'
 import { useSectionLine } from '../state/sectionLineStore'
 import { edgesThroughSelection, longChains, sectionModeKey } from '../core/selectionCut'
 import { reSceneOf } from '../viewer/reScene'
@@ -66,6 +67,7 @@ import { fmtLen, toDisplay, unitWord } from '../../../src/core/units'
 import { useRePrefs } from '../state/rePrefs'
 import { finishingIncrement, snapFinishingSize } from '../state/finishingInput'
 import { useFinishingAnalysis } from '../state/finishingAnalysis'
+import { EXTEND_EDGE_COLOR, useExtendDialog } from '../ui/ExtendSurfaceDialog'
 import { bodyColor, coordinatePlaneShown, featureOfDraft, gripFieldValue, historyEditOf, reEditorOpen, selectionItems, sketchesUsedBy, snapDraftOf, useReverse, type BodyPick } from '../state/reStore'
 import type { NetworkData } from '../state/reTypes'
 import { useShell } from '../../../src/state/shellStore'
@@ -79,8 +81,11 @@ import { sketchPalette } from '../viewer/sketchPalette'
 import { saveFile } from '../../../src/app/exports'
 import { onScan } from '../../../src/app/scanEvents'
 import { createReverseSession, installReverseSession, meshDiagonal, stepFilesFor } from './reSession'
+import { buildModelExport } from './modelExport'
+import type { ModelExportRequest } from '../../../src/core/exportModel'
 import { offerSolids } from '../../../src/app/solids'
 import { usePlacePick } from '../state/placePickStore'
+import { usePlaneEyes } from '../state/rePlaneEyes'
 import { gripLabelText, useGripLabels } from '../state/gripLabelStore'
 
 /** The slice chains on the sketch plane, as points and as the flat edge
@@ -93,7 +98,7 @@ export interface SketchChains {
 
 /** The colour a sketch is drawn in, on the part and in its row. */
 const SKETCH_COLOR = '#3d8fd6'
-/** The colour of a cut's ghost â€” what it is about to take away. */
+/** The colour of a cut's ghost — what it is about to take away. */
 const CUT_COLOR = '#e0564f'
 /** The feature id a preview borrows: never a real one. */
 const PREVIEW_ID = -1
@@ -119,9 +124,9 @@ export function useReverseWorkspace({
   /** The sheet a sketch is drawn on, for the development hook alone. */
   sheetRef?: RefObject<FlatScene | null>
 }) {
-  /** The workspaceâ€™s part of the viewport, once there is one. */
+  /** The workspace’s part of the viewport, once there is one. */
   const reScene = () => (sceneRef.current ? reSceneOf(sceneRef.current) : null)
-  // The kernel, the build and the bodies it made â€” the workspace's session,
+  // The kernel, the build and the bodies it made — the workspace's session,
   // which the commands work through too.
   const [session] = useState(() => createReverseSession({ sceneRef }))
   useEffect(() => installReverseSession(session), [session])
@@ -130,7 +135,7 @@ export function useReverseWorkspace({
   const topologies = session.topologies
   const chainsRef = useRef<SketchChains | null>(null)
   /** The scan's symmetry plane as last searched for, and a stamp that
-   *  moves whenever the scan or its alignment does â€” the plane of one
+   *  moves whenever the scan or its alignment does — the plane of one
    *  pose is not the plane of another. */
   const symmetryCache = useRef<SymmetryPlane | null>(null)
   /** The surface region last handed to the scene's marking layer. */
@@ -141,12 +146,17 @@ export function useReverseWorkspace({
   const workspace = useShell((s) => s.workspace)
   const scanEditorOpen=useShell(s=>s.editScanOpen)
   const hasFeatures=useReverse(s=>s.features.length>0)
+  // A part with bodies in it (anything past a sketch) needs the kernel on
+  // whichever tab it was saved on: the bodies are drawn on every tab, as
+  // QUICKSURFACE keeps its solids on Main and Construct. Before 1.3.66 a
+  // project saved off CAD opened with its bodies missing until CAD was entered.
+  const hasBodies=useReverse(s=>s.features.some((f) => f.kind !== 'sketch'))
   const kernelStatus = useReverse((s) => s.kernelStatus)
   useEffect(() => {
-    if (kernelStatus!=='idle'||(workspace!=='reverse'&&!(scanEditorOpen&&hasFeatures))) return
+    if (kernelStatus!=='idle'||(workspace!=='reverse'&&!hasBodies&&!(scanEditorOpen&&hasFeatures))) return
     // Why it could not start is on the store, for the panel.
     session.startKernel().catch(() => {})
-  }, [workspace, kernelStatus, session,scanEditorOpen,hasFeatures])
+  }, [workspace, kernelStatus, session,scanEditorOpen,hasFeatures,hasBodies])
 
   // ---- the slice chains under the sketch --------------------------------------------
   const referenceChains = useReverse((s) => s.sketchDraft?.sketch.referenceChains)
@@ -194,7 +204,11 @@ export function useReverseWorkspace({
     // Saved/projected reference data is authoritative, including explicit
     // empty data after Clear or Ignore scan. It never triggers a fresh cut.
     if (referenceChains !== undefined) {
-      land(referenceEdges(referenceChains))
+      const edges = referenceEdges(referenceChains)
+      if (draft.sketch.referencePointsOnly) {
+        edges.offsets = Uint32Array.from({ length: edges.points.length / 2 + 1 }, (_, i) => i)
+      }
+      land(edges)
       return
     }
     if (plane.kind === 'section' && level === undefined) {
@@ -203,7 +217,7 @@ export function useReverseWorkspace({
       else useReverse.getState().setChains(0, sec ? 'cutting' : 'failed')
       return
     }
-    // No scan on the stage â€” the workspace used as plain CAD: there is
+    // No scan on the stage — the workspace used as plain CAD: there is
     // nothing to cut, and nothing to wait for.
     if (!useStore.getState().fileName) {
       useReverse.getState().setChains(0, 'idle')
@@ -270,7 +284,7 @@ export function useReverseWorkspace({
           ? { ...p, frame: transformFrame(p.frame, delta), face: transformFingerprint(p.face, delta) }
           : p
     // A projected piece's edge moves with the bodies too; its place on the
-    // sheet does not â€” the sheet moves with the part.
+    // sheet does not — the sheet moves with the part.
     const moveSources = (sketch: Sketch): Sketch =>
       sketch.entities.some((e) => e.source && 'edge' in e.source)
         ? { ...sketch, entities: sketch.entities.map((e) => (e.source && 'edge' in e.source ? { ...e, source: { body: e.source.body, edge: transformEdgeFingerprint(e.source.edge, delta) } } : e)) }
@@ -357,7 +371,7 @@ export function useReverseWorkspace({
   const editingOnBody = featureDraft?.featureId !== undefined && 'body' in featureDraft && featureDraft.body !== null ? { step: featureDraft.featureId, body: featureDraft.body } : null
   // ---- a feature on a body, being set up -------------------------------------------
   // What it asks the viewport for: a shell its faces, a fillet its edges,
-  // a hole a round face, a mirror a flat one â€” on the body it works on.
+  // a hole a round face, a mirror a flat one — on the body it works on.
   const draftPick: BodyPick | null = (() => {
     const d = featureDraft
     if (!d) return null
@@ -376,7 +390,7 @@ export function useReverseWorkspace({
       // moves the thread there.
       case 'thread':
         return { mode: 'faces', bodies: null }
-      // Faces to move are clicked on their body â€” any body for the first;
+      // Faces to move are clicked on their body — any body for the first;
       // snapping one onto the scan, the clicks are the scan's instead.
       case 'moveFace':
         return d.snap && d.faces.length === 1 ? null : { mode: 'faces', bodies: d.faces.length > 0 ? bodies : null }
@@ -389,8 +403,8 @@ export function useReverseWorkspace({
       case 'network':
         return d.tool === 'draw' ? { mode: 'edges', bodies: null } : null
       // A Move takes a body by a click on any face of it, and a copy's
-      // lets it go by another. Moved, the bodies picked are out of sight â€”
-      // the ghost stands in for them where they are going â€” and only the
+      // lets it go by another. Moved, the bodies picked are out of sight —
+      // the ghost stands in for them where they are going — and only the
       // others are there to click and add.
       case 'moveBody':
         return { mode: 'faces', bodies: d.copy ? null : useReverse.getState().bodies.map((b) => b.id).filter((id) => !d.bodies.includes(id)) }
@@ -410,7 +424,7 @@ export function useReverseWorkspace({
   const bodiesVersion = useReverse((s) => s.bodiesVersion)
   const bodies = useReverse((s) => s.bodies)
   // The bodies put away as a whole are not drawn; they stay in the model
-  // and in the map, which is the point â€” the map on the scan alone.
+  // and in the map, which is the point — the map on the scan alone.
   const onReverse = workspace === 'reverse'
   const measuring = useMeasureTool(s=>s.open)
   const hideSketchPart=useReverse(s=>Boolean(s.sketchDraft)&&!s.sketchModelShown)
@@ -427,11 +441,11 @@ export function useReverseWorkspace({
         .filter((b): b is { id: number; mesh: KernelMesh; visible: boolean; color: string; topology: BodyTopology | undefined } => b.mesh !== undefined),
     )
     // With no scan the bodies are the part, and the size everything else
-    // goes by â€” a pick's reach, a plane's extent â€” follows them.
+    // goes by — a pick's reach, a plane's extent — follows them.
     if (onReverse && !useStore.getState().fileName && bodies.length > 0) useStore.setState({ modelSize: scene.modelSize() })
   }, [bodiesVersion, bodies, bodiesHidden, hideSketchPart, onReverse, sceneRef])
 
-  // A body's row in the list, or a component's, under the pointer â€” and
+  // A body's row in the list, or a component's, under the pointer — and
   // the rows picked there: the bodies lit in the viewport, through
   // whatever stands in front of them.
   const listHover = useReverse((s) => (s.bodyHover?.from === 'list' ? s.bodyHover.ids : null))
@@ -446,7 +460,7 @@ export function useReverseWorkspace({
 
   // Two solid bodies shown that run into each other: what they share is
   // drawn red over them, where the faces they have in common would fight
-  // for the same pixels â€” worked out by the kernel's worker once each
+  // for the same pixels — worked out by the kernel's worker once each
   // build lands, and kept as it was while one is under way; with the
   // Bodies key's Overlaps switch off, not at all. The scan is not a body:
   // a body modelled on it lies in it, as it should.
@@ -493,7 +507,7 @@ export function useReverseWorkspace({
           version: bodiesVersion,
           mesh: async (chord: number) => {
             const client = session.client()
-            if (!client) throw new Error('The CAD kernel is not running â€” open the Reverse engineer workspace once.')
+            if (!client) throw new Error('The CAD kernel is not running — open the Reverse engineer workspace once.')
             const [m] = await client.referenceMeshes([b.id],chord,Boolean(b.surface||!b.closed))
             if (!m) throw new Error(`${b.name} is not built any more.`)
             return { positions: m.positions, indices: m.indices }
@@ -515,7 +529,7 @@ export function useReverseWorkspace({
 
   // The part being designed is what is solid, as in any CAD viewport, and
   // the scan lies over it as a see-through reference once there is a body
-  // to see through to â€” it says where the part still stands proud or shy.
+  // to see through to — it says where the part still stands proud or shy.
   // The menus of the view bar's Scan and Bodies keys set either part
   // see-through or solid as asked; both solid, each shows where it stands
   // proud of the other.
@@ -632,10 +646,10 @@ export function useReverseWorkspace({
 
   // ---- the coordinate planes ------------------------------------------------------------
   // The XY, YZ and XZ planes at the origin, as their rows in the body list
-  // set them â€” up on a blank stage, put away over a scan, until their eyes
-  // say otherwise â€” at the stage's size, which follows the bodies with no
+  // set them — up on a blank stage, put away over a scan, until their eyes
+  // say otherwise — at the stage's size, which follows the bodies with no
   // scan. Not under a sketch: its sheet draws where they cross it.
-  const planesShown = useReverse((s) => s.planesShown)
+  const planesShown = usePlaneEyes()
   const modelSize = useStore((s) => s.modelSize)
   const staged = onReverse && (fileName !== null || blankStage)
   useEffect(() => {
@@ -710,7 +724,7 @@ export function useReverseWorkspace({
   // ---- Stacked sections in the view -------------------------------------------------------
   // While a sketch is being placed with Stacked sections on: the upper plane
   // with its own (blue) arrow and the slab between it and the sketch's plane,
-  // the cut planes across it â€” dragged, it moves the upper plane where the
+  // the cut planes across it — dragged, it moves the upper plane where the
   // panel reads it, and the cuts follow (PlaceSketch).
   useEffect(() => {
     const scene = sceneRef.current
@@ -729,14 +743,19 @@ export function useReverseWorkspace({
 
   // ---- the sketches on the part ----------------------------------------------------------
   // Every visible committed sketch, stood up in its plane, with its closed
-  // regions along for the feature editors to offer as profiles â€” all but
+  // regions along for the feature editors to offer as profiles — all but
   // the one being edited, which the sheet over the viewport draws. A sketch
   // a feature has used is hidden by the commit; it is drawn all the same
   // while a feature made from it is open, so its profiles can be seen and
-  // picked. Only in this workspace: the Measure workspace has its own
-  // things on the part. A playback draws the sketch it has come to, hidden
+  // picked. Construct also displays visible sketches as source geometry.
+  // A playback draws the sketch it has come to, hidden
   // or not: the profile shows before the body made of it.
   const features = useReverse((s) => s.features)
+  const constructTab = useShell(s => s.ribbonTab === 'construct')
+  const coreDraft = useStore(s => s.draft?.method ?? null)
+  const pathDraft = coreDraft === 'plane-path' || coreDraft === 'plane-sketch-line'
+  const sectionsOpen = useShell(s => s.multipleSectionsOpen)
+  const showConstructSketches = workspace === 'elements' && (constructTab || pathDraft || sectionsOpen)
   const playedSketch = useReverse((s) => {
     const f = s.playback && s.playback.at > 0 ? s.features[s.playback.at - 1] : undefined
     return f?.kind === 'sketch' ? f.id : null
@@ -749,10 +768,7 @@ export function useReverseWorkspace({
   useEffect(() => {
     const scene = sceneRef.current
     if (!scene) return
-    if (!onReverse && !measuring) {
-      reSceneOf(scene).setSketches([])
-      return
-    }
+    const showAllSketches = onReverse || measuring || showConstructSketches
     const strokesOf = (sketch: Sketch, frame: SectionFrame) =>
       sketch.entities.map((e) => ({
         entity: e.id,
@@ -762,17 +778,22 @@ export function useReverseWorkspace({
       }))
     const inDraft = new Set(draftSketchKey === '' ? [] : draftSketchKey.split(',').map(Number))
     const items: SketchOverlayItem[] = features
-      .filter((f): f is SketchFeature => f.kind === 'sketch' && (f.visible || inDraft.has(f.id) || f.id === playedSketch) && f.id !== editedSketchId)
+      .filter((f): f is SketchFeature => f.kind === 'sketch' && !f.suppressed && (showAllSketches || Boolean(f.multipleSection)) && (f.visible || inDraft.has(f.id) || f.id === playedSketch) && f.id !== editedSketchId)
       .map((f) => ({
         id: f.id,
-        color: SKETCH_COLOR,
+        color: f.multipleSection ? SECTION_FIT_COLOR : SKETCH_COLOR,
         frame: f.frame,
-        strokes: strokesOf(f.sketch, f.frame),
+        strokes: [
+          ...(f.multipleSection && !f.sketch.entities.length ? (f.sketch.referenceChains ?? []).map(chain => ({
+            entity: 0, kind: f.sketch.referencePointsOnly ? 'cloud' as const : 'section' as const, construction: false, points: chain.flatMap(p => liftPoint(f.frame, p)),
+          })) : []),
+          ...strokesOf(f.sketch, f.frame),
+        ],
         regions: regionsOf(f).map((r) => ({ key: r.key, outer: r.outer.polygon, holes: r.holes.map((h) => h.polygon) })),
       }))
     reSceneOf(scene).setSketches(items)
     // Runs on the listed dependencies only, not on everything it reads.
-  }, [features, editedSketchId, draftSketchKey, playedSketch, onReverse, measuring, sceneRef])
+  }, [features, editedSketchId, draftSketchKey, playedSketch, onReverse, measuring, showConstructSketches, sceneRef])
 
   // ---- the feature being set up: its profiles on offer, its ghost, its grips -------
   const extrudeDraft = useReverse((s) => s.extrudeDraft)
@@ -785,18 +806,28 @@ export function useReverseWorkspace({
   /** The feature being edited in place, whichever box holds it. */
   const editedId = draft?.featureId ?? featureDraft?.featureId
   const editorOpen = useReverse((s) => reEditorOpen(s))
+  const extendOpen = useExtendDialog(s => s.open)
+  const extendSheet = useExtendDialog(s => s.sheet)
+  const extendBoundary = useExtendDialog(s => s.boundary)
+  const extendSides = useExtendDialog(s => s.sides)
+  const extendWholeBoundary = useExtendDialog(s => s.wholeBoundary)
+  const extendPicking = useExtendDialog(s => s.picking)
   const selection = useReverse((s) => s.selection)
+  const pickingConstructionSource = useStore(s => s.draft?.pickSource === true)
+  const constructPath = pickingConstructionSource && coreDraft === 'plane-path' && workspace === 'elements'
+  const constructSketchLine = pickingConstructionSource && coreDraft === 'plane-sketch-line' && workspace === 'elements'
+  const constructIdle = constructTab && workspace === 'elements' && coreDraft === null
 
   // The regions of the sketches are click targets while an editor is open,
   // the picked ones lit; a revolve also takes a sketch line, or an element
   // with an axis, for its axis. With no editor open they are click targets
-  // still â€” a click selects, and the chips by it say what the thing can
-  // become â€” with the selected one lit, and the elements light under the
+  // still — a click selects, and the chips by it say what the thing can
+  // become — with the selected one lit, and the elements light under the
   // cursor while they are on offer.
   useEffect(() => {
     const scene = sceneRef.current
     if (!scene) return
-    const idle = onReverse && !editorOpen
+    const idle = (onReverse || constructIdle) && !editorOpen && !extendOpen
     const picked = new Set<string>()
     const profileOpen = featureOpen && draft !== null
     if (profileOpen && draft.sketchId !== null) for (const k of draft.regions) picked.add(`${draft.sketchId}:${k}`)
@@ -806,7 +837,7 @@ export function useReverseWorkspace({
     // hole or an extract takes an element too.
     const wantsElement = (featureOpen && revolveDraft !== null) || (featureDraft?.kind === 'hole' || featureDraft?.kind === 'extract') || placePickArmed
     reSceneOf(scene).setSketchProfilePick(profileOpen || idle, picked, profileOpen)
-    reSceneOf(scene).setSketchLinePick((featureOpen && revolveDraft !== null) || idle)
+    reSceneOf(scene).setSketchLinePick((featureOpen && revolveDraft !== null) || idle || constructPath || constructSketchLine, constructPath)
     reSceneOf(scene).setCoordinatePlanePick(idle, idle && selection?.kind === 'coordinatePlane' ? selection.axis : null)
     if (onReverse) {
       scene.setElementPickEnabled(wantsElement || idle)
@@ -815,27 +846,34 @@ export function useReverseWorkspace({
     return () => {
       if (onReverse) scene.setElementHoverLights(false)
     }
-  }, [featureOpen, draft, revolveDraft, featureDraft, onReverse, editorOpen, selection, sceneRef, placePickArmed])
+  }, [featureOpen, draft, revolveDraft, featureDraft, onReverse, editorOpen, extendOpen, selection, sceneRef, placePickArmed, constructIdle, constructPath, constructSketchLine])
 
   // The bodies' faces and edges as click targets: what an editor asks for
   // (a fillet its edges, a shell its faces, on the bodies it names), or,
-  // with nothing open, the faces of every body â€” a click selects one and
+  // with nothing open, the faces of every body — a click selects one and
   // the chips by it say what it can become. Not under a sketch: the sheet
   // lies over the part then.
   useEffect(() => {
     const scene = sceneRef.current
     if (!scene) return
-    if (!onReverse || sketchOpen) {
+    if ((!onReverse && !constructIdle && !constructPath) || sketchOpen) {
       reSceneOf(scene).setBodyPickMode(null, null)
       return
     }
-    if (draftPick) reSceneOf(scene).setBodyPickMode(draftPick.mode, draftPick.bodies)
+    const view = reSceneOf(scene)
+    if (extendOpen) {
+      if (extendPicking && extendSheet !== undefined && extendBoundary?.length) {
+        view.setBodyPickMode('edges', [extendSheet], new Set(extendBoundary.map(edge => edge.hash)))
+      } else view.setBodyPickMode(null, null)
+    }
+    else if (constructPath) view.setBodyPickMode('edges', null)
+    else if (draftPick) reSceneOf(scene).setBodyPickMode(draftPick.mode, draftPick.bodies)
     // An extrude reaching to a face takes the face on the part.
     else if (toFaceOpen) reSceneOf(scene).setBodyPickMode('faces', null)
     else reSceneOf(scene).setBodyPickMode(editorOpen ? null : 'all', null)
     return () => reSceneOf(scene).setBodyPickMode(null, null)
     // Runs on the listed dependencies only, not on everything it reads.
-  }, [onReverse, sketchOpen, editorOpen, draftPickKey, toFaceOpen, bodiesVersion, sceneRef])
+  }, [onReverse, sketchOpen, editorOpen, draftPickKey, toFaceOpen, bodiesVersion, sceneRef, constructIdle, constructPath, extendOpen, extendSheet, extendBoundary, extendPicking])
   useEffect(() => {
     const scene = sceneRef.current
     if (!scene) return
@@ -849,7 +887,7 @@ export function useReverseWorkspace({
     const faces: { bodyId: number; hash: number }[] = []
     const edges: { bodyId: number; hash: number }[] = []
     const corners: { bodyId: number; point: [number, number, number] }[] = []
-    if (onReverse && !editorOpen) {
+    if (onReverse && !editorOpen && !extendOpen) {
       for (const item of selectionItems(selection)) {
         if (item.type === 'face') faces.push({ bodyId: item.bodyId, hash: item.face.hash })
         else if (item.type === 'edge') edges.push({ bodyId: item.bodyId, hash: item.edge.hash })
@@ -857,6 +895,11 @@ export function useReverseWorkspace({
       }
     }
     const chain: { bodyId: number; hash: number }[] = []
+    if (onReverse && extendOpen && extendSheet !== undefined) {
+      for (const edge of extendBoundary ?? []) {
+        if (extendSides.includes(edge.side) || (extendWholeBoundary && extendSides.length > 0)) chain.push({ bodyId: extendSheet, hash: edge.hash })
+      }
+    }
     const varying: VaryingEdgeEnds[] = []
     let chamferReference: { point: Vec3; hash: number; flipped: boolean } | null = null
     // The face an extrude reaches to, and the face it pulls, found on the
@@ -913,22 +956,22 @@ export function useReverseWorkspace({
         }
       }
     }
-    reSceneOf(scene).setBodyPicks(faces, edges, chain, corners)
+    reSceneOf(scene).setBodyPicks(faces, edges, chain, corners, extendOpen ? EXTEND_EDGE_COLOR : undefined)
     reSceneOf(scene).setVaryingEnds(varying, unitsShown)
     reSceneOf(scene).setChamferReference(chamferReference, () => {
       const re = useReverse.getState(), draft = re.featureDraft
       if (draft?.kind === 'chamfer' && draft.mode !== 'equal') re.setFeatureDraft({ flip: !draft.flip })
     })
-  }, [onReverse, editorOpen, selection, featureDraft, toFaceExtent, pulledFace, bodiesVersion, sceneRef, unitsShown])
+  }, [onReverse, editorOpen, selection, featureDraft, toFaceExtent, pulledFace, bodiesVersion, sceneRef, unitsShown, extendOpen, extendSheet, extendBoundary, extendSides, extendWholeBoundary])
 
   /** The feature the open editor would make, as a feature, or null while
-   *  it is not complete enough to build â€” nothing picked, no axis yet. A
+   *  it is not complete enough to build — nothing picked, no axis yet. A
    *  feature on a body previews under its own id when it is being edited,
    *  so the builder works on the body as it stood before it. */
   const draftFeature = (): Feature | null => {
     if (featureDraft) return featureOfDraft(featureDraft, featureDraft.featureId ?? PREVIEW_ID, 'Preview')
     if (!draft) return null
-    // Solid unticked: the sketch's pieces swept as a surface â€” the Sheet
+    // Solid unticked: the sketch's pieces swept as a surface — the Sheet
     // feature Create makes, previewed as it will be built.
     if (extrudeDraft?.surface && extrudeDraft.sketchId !== null) {
       const e = extrudeDraft.extent
@@ -942,7 +985,7 @@ export function useReverseWorkspace({
       if (e.kind === 'toFace' && !e.face) return null
       if (e.kind === 'toBody' && e.body < 0) return null
       if (e.kind === 'betweenPlanes' && (!e.a || !e.b)) return null
-      // An end found on the bodies â€” the next face, the last â€” is measured
+      // An end found on the bodies — the next face, the last — is measured
       // against the body the extrude joins or cuts, as it stood before
       // this extrude when the extrude is being edited: the ghost carries
       // the feature's own id, its operation and its target for that. The
@@ -955,14 +998,16 @@ export function useReverseWorkspace({
     }
     if (revolveDraft) {
       if (!revolveDraft.axis || !(revolveDraft.angleDeg > 0)) return null
-      return { id: PREVIEW_ID, kind: 'revolve', name: 'Preview', sketchId: revolveDraft.sketchId!, regions: revolveDraft.regions, axis: revolveDraft.axis, angleDeg: revolveDraft.angleDeg, pitch: revolveDraft.pitch, leftHanded: revolveDraft.leftHanded, op: 'new', visible: true }
+      return { id: PREVIEW_ID, kind: 'revolve', name: 'Preview', sketchId: revolveDraft.sketchId!, regions: revolveDraft.regions, axis: revolveDraft.axis, angleDeg: revolveDraft.angleDeg, pitch: revolveDraft.pitch, leftHanded: revolveDraft.leftHanded, ...(revolveDraft.reversed && !revolveDraft.pitch ? { reversed: true } : {}), op: 'new', visible: true }
     }
     return null
   }
   const ghostColor = () => {
+    if (featureDraft?.kind === 'surface' || featureDraft?.kind === 'fillet' || featureDraft?.kind === 'chamfer') return '#28a995'
+    if (revolveDraft || (extrudeDraft && extrudeDraft.op !== 'cut')) return '#28a995'
     if (featureDraft) {
       if (featureDraft.kind === 'extract' || featureDraft.kind === 'loft' || featureDraft.kind === 'sweep' || featureDraft.kind === 'thicken') return featureDraft.op === 'cut' ? CUT_COLOR : bodyColor(featureDraft.featureId ?? nextFeatureId)
-      if (featureDraft.kind === 'sheet' || featureDraft.kind === 'surface' || featureDraft.kind === 'network' || featureDraft.kind === 'trim' || featureDraft.kind === 'import') return bodyColor(featureDraft.featureId ?? nextFeatureId)
+      if (featureDraft.kind === 'sheet' || featureDraft.kind === 'network' || featureDraft.kind === 'trim' || featureDraft.kind === 'import') return bodyColor(featureDraft.featureId ?? nextFeatureId)
       // A Move's ghost is the bodies themselves, in the first one's colour.
       if (featureDraft.kind === 'moveBody') {
         const first = featureDraft.bodies[0]
@@ -977,24 +1022,24 @@ export function useReverseWorkspace({
   // viewport draws it see-through. A drag changes the draft many times a
   // second and the kernel answers a few times a second, so one request is
   // out at a time and the newest draft is asked for the moment the answer
-  // lands â€” never a queue, and never a wait for the hand to stop, which is
+  // lands — never a queue, and never a wait for the hand to stop, which is
   // what a debounce made of a steady drag: a ghost that stood still until
   // the hand did. Every answer is drawn, being newer than what is up. A
   // straight extrude does not wait even for that: its ghost is a prism,
   // and a prism under a new From and To is the last one stretched along the
-  // normal (prismStretch) â€” done here, every frame, the kernel's own ghost
+  // normal (prismStretch) — done here, every frame, the kernel's own ghost
   // taking over as it lands.
   const previewBusy = useRef(false)
   const previewNext = useRef<(() => void) | null>(null)
   const previewSession = useRef<string | null>(null)
-  /** The network last asked for, as its data â€” see the preview below. */
+  /** The network last asked for, as its data — see the preview below. */
   const networkAsked = useRef<string | null>(null)
   /** The prism the ghost on screen was built as, and the one the draft
    *  asks for now. */
   const ghostBase = useRef<{ key: string; origin: Vec3; dir: Vec3; from: number; to: number } | null>(null)
   const ghostWanted = useRef<{ key: string; from: number; to: number } | null>(null)
-  /** What the Move ghost on screen was drawn of â€” the bodies, copied or
-   *  not, as built â€” so a drag only carries it by its matrix. */
+  /** What the Move ghost on screen was drawn of — the bodies, copied or
+   *  not, as built — so a drag only carries it by its matrix. */
   const moveGhost = useRef<string | null>(null)
   const blendHeld = useReverse(s => s.gripHeld && (s.featureDraft?.kind === 'fillet' || s.featureDraft?.kind === 'chamfer'))
   const blendBase = useRef<{ key: string; drag: NonNullable<ReturnType<typeof prepareBlendDrag>>; finishFaces?: number[] } | null>(null)
@@ -1047,8 +1092,8 @@ export function useReverseWorkspace({
         return () => window.clearTimeout(timer)
       }
     }
-    // A snapped face that goes into the history â€” the extrude's distance,
-    // the sketch's line â€” has no one step to preview: the whole list
+    // A snapped face that goes into the history — the extrude's distance,
+    // the sketch's line — has no one step to preview: the whole list
     // builds again. What is shown is where the face will lie. A move
     // followed by the draft the scan asked for is two features, and is
     // shown the same way, the ghost leaned onto the scan's plane.
@@ -1067,7 +1112,7 @@ export function useReverseWorkspace({
     }
     // A Move's ghost is the bodies themselves: their meshes as built, drawn
     // once in their place and carried by the move's matrix at every change
-    // of a number â€” a drag of the gizmo moves it frame by frame, with
+    // of a number — a drag of the gizmo moves it frame by frame, with
     // nothing to wait for. The worker is asked all the same, one request
     // out at a time, for the bodies where they are going: what the live map
     // reads the scan against.
@@ -1111,7 +1156,7 @@ export function useReverseWorkspace({
       re.setPreview({ status: 'failed', message: step.message })
       return
     }
-    // A network asks again only when the network changed â€” not for each
+    // A network asks again only when the network changed — not for each
     // point of a curve still being drawn, nor for a patch picked.
     if (step.kind === 'network') {
       const key = JSON.stringify([step.nodes, step.curves, step.cells, step.spans, step.fit])
@@ -1142,8 +1187,8 @@ export function useReverseWorkspace({
         .preview(step, sketch, stepFilesFor([step]))
         .then((answer) => {
           // Another editor since, or none: the answer is for a box that is
-          // shut. A newer draft of the same box: drawn all the same â€” it is
-          // nearer the hand than what is up â€” but not reported, the numbers
+          // shut. A newer draft of the same box: drawn all the same — it is
+          // nearer the hand than what is up — but not reported, the numbers
           // and the map being the last answer's to give.
           if (previewSession.current !== asked || !answer) return
           const latest = previewNext.current === null
@@ -1157,7 +1202,7 @@ export function useReverseWorkspace({
           const replaces = fd?.kind === 'trim' ? re.bodies.filter(b => b.surface && fd.tools.some(t => t.kind === 'body' && t.id === b.id)).map(b => b.id) : !fd || !('body' in fd) || fd.body === null || fd.kind === 'moveFace' || fd.kind === 'duplicateFace' || (fd.kind === 'mirror' && !fd.join) || (fd.kind === 'offsetBody' && fd.keep) ? [] : fd.kind === 'boolean' && fd.tool !== null && !fd.keep ? [fd.body, fd.tool] : [fd.body]
           const cutting = (draft?.op ?? (fd && 'op' in fd ? fd.op : null)) === 'cut'
           // A Move draws its own ghost; the answer is the map's.
-          if (fd?.kind !== 'moveBody') reScene()?.setBodyPreview(answer.trim?.pieces ? null : answer.mesh, ghostColor(), { replaces, through: replaces.length === 0 && cutting, edgeFeature: fd?.kind === 'fillet' || fd?.kind === 'chamfer', finishFaces: answer.finishFaces, fitSurface: fd?.kind === 'surface', edges: answer.edges || fd?.kind === 'surface' })
+          if (fd?.kind !== 'moveBody') reScene()?.setBodyPreview(answer.trim?.pieces ? null : answer.mesh, ghostColor(), { replaces, through: replaces.length === 0 && cutting, previewOpacity: !cutting && (step.kind === 'revolve' || step.kind === 'extrude') ? 0.22 : undefined, edgeFeature: fd?.kind === 'fillet' || fd?.kind === 'chamfer', finishFaces: answer.finishFaces, fitSurface: fd?.kind === 'surface', edges: answer.edges || fd?.kind === 'surface' })
           // The prism this ghost is, and the hand's newer one on top of it.
           ghostBase.current = prism
           const wanted = ghostWanted.current
@@ -1198,7 +1243,7 @@ export function useReverseWorkspace({
   // before it: the build ran the features before it alone
   // (featuresToBuild), and its picks are found again on that body by
   // their fingerprints, so they light where they were made. Not while a
-  // build is under way â€” the bodies drawn until it answers are the old
+  // build is under way — the bodies drawn until it answers are the old
   // ones, whose hashes would name the wrong faces.
   useEffect(() => {
     if (!editingOnBody || kernelStatus !== 'ready') return
@@ -1234,7 +1279,7 @@ export function useReverseWorkspace({
   }, [editingOnBody?.step, editingOnBody?.body, kernelStatus, bodiesVersion])
 
   // A thread's round face, once it names a face of the mesh: a boss or a
-  // bore, read off the face's triangles â€” and, while no size has been
+  // bore, read off the face's triangles — and, while no size has been
   // chosen or typed, the standard's size for it, as the face is drawn: a
   // boss's major diameter, a bore's minor.
   const threadFaceKey = featureDraft?.kind === 'thread' && featureDraft.face && featureDraft.body !== null && featureDraft.internal === null ? `${featureDraft.body}:${featureDraft.face.hash}` : null
@@ -1293,9 +1338,9 @@ export function useReverseWorkspace({
 
   // The open edges of a trim that did not close, drawn on the part: the
   // preview's while a trim box is open, else those of every visible trim
-  // body â€” where the next surface has to go. In the same red, where a
+  // body — where the next surface has to go. In the same red, where a
   // round, a chamfer or a shell fails: the edges or the face outlines the
-  // kernel cannot do at the size asked â€” the preview's while its box is
+  // kernel cannot do at the size asked — the preview's while its box is
   // open, else those of every built feature that failed so.
   const previewOpen = useReverse((s) => (s.featureDraft?.kind === 'trim' && s.preview.status === 'ok' ? s.preview.trim?.openEdges : undefined))
   const trimPieces = useReverse(s => s.featureDraft?.kind === 'trim' ? displayedTrimPieces(s.preview) : undefined)
@@ -1364,7 +1409,7 @@ export function useReverseWorkspace({
   }, [onReverse, featureDraft?.kind, previewOpen, previewWhere, results, bodies, sceneRef])
 
   // A Fit Surface's control net, drawn over the part while the box is open
-  // and its Control Net tick is on â€” the preview's net, so it follows the
+  // and its Control Net tick is on — the preview's net, so it follows the
   // numbers as they are typed. The tick goes with the box.
   const netOn = useControlNet((s) => s.on)
   const poleStrength = useControlNet((s) => s.strength)
@@ -1388,7 +1433,7 @@ export function useReverseWorkspace({
   }, [netDraftShape])
 
   // A surface's region is shown on the scan as a marking while its box is
-  // open â€” the same layer the tools paint into, so a flood and a brush
+  // open — the same layer the tools paint into, so a flood and a brush
   // stroke land in one place. The region goes to the scene when the store
   // changed it (a flood, Clear, a reopened feature) and comes back from
   // the scene when the tools did (App's paint change); `regionShown`
@@ -1414,7 +1459,7 @@ export function useReverseWorkspace({
 
   // A new mirror opens on the scan's own symmetry plane: a symmetry plane
   // already measured in Measure when there is one, else the mesh worker's
-  // mirror registration from the scan's principal planes â€” a few seconds on
+  // mirror registration from the scan's principal planes — a few seconds on
   // a big scan, once per scan and alignment. A plane the operator chooses
   // in the meantime stands; a part with no symmetry says so in the box.
   const mirrorKey = featureDraft?.kind === 'mirror' && featureDraft.featureId === undefined ? 'new' : null
@@ -1463,7 +1508,7 @@ export function useReverseWorkspace({
   // Deviation workspace's nearest-point machinery on the ghost's own
   // tessellation and the scan's vertices near it (core/re/liveMap), run in
   // the kernel worker, which holds the last ghost and the bodies already.
-  // The scan goes over once per file and once more per datum alignment â€”
+  // The scan goes over once per file and once more per datum alignment —
   // the viewport's vertices, alignment baked in, the frame the bodies are
   // built in.
   const [ghostTick, setGhostTick] = useState(0)
@@ -1509,7 +1554,7 @@ export function useReverseWorkspace({
     return next
   }
   /** Lay a reading on the scan: per fragment from the readings, drawn with
-   *  the noise averaged out between like neighbours (core/mapDisplay) â€” the
+   *  the noise averaged out between like neighbours (core/mapDisplay) — the
    *  figures stay the readings' own. A reading of the bodies that names
    *  vertices deep inside them keeps its violet, vertex by vertex. */
   const paintMap = (field: SparseField, source: 'ghost' | 'bodies') => {
@@ -1548,8 +1593,8 @@ export function useReverseWorkspace({
     })
   }, [bodiesVersion,sceneRef])
   // A straight extrude's map while it is set up: read in closed form
-  // against the profiles (core/prismMap) on every change of its ends â€” every
-  // frame of a drag, the hand still on the arrow â€” the part across the
+  // against the profiles (core/prismMap) on every change of its ends — every
+  // frame of a drag, the hand still on the arrow — the part across the
   // plane read once per profile. The kernel's map of the built ghost takes
   // over once the ghost lands with the hand off it.
   const prismPrep = useRef<{ key: string; sketch: SketchFeature; positions: Float32Array; prep: ExtrudeMapPrep } | null>(null)
@@ -1588,14 +1633,14 @@ export function useReverseWorkspace({
     }
     // The ghost's map while an editor has a ghost up and the preference is
     // on; otherwise the bodies' map on the key. Neither: nothing painted.
-    // A ghost being rebuilt â€” every step of a drag â€” leaves the last map
+    // A ghost being rebuilt — every step of a drag — leaves the last map
     // on the scan until the new ghost lands, rather than lifting it and
     // laying it again, which would flicker under the hand.
     if (featureOpen && liveMapOn && (previewStatus === 'building' || blendDrawing.current)) return
     // An arrow or ring in the hand on a straight extrude: the map above
     // follows the hand, and the kernel's reads the ghost on release. Any
     // other feature's map is read from its ghost whenever one lands, hand
-    // on the grip or not â€” a pause in the drag shows where it stands.
+    // on the grip or not — a pause in the drag shows where it stands.
     const prismLive = featureOpen && liveMapOn && extrudeDraft !== null && prismReadable(extrudeDraft) && extrudeDraft.sketchId !== null
     if (prismLive && gripHeld) return
     const ghostShown = featureOpen && previewStatus === 'ok'
@@ -1633,7 +1678,7 @@ export function useReverseWorkspace({
     useReverse.getState().setElementRefs(measured.map((e) => ({ id: e.id, name: e.name, fit: e.fit })))
   }, [measured])
   // An extracted body follows its element or its shadow: extended, refitted
-  // or taken again in Measure, it is built again â€” on the way back in, not
+  // or taken again in Measure, it is built again — on the way back in, not
   // at every move of a grip.
   const sectionsNow = useStore((s) => s.sections)
   useEffect(() => {
@@ -1643,7 +1688,7 @@ export function useReverseWorkspace({
   }, [measured, sectionsNow, onReverse])
 
   // ---- the curvature map ---------------------------------------------------------------
-  // The scan coloured by its mean curvature on the view bar's key â€” read
+  // The scan coloured by its mean curvature on the view bar's key — read
   // once per scan by the mesh worker, which holds the graph (an alignment
   // turns the part and leaves its curvature alone), painted by the scene
   // sync as the full map it is. A ghost with its live map takes the surface
@@ -1717,7 +1762,7 @@ export function useReverseWorkspace({
   // revolve's ring runs through the body it turns.
   useEffect(() => {
     const scene = sceneRef.current
-    if (!scene) return
+    if (!scene || extendOpen) return
     let grips: FeatureGrip[] = []
     if (featureOpen && featureDraft) {
       if ((featureDraft.kind === 'fillet' || featureDraft.kind === 'chamfer') && featureDraft.edges[0]) {
@@ -1752,7 +1797,9 @@ export function useReverseWorkspace({
         }
         else if (revolveDraft?.axis) {
           const axis = resolveAxis(revolveDraft.axis, sketch, resolveContext())
-          const ring = axis ? revolveGrip(sketch.frame, regions, axis) : null
+          // Turned the other way, the ring is dragged the other way too.
+          const way = axis && revolveDraft.reversed && !revolveDraft.pitch ? { origin: axis.origin, dir: [-axis.dir[0], -axis.dir[1], -axis.dir[2]] as [number, number, number] } : axis
+          const ring = way ? revolveGrip(sketch.frame, regions, way) : null
           if (ring) grips = [ring]
         }
       }
@@ -1761,7 +1808,7 @@ export function useReverseWorkspace({
     // An extrude's grips carry QUICKSURFACE's words by them in the view.
     useGripLabels.getState().setLabels(extrudeDraft && featureOpen ? grips.flatMap((g) => { const text = gripLabelText(g.side); return text ? [{ text, at: g.position, side: g.side }] : [] }) : [])
     // Runs on the listed dependencies only, not on everything it reads.
-  }, [featureOpen, extrudeDraft, revolveDraft, featureDraft, features, sceneRef])
+  }, [featureOpen, extrudeDraft, revolveDraft, featureDraft, features, sceneRef, extendOpen])
 
   // The number field on the grip last dragged: the number it drags, on the
   // grip, readable while the hand is on it and typed into once it lets go.
@@ -1787,7 +1834,7 @@ export function useReverseWorkspace({
     const re = useReverse.getState()
     const ids = re.bodies.filter((b) => b.visible).map((b) => b.id)
     if (ids.length === 0 || !session.client()) {
-      useStore.getState().setError('No visible body to export â€” build one first.')
+      useStore.getState().setError('No visible body to export — build one first.')
       return
     }
     try {
@@ -1800,22 +1847,22 @@ export function useReverseWorkspace({
   }
 
   /** The visible solid bodies as a reference part for the Deviation
-   *  workspace â€” or the bodies named, a sheet among them meshed too (it is
-   *  read on its front under the map's facing limit) â€” see core/re/compare. Null, with the reason on the status
+   *  workspace — or the bodies named, a sheet among them meshed too (it is
+   *  read on its front under the map's facing limit) — see core/re/compare. Null, with the reason on the status
    *  line, when there is nothing to compare. With the file, `mapMesh`: the
-   *  bodies' viewport meshes merged â€” the map on the bodies reads them in
+   *  bodies' viewport meshes merged — the map on the bodies reads them in
    *  place of the comparison's far finer mesh, at the spacings they serve
-   *  (VIEW_MESH_MAP_SPACING) â€” or null. */
+   *  (VIEW_MESH_MAP_SPACING) — or null. */
   const compareReference = async (bodyIds?: number[]): Promise<{ file: File; mapMesh: { positions: Float32Array; indices: Uint32Array } | null } | null> => {
     const re = useReverse.getState()
     const ids = bodyIds ?? re.bodies.filter((b) => b.visible && !b.surface).map((b) => b.id)
     const client = session.client()
     if (ids.length === 0 || !client) {
-      useStore.getState().setError('No visible solid body to compare â€” build one first.')
+      useStore.getState().setError('No visible solid body to compare — build one first.')
       return null
     }
     try {
-      useStore.getState().setStatus(`Meshing the bodies to a ${fmtLen(COMPARE_CHORD_MM, usePrefs.getState().units)} chord for the comparisonâ€¦`)
+      useStore.getState().setStatus(`Meshing the bodies to a ${fmtLen(COMPARE_CHORD_MM, usePrefs.getState().units)} chord for the comparison…`)
       const stl = compareReferenceStl(await client.referenceMeshes(ids, COMPARE_CHORD_MM, true))
       if (!stl) {
         useStore.getState().setError('The bodies gave no triangles to compare against.')
@@ -1832,11 +1879,11 @@ export function useReverseWorkspace({
 
   // In development the workspace's state and the slice under the sketch are
   // reachable from the console and the e2e scripts, for looking at a real
-  // scan's sketch offline â€” nothing in a production build.
+  // scan's sketch offline — nothing in a production build.
   if (import.meta.env.DEV) {
     ;(window as unknown as { __re?: unknown }).__re = {
       store: useReverse,
-      /** The kernel, the build and what it made â€” see reSession. */
+      /** The kernel, the build and what it made — see reSession. */
       session,
       /** The Measure store beside it, for a script reading an element. */
       measure: useStore,
@@ -1848,8 +1895,8 @@ export function useReverseWorkspace({
       sheet: () => sheetRef?.current ?? null,
       /** A body's faces and edges with their fingerprints, as last built. */
       topology: (id: number) => topologies.get(id) ?? null,
-      /** A datum alignment applied the way a project's is on load â€” the
-       *  scan's vertices, the viewport and the store together â€” for a
+      /** A datum alignment applied the way a project's is on load — the
+       *  scan's vertices, the viewport and the store together — for a
        *  script that has no faces to click for a 3-2-1. */
       alignTo: async (m: Rigid) => {
         const rigid: Rigid = { r: Float64Array.from(m.r), t: Float64Array.from(m.t) }
@@ -1858,7 +1905,7 @@ export function useReverseWorkspace({
         useStore.getState().applyAlignment(rigid)
       },
       /** The colour the scan wears at its vertex nearest a point, in the
-       *  viewport's frame â€” what the live map painted there. */
+       *  viewport's frame — what the live map painted there. */
       colorNear: (p: Vec3) => {
         const scene = sceneRef.current
         const pos = scene?.scanPositions()
@@ -1878,7 +1925,7 @@ export function useReverseWorkspace({
 
   /** What the sketch being drawn can project: the edges of every body on
    *  show and the pieces of every other sketch on show, each as the piece
-   *  it would become on the draft's plane â€” those that project at all â€”
+   *  it would become on the draft's plane — those that project at all —
    *  with what it is taken from, so it follows that (project.ts). */
   const projectablesOf = (): Projectable[] => {
     const re = useReverse.getState()
@@ -1924,6 +1971,8 @@ export function useReverseWorkspace({
     projectablesOf,
     regionPainted,
     exportStep,
+    /** File › Export Model: the model written in the format asked for. */
+    exportModel: (request: ModelExportRequest) => buildModelExport(session, request),
     compareReference,
   }
 }

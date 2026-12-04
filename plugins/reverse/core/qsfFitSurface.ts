@@ -9,12 +9,18 @@
 //   plane's) and the GUID again, 12 zero bytes;
 // - the points it was fitted to: a 64-bit count, then xyz floats — points
 //   on the scan's triangles, not its vertices;
-// - 40 bytes: the control net's U and V counts, a setting (40), 1, zeros, 1;
+// - the control net's U and V counts, two fitting settings (40 and 1 in
+//   most; 0 and 0, 3 or 5 in some), two zero words, then a grid of points
+//   the fit kept — none (0 × 0), or one more than the net each way (6 × 6
+//   on a 5 × 5 net: 35 of 1,744 native Fit Surfaces in 1.3.66's survey) —
+//   its xyz floats, a zero word and 1. With a grid the surface is cubic with
+//   as many poles as the grid (the grid points are not those poles: up to
+//   17 mm apart on 05-aerosol_knob); without one it has as many as the net;
 // - the fitted face as OCCT BREP text ("CASCADE Topology V3"): one
 //   untrimmed face on one non-rational B-spline surface.
 //
 // The surface is what comes across, exactly: its degrees, knots and poles.
-// The net counts before the BREP must be the surface's. Anything else is
+// The pole counts before the BREP must be the surface's. Anything else is
 // refused, not guessed at.
 import type { PolynomialSurface } from './surfaceStep'
 import { validate as validateControlSurface } from './surfaceStep'
@@ -27,6 +33,14 @@ export interface QsfFitSurface {
   points: Float32Array
   net: { u: number; v: number }
   surface: PolynomialSurface
+  /** The objects built on it (their GUIDs), in the project's own records. */
+  links: string[]
+  /** The two fitting settings saved with it, as read — not applied: the
+   *  surface is what the fit made. */
+  settings: [number, number]
+  /** The grid saved with it, xyz, (net.u + 1) × (net.v + 1) points, or
+   *  none. Kept as read, not applied: the surface is what the fit made. */
+  grid?: Float32Array
 }
 
 const MAX_POINTS = 5_000_000
@@ -47,11 +61,20 @@ export function decodeQsfFitSurface(record: Uint8Array): QsfFitSurface {
   const chars = v.getUint32(116, true), b = 120 + chars * 2
   if (chars === 0 || chars > 1024 || b + 32 > record.length) fail('name')
   const guid = hex(record.subarray(12, 28))
-  if (hex(record.subarray(b, b + 16)) !== guid || record.subarray(b + 16, b + 28).some(x => x !== 0)) fail('GUID copy')
-  const count = v.getBigUint64(b + 28, true)
+  // The GUID again, 8 zero bytes and the objects built on it (Trim, Sew …):
+  // a count and their GUIDs, as a sketch lists its extrusions (812 of 1,744
+  // native Fit Surfaces in 1.3.66's survey were used so). The surface itself
+  // is the same either way; what was built on it is a record of its own.
+  if (hex(record.subarray(b, b + 16)) !== guid || record.subarray(b + 16, b + 24).some(x => x !== 0)) fail('GUID copy')
+  const linkCount = v.getUint32(b + 24, true)
+  if (linkCount > 4096 || b + 28 + 16 * linkCount + 8 > record.length) fail('links')
+  const links = Array.from({ length: linkCount }, (_, i) => hex(record.subarray(b + 28 + 16 * i, b + 44 + 16 * i)))
+  if (links.some(l => /^0+$/.test(l) || l === guid)) fail('links')
+  const c0 = b + 28 + 16 * linkCount
+  const count = v.getBigUint64(c0, true)
   if (count === 0n || count > BigInt(MAX_POINTS)) fail('point count')
-  const n = Number(count), at = b + 36, end = at + 12 * n
-  if (end + 40 > record.length) fail('truncated')
+  const n = Number(count), at = c0 + 8, end = at + 12 * n
+  if (end + 32 > record.length) fail('truncated')
   const points = new Float32Array(3 * n)
   for (let i = 0; i < 3 * n; i++) {
     const x = v.getFloat32(at + 4 * i, true)
@@ -59,8 +82,22 @@ export function decodeQsfFitSurface(record: Uint8Array): QsfFitSurface {
     points[i] = x
   }
   const netU = v.getUint32(end, true), netV = v.getUint32(end + 4, true)
-  if (v.getUint32(end + 12, true) !== 1 || record.subarray(end + 16, end + 36).some(x => x !== 0) || v.getUint32(end + 36, true) !== 1) fail('settings')
-  const text = new TextDecoder('latin1').decode(record.subarray(end + 40))
+  const settings: [number, number] = [v.getUint32(end + 8, true), v.getUint32(end + 12, true)]
+  if (settings[0] > 1000 || settings[1] > 16 || record.subarray(end + 16, end + 24).some(x => x !== 0)) fail('settings')
+  const gridU = v.getUint32(end + 24, true), gridV = v.getUint32(end + 28, true)
+  if (!((gridU === 0 && gridV === 0) || (gridU === netU + 1 && gridV === netV + 1))) fail('settings')
+  const g0 = end + 32, gEnd = g0 + 12 * gridU * gridV
+  if (gEnd + 8 > record.length || v.getUint32(gEnd, true) !== 0 || v.getUint32(gEnd + 4, true) !== 1) fail('settings')
+  let grid: Float32Array | undefined
+  if (gridU > 0) {
+    grid = new Float32Array(3 * gridU * gridV)
+    for (let i = 0; i < grid.length; i++) {
+      const x = v.getFloat32(g0 + 4 * i, true)
+      if (!Number.isFinite(x)) fail('nonfinite grid point')
+      grid[i] = x
+    }
+  }
+  const text = new TextDecoder('latin1').decode(record.subarray(gEnd + 8))
   if (!text.startsWith('\nCASCADE Topology V3, (c) Open Cascade\n')) fail('BREP header')
   const curves2d = text.match(/\nCurve2ds (\d+)\n([^]*?)\nCurves /)
   if (!curves2d || curves2d[1] !== '4' || curves2d[2].split('\n').map(l => l.trim()).join('|') !== UNTRIMMED.join('|')) fail('trimmed face')
@@ -73,7 +110,8 @@ export function decodeQsfFitSurface(record: Uint8Array): QsfFitSurface {
   if (kind !== 9 || ur || vr || up || vp) fail('surface kind')
   if (![ud, vd, nu, nv, nuk, nvk].every(x => Number.isInteger(x) && x > 0 && x < 1000)) fail('surface size')
   if (tok.length !== 11 + 3 * nu * nv + 2 * (nuk + nvk)) fail('surface layout')
-  if (nu !== netU || nv !== netV) fail('net counts disagree with the surface')
+  const poleU = grid ? gridU : netU, poleV = grid ? gridV : netV
+  if (nu !== poleU || nv !== poleV) fail('net counts disagree with the surface')
   const poles: number[][] = []
   for (let i = 0; i < nu * nv; i++) poles.push(tok.slice(11 + 3 * i, 14 + 3 * i))
   let p = 11 + 3 * nu * nv
@@ -86,5 +124,5 @@ export function decodeQsfFitSurface(record: Uint8Array): QsfFitSurface {
   if (u.knots[0] !== 0 || u.knots.at(-1) !== 1 || w.knots[0] !== 0 || w.knots.at(-1) !== 1) fail('parameter range')
   const surface: PolynomialSurface = { u, v: w, poles }
   try { validateControlSurface(surface) } catch { fail('surface definition') }
-  return { guid, name: new TextDecoder('utf-16le', { fatal: true }).decode(record.subarray(120, b)), visible: shown === 1, points, net: { u: netU, v: netV }, surface }
+  return { guid, name: new TextDecoder('utf-16le', { fatal: true }).decode(record.subarray(120, b)), visible: shown === 1, points, net: { u: netU, v: netV }, surface, links, settings, ...(grid ? { grid } : {}) }
 }

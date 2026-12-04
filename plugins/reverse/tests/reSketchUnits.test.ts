@@ -30,9 +30,10 @@ describe('a sketch dimension in the units shown', () => {
   })
 
   it('opens the field on the inch figure, the expression where one drives it', () => {
-    expect(dimensionFieldText(dim('length', 12.7))).toBeUndefined()
+    expect(dimensionFieldText(dim('length', 12.7))).toBe('12.7000')
+    expect(dimensionFieldText(dim('length', 10.313339233398438))).toBe('10.3133')
     expect(dimensionFieldText(dim('length', 12.7), 'in')).toBe('0.5')
-    expect(dimensionFieldText(dim('angle', 30), 'in')).toBeUndefined()
+    expect(dimensionFieldText(dim('angle', 30), 'in')).toBe('30.0000')
     expect(dimensionFieldText(dim('length', 12.7, 'w / 2'), 'in')).toBe('w / 2')
   })
 })

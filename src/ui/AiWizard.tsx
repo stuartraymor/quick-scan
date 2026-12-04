@@ -49,7 +49,7 @@ export function AiWizard({ open, onClose, onAddNote, noteDisabledReason }: {
   }
   return (
     <div className="modalback" data-test="ai-wizard" onClick={onClose}>
-      <div className="modal ai-wizard" role="dialog" aria-label="Rebuild with AI" onClick={(e) => e.stopPropagation()}>
+      <div className="modal ai-wizard" data-ai-theme="" role="dialog" aria-label="Rebuild with AI" onClick={(e) => e.stopPropagation()}>
         <h2>Rebuild with AI</h2>
         <ol>
           {!native && <li>

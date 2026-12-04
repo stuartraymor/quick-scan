@@ -20,9 +20,15 @@ import {
   selectByLabel,
   shotPath,
   sleep,
+  startSection,
 } from './e2e-lib.mjs'
+import { existsSync } from 'node:fs'
+import { ballPairScan } from './e2e-fixtures.mjs'
 
-const STL = process.env.STL ?? repoFile('ballbar.stl')
+// The real ball bar where it is at hand; otherwise two generated balls the
+// same 148.64 mm apart, so the check runs in CI (as e2e-agent does).
+const REAL = repoFile('ballbar.stl')
+const STL = process.env.STL ?? (existsSync(REAL) ? REAL : ballPairScan())
 
 const { browser, page, consoleErrors } = await launchApp()
 await loadScan(page, STL)
@@ -37,7 +43,7 @@ const store = (fn, ...args) =>
 
 /** A section across the XY plane, `shift` mm off the part's centre. */
 async function cut(shift) {
-  await click(page, '[data-test="fit-section"]')
+  await startSection(page)
   await selectByLabel(page, '[data-test="section-ref"]', 'XY plane')
   if (shift !== 0) {
     await store((useStore, mm) => {

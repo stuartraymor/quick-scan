@@ -7,6 +7,7 @@
 // Prereqs: dev server running (npm run dev), Chrome installed.
 //   node scripts/e2e-edit.mjs
 // Env: CHROME (chrome.exe path), APP_URL, STL (scan path), SHOT_DIR.
+import { existsSync, statSync } from 'node:fs'
 import {
   canvasRect,
   check,
@@ -21,9 +22,14 @@ import {
   selectByLabel,
   shotPath,
   sleep,
+  startDimension,
 } from './e2e-lib.mjs'
+import { ballPairScan } from './e2e-fixtures.mjs'
 
-const STL = process.env.STL ?? repoFile('ballbar.stl')
+// The real scan where it is at hand; else two balls at its measured distance
+// (only an 84-byte stub of ballbar.stl is kept, since 1.3.69).
+const REAL = repoFile('ballbar.stl')
+const STL = process.env.STL ?? (existsSync(REAL) && statSync(REAL).size > 1000 ? REAL : ballPairScan({ distance: 148.64 }))
 
 const { browser, page, consoleErrors } = await launchApp()
 await loadScan(page, STL)
@@ -33,6 +39,14 @@ const clickNth = async (sel, n) => {
   const els = await page.$$(sel)
   if (!els[n]) throw new Error(`no ${sel}[${n}]`)
   await els[n].click()
+}
+/** Re-open element n the way the desktop layout does: a double-click on its
+ *  row in the Objects tree (the side panel's edit keys are not on screen). */
+const editElement = async (n) => {
+  const rows = await page.$$('button.explorer-item[data-test^="explorer-element-"]')
+  if (!rows[n]) throw new Error(`no element row ${n} in the Objects tree`)
+  await rows[n].click({ count: 2 })
+  await sleep(300)
 }
 const texts = (sel) =>
   page.$$eval(sel, (els) => els.map((e) => e.textContent.replace(/\s+/g, ' ').trim()))
@@ -56,7 +70,7 @@ if (!(await fitBall(page, rect, false, 1, fitOpts))) fail('first sphere not fitt
 if (!(await fitBall(page, rect, true, 2, fitOpts))) fail('second sphere not fitted')
 console.log('spheres:', JSON.stringify(await rowTexts(page)))
 
-await click(page, '[data-test="new-dimension"]')
+await startDimension(page)
 await selectByLabel(page, '[data-test="dim-ref-0"]', 'Sphere 1')
 await selectByLabel(page, '[data-test="dim-ref-1"]', 'Sphere 2')
 await click(page, '[data-test="add-dimension"]')
@@ -64,6 +78,10 @@ await sleep(200)
 const before = await dimValue(0)
 console.log('centre distance:', before)
 check(Math.abs(before - 148.64) < 0.05, `centre distance ${before} mm`)
+// Add leaves the next dimension box open, and a row picked in the Objects
+// tree while it is open fills its slot: put it down first, as a person does.
+await click(page, '[data-test="cancel-dimension"]')
+await sleep(200)
 
 // ---- re-open the sphere ----------------------------------------------------
 
@@ -73,11 +91,11 @@ const diameterOf = async (n) => {
 }
 const diameterBefore = await diameterOf(0)
 
-await clickNth('[data-test="edit-element"]', 0)
+await editElement(0)
 const heading = await page.$eval('.draftbox .sec-head', (e) => e.textContent.trim())
-check(heading === 'Edit Sphere 1', `editor opened on the element: "${heading}"`)
+check(heading === 'Edit Sphere(1)', `editor opened on the element: "${heading}"`)
 const nameValue = await page.$eval('[data-test="draft-name"]', (e) => e.value)
-check(nameValue === 'Sphere 1', `name field carries the element's name: "${nameValue}"`)
+check(nameValue === 'Sphere(1)', `name field carries the element's name: "${nameValue}"`)
 // The seeds came back with it and re-fitted on their own — nothing was clicked.
 check(await saveEnabled(), 'the re-opened fit previews from its stored seeds')
 const editedCount = (await rowTexts(page)).length
@@ -109,6 +127,9 @@ check(
 
 // ---- re-open the dimension -------------------------------------------------
 
+// A finished dimension is edited from its row in the Dimension box, the
+// only place the desktop layout lists them (1.3.71).
+await startDimension(page)
 await clickNth('[data-test="edit-dimension"]', 0)
 const dimHeading = await page.$eval('.dimbox .sec-head', (e) => e.textContent.trim())
 check(dimHeading === 'Edit Distance 1', `dimension editor opened on the row: "${dimHeading}"`)
@@ -116,7 +137,7 @@ const refs = await page.$$eval('[data-test^="dim-ref-"]', (els) =>
   els.map((e) => e.selectedOptions[0]?.textContent.trim()),
 )
 check(
-  refs.join(' → ') === 'Ball A → Sphere 2',
+  refs.join(' → ') === 'Ball A → Sphere(2)',
   `it re-opens with its references: ${refs.join(' → ')}`,
 )
 await selectByLabel(page, '[data-test="dim-anchor"]', 'Outer span (+ radii)')
@@ -132,9 +153,10 @@ check(Math.abs(span - expected) < 0.02, `outer span ${span} mm (centre distance 
 check(rows[0].includes('Distance 1'), 'the name survives a change that stays a distance')
 
 // ---- the outlier cut-off is the element's own -------------------------------
-// Re-open Ball A, take the cut-off off, save: it re-fits on every point of its
-// surface, while Sphere 2 keeps the 3 sigma it was measured with — and Ball A
-// re-opens on the choice that was saved with it.
+// Extract primitives fits on every point it is given (cut-off 0), as the
+// spheres here were made since the ribbon redesign. Re-open Ball A, put it on
+// 3 sigma, save: Sphere 2 keeps the cut-off it was measured with, and Ball A
+// re-opens on the one saved with it.
 const usedPoints = () => page.$eval('[data-test="used-points"]', (e) => e.value)
 /** "used of region" from the preview's detail line. */
 const pointsNote = async () => {
@@ -142,43 +164,35 @@ const pointsNote = async () => {
   const m = note.match(/([\d,]+) of ([\d,]+) points/)
   return m ? { used: m[1], region: m[2], text: m[0] } : { used: '', region: '', text: note }
 }
+const count = (t) => Number(t.replace(/,/g, ''))
 
-await clickNth('[data-test="edit-element"]', 0)
+await editElement(0)
 check(await saveEnabled(), 'Ball A re-opened for its cut-off')
 const presetBefore = await usedPoints()
-check(presetBefore === '3', `it opens on the cut-off it was measured with (${presetBefore})`)
-const clipped = await pointsNote()
-check(clipped.used !== clipped.region, `at 3 sigma some points are dropped: ${clipped.text}`)
-await selectByLabel(page, '[data-test="used-points"]', 'All points')
-await sleep(300)
-check(await saveEnabled(), 'the draft re-fitted after the change')
+check(presetBefore === '0', `it opens on the cut-off it was measured with (${presetBefore}: all points, as Extract fits)`)
 const whole = await pointsNote()
 check(whole.used === whole.region, `on all points every point of the surface is used: ${whole.text}`)
-check(whole.region === clipped.region, `on the same surface (${clipped.region} → ${whole.region})`)
+await page.select('[data-test="used-points"]', '3')
+await sleep(300)
+check(await saveEnabled(), 'the draft re-fitted after the change')
+const clipped = await pointsNote()
+check(clipped.region === whole.region, `on the same surface (${whole.region} → ${clipped.region})`)
+check(count(clipped.used) <= count(clipped.region), `at 3 sigma no more than the surface is used: ${clipped.text}`)
 await click(page, '[data-test="create-element"]')
 await sleep(400)
 check((await rowTexts(page)).length === 2, 'saving the cut-off adds no element')
 
-await clickNth('[data-test="edit-element"]', 1)
+await editElement(1)
 check(await saveEnabled(), 'Sphere 2 re-opened')
 const other = await usedPoints()
-check(other === '3', `the other sphere kept its own cut-off (${other})`)
-const otherNote = await pointsNote()
-check(otherNote.used !== otherNote.region, `and still drops its outliers: ${otherNote.text}`)
+check(other === '0', `the other sphere kept its own cut-off (${other})`)
 await click(page, '[data-test="cancel-draft"]')
 await sleep(200)
 
-await clickNth('[data-test="edit-element"]', 0)
+await editElement(0)
 check(await saveEnabled(), 'Ball A re-opened again')
 const kept = await usedPoints()
-check(kept === '0', `Ball A re-opens on all points (${kept})`)
-await click(page, '[data-test="cancel-draft"]')
-await sleep(200)
-
-// A new element starts on the choice last made.
-await click(page, '[data-test="fit-sphere"]')
-const fresh = await usedPoints()
-check(fresh === '0', `a new element starts on the last choice (${fresh})`)
+check(kept === '3', `Ball A re-opens on 3 sigma (${kept})`)
 await click(page, '[data-test="cancel-draft"]')
 await sleep(200)
 

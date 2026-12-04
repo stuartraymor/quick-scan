@@ -10,6 +10,9 @@ import { coneAxisFromNormals, coneResidual, fitConeClipped, fitConeOnAxis, ransa
 import { FitError } from './errors'
 import { axisAgrees, axisOff, guidedEstimate, guidedSeeds, guideRefusal, hasGuide, judgeRound, type FitGuide, type GuideSeen } from './guide'
 import { axialExtents } from './extents'
+import { extractFitSample } from './extractSample'
+import { extractConeSeeds } from './extractConeSeeds'
+import { fitExtractConeDirections } from './extractConeSearch'
 import { growConeRegion, seededFit } from './regionGrow'
 import { requireSelection } from './selection'
 
@@ -17,7 +20,7 @@ import { requireSelection } from './selection'
  *  to the middle of the surface, and the radii at the middle and both ends are
  *  read off the taper. Null when the extent is degenerate or the surface sits
  *  on the wrong side of the apex. */
-function coneReport(
+export function coneReport(
   positions: Float32Array,
   region: Uint32Array,
   c: Cone,
@@ -143,8 +146,41 @@ export function fitConeOnSelection(
   g: Pick<MeshGraph, 'positions' | 'normals'>,
   selection: Uint32Array,
   settings: FitSettings,
-): ConeFit & { region: Uint32Array } {
+): ConeFit & { region: Uint32Array; used?: Uint32Array } {
   requireSelection(selection, 'conical surface')
+
+  if (settings.extractPrimitive && settings.sigma === 0) {
+    const sample = extractFitSample(g.positions, selection)
+    const center: [number, number, number] = [0, 0, 0]
+    const points = new Float32Array(sample.length * 3)
+    for (let i = 0; i < sample.length; i++) {
+      const j = sample[i] * 3
+      points[i * 3] = g.positions[j]
+      points[i * 3 + 1] = g.positions[j + 1]
+      points[i * 3 + 2] = g.positions[j + 2]
+      center[0] += points[i * 3]
+      center[1] += points[i * 3 + 1]
+      center[2] += points[i * 3 + 2]
+    }
+    const weight = 1 / sample.length
+    for (let i = 0; i < 3; i++) center[i] *= weight
+    const cone = fitExtractConeDirections(points, center, extractConeSeeds(points, center))
+    const report = cone && coneReport(g.positions, sample, cone)
+    if (cone && report) {
+      let sum = 0, min = Infinity, max = -Infinity
+      const cos = Math.cos(cone.phi), slope = Math.tan(cone.phi)
+      for (let i = 0; i < points.length; i += 3) {
+        const x = points[i] - cone.px, y = points[i + 1] - cone.py, z = points[i + 2] - cone.pz
+        const t = x * cone.ax + y * cone.ay + z * cone.az
+        const radial = Math.hypot(x - t * cone.ax, y - t * cone.ay, z - t * cone.az) - cone.r - t * slope
+        sum += radial * radial
+        min = Math.min(min, radial * cos)
+        max = Math.max(max, radial * cos)
+      }
+      const measured = coneOutput(report, { cone, used: sample, sigma: Math.sqrt(sum / sample.length), min, max, span: max - min }, selection)
+      return sample === selection ? measured : { ...measured, used: sample }
+    }
+  }
 
   const axis = coneAxisFromNormals(g.normals, selection)
   let init: Cone | null = axis ? fitConeOnAxis(g.positions, selection, axis) : null

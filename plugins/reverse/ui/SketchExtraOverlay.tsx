@@ -9,6 +9,7 @@ import { slotSketch, trimAt } from '../core/sketchEdits'
 import { useReverse } from '../state/reStore'
 import { addDirectedSketchArc, addSketchSlot, addSketchTangentArc, middleLineSketchSelection, trimSketchStroke } from '../state/sketchExtraTools'
 import { useBrushingPage } from './useBrushingPage'
+import { drawOnChange, sheetViewKey } from './sheetFollow'
 import { useSketchPresentation } from '../state/sketchPresentation'
 
 type End = { entity: number; at: 'a' | 'b'; point: Vec2 }
@@ -27,7 +28,8 @@ export function SketchExtraOverlay({ scene }: { scene: FlatScene | null }) {
     const el = svg.current, host = el?.parentElement
     if (!tool || !scene || !el || !host) return
     let cursor: Vec2 | null = null, points: Vec2[] = [], firstLine: number | null = null, start: End | null = null
-    let down = false, frame = 0, pointer: number | null = null
+    // Bumped by every pointer handler: what they change is what is drawn.
+    let down = false, version = 0, pointer: number | null = null
     let stroke: Vec2[] = []
     const previousCursor = host.style.cursor
     host.style.cursor = 'crosshair'
@@ -103,6 +105,7 @@ export function SketchExtraOverlay({ scene }: { scene: FlatScene | null }) {
       }
     }
     const onDown = (e: PointerEvent) => {
+      version++
       if (e.button !== 0 || down || editable(e.target)) return
       const p = scene.sheetPoint(e.clientX, e.clientY)
       if (!p) return
@@ -112,6 +115,7 @@ export function SketchExtraOverlay({ scene }: { scene: FlatScene | null }) {
       clickAt(p)
     }
     const onMove = (e: PointerEvent) => {
+      version++
       if (editable(e.target) || (e.buttons !== 0 && !down)) { cursor = null; return }
       cursor = scene.sheetPoint(e.clientX, e.clientY)
       if (down && e.pointerId === pointer && e.buttons === 1) {
@@ -120,13 +124,14 @@ export function SketchExtraOverlay({ scene }: { scene: FlatScene | null }) {
       }
     }
     const onUp = (e: PointerEvent) => {
+      version++
       if (!down || e.button !== 0 || e.pointerId !== pointer) return
       e.preventDefault(); e.stopImmediatePropagation(); down = false; pointer = null
       if (tool === 'trim') { appendStroke(e); trimSketchStroke(stroke, radius()); stroke = []; ghost.current?.setAttribute('d','') }
       if (host.hasPointerCapture(e.pointerId)) host.releasePointerCapture(e.pointerId)
     }
-    const onCancel = (e: PointerEvent) => { if (e.pointerId === pointer) { down = false; pointer = null; cursor = null; stroke = [] } }
-    const onLeave = () => { if (!down) cursor = null }
+    const onCancel = (e: PointerEvent) => { version++; if (e.pointerId === pointer) { down = false; pointer = null; cursor = null; stroke = [] } }
+    const onLeave = () => { version++; if (!down) cursor = null }
     const onClick = (e: MouseEvent) => { if (e.button === 0 && !editable(e.target)) { e.preventDefault(); e.stopImmediatePropagation() } }
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || (e.target instanceof Element && e.target.matches('input,textarea,select,[contenteditable="true"]'))) return
@@ -192,11 +197,12 @@ export function SketchExtraOverlay({ scene }: { scene: FlatScene | null }) {
       }
       ghost.current?.setAttribute('d', green); highlight.current?.setAttribute('d', red); guide.current?.setAttribute('d', dashed)
       if (label.current) label.current.textContent = hint
-      frame = requestAnimationFrame(render)
     }
-    frame = requestAnimationFrame(render)
+    // Drawn again only when the sheet moves, the sketch changes or the
+    // pointer does something: not every frame (1.3.91).
+    const stop = drawOnChange(() => [sheetViewKey(scene, host), useReverse.getState().sketchDraft, version], render)
     return () => {
-      cancelAnimationFrame(frame); host.style.cursor = previousCursor
+      stop(); host.style.cursor = previousCursor
       if (pointer !== null && host.hasPointerCapture(pointer)) host.releasePointerCapture(pointer)
       host.removeEventListener('pointerdown', onDown, true); host.removeEventListener('pointermove', onMove, true); host.removeEventListener('pointerup', onUp, true)
       host.removeEventListener('pointercancel', onCancel, true); host.removeEventListener('pointerleave', onLeave); host.removeEventListener('click', onClick, true)

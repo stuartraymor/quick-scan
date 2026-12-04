@@ -41,7 +41,7 @@ export function PipeDialog({ onClose }: { onClose: () => void }) {
   const [text, setText, diameter] = useLengthDraft(DEFAULT_PIPE_DIAMETER_MM)
   const valid = Number.isFinite(diameter) && diameter > 0 && pathId !== null
   return (
-    <div className="modalback" data-test="pipe-dialog" onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}>
+    <div className="modalback tool-backdrop" data-test="pipe-dialog" onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}>
       <form
         className="modal"
         style={{ width: 280, display: 'grid', gap: 10, padding: 14 }}

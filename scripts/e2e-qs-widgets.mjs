@@ -45,10 +45,16 @@ try{
  const sketch=await inspect();captures.push(sketch)
  check(sketch.title==='Create Sketch'&&!sketch.overflow,'2D Sketch opens a dedicated Create Sketch widget')
  const order=await page.$$eval('[data-test=place-sketch] [data-test]',els=>els.map(e=>e.getAttribute('data-test')))
- const want=['place-mode-extruded','place-mode-revolved','place-planes','place-pick','place-hint','place-offset','place-offset-apply','place-define-interactive','place-snap-xy','place-hide-scan','place-flip','place-on-slice','place-through-selection','place-stacked','place-stacked-count','place-stacked-apply','place-outline-mode']
+ const want=['place-mode-extruded','place-mode-revolved','place-planes','place-pick','place-offset','place-offset-apply','place-define-interactive','place-snap-xy','place-ignore-scan','place-flip','place-on-slice','place-through-selection','place-stacked','place-stacked-count','place-stacked-apply','place-outline-mode','place-hide-scan','place-create-stay','place-create','place-cancel']
  const at=want.map(k=>order.indexOf(k))
- check(at.every((i,n)=>i>=0&&(n===0||i>at[n-1])),'Create Sketch lists its controls in QUICKSURFACE order: mode, plane, parallel to, offset, define interactive, snap, ignore scan data, flip, slicing plane, through selection, stacked sections, outline mode')
- check(await page.$eval('[data-test=place-flip]',e=>e.disabled&&e.title.includes('Not built')),'options with no behaviour yet are greyed and say so, not silently inert')
+ check(at.every((i,n)=>i>=0&&(n===0||i>at[n-1])),'Create Sketch lists its controls in QUICKSURFACE order: mode, plane, parallel to, offset, define interactive, snap, ignore scan data, flip, slicing plane, through selection, stacked sections, outline mode, hide scan data, then Create & Stay / Create / Cancel')
+ // Flip orientation was greyed as "Not built" until it was built; it now
+ // turns the plane to face the other way, keeping the frame right-handed.
+ const flip=()=>page.evaluate(()=>{const f=window.__re.store.getState().sketchDraft.frame;return {n:f.normal,u:f.basisU,v:f.basisV}})
+ const before=await flip();await page.click('[data-test=place-flip]');const after=await flip()
+ check(after.n[2]===-before.n[2]&&after.u[0]===-before.u[0]&&after.v[1]===before.v[1],'Flip orientation turns the sketch plane to face the other way (normal and U reversed, V kept)')
+ await page.click('[data-test=place-flip]')
+ check(await page.$eval('[data-test=place-hint]',e=>{const v=document.querySelector('.desktop-mid').getBoundingClientRect(),r=e.getBoundingClientRect();return e.textContent.trim()==='Click to define start of the section line'&&r.right<=v.right+1&&r.bottom<=v.bottom+1&&r.left>v.left+v.width/2&&r.top>v.top+v.height/2}),'the QUICKSURFACE hint sits boxed in the bottom-right corner of the view')
  check(await page.$eval('[data-test=place-stacked-count]',e=>e.disabled)&&await page.$eval('[data-test=place-stacked-apply]',e=>e.disabled),'Sections count and Apply remain visible and disabled until Stacked sections is checked')
  await page.click('[data-test=place-stacked]')
  check(await page.$eval('[data-test=place-stacked-count]',e=>!e.disabled),'checking Stacked sections enables its existing count field')

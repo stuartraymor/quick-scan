@@ -10,11 +10,15 @@ import { keptParts, projectSections } from './projectSections'
 
 export type ProjectSnapshot = ReturnType<typeof collectProject>
 
-/** Original bytes matter even when a replacement has the same filename. */
+/** Original bytes matter even when a replacement has the same filename.
+ *  The tab the project was on and the camera are written with it, so it
+ *  opens as it was left, but looking is not editing: neither counts as a
+ *  change. Before 1.3.70 a click on the CAD tab of a project just opened
+ *  read "Unsaved changes" and asked before the page was left. */
 export function snapshotKey() {
   const ids = new WeakMap<Uint8Array, number>()
   let nextId = 0
-  return ({ manifest, members }: ProjectSnapshot) => JSON.stringify(manifest) + '\n' + members.map(({ name, bytes }) => {
+  return ({ manifest, members }: ProjectSnapshot) => JSON.stringify({ ...manifest, workspace: undefined, viewport: undefined }) + '\n' + members.map(({ name, bytes }) => {
     if (!ids.has(bytes)) ids.set(bytes, ++nextId)
     return `${name}:${ids.get(bytes)}`
   }).join('|')
@@ -24,7 +28,7 @@ export function snapshotKey() {
  *  plugin's part that says it has work in it, or a part kept from the
  *  project opened last. */
 function hasContent({ manifest }: ProjectSnapshot): boolean {
-  if (manifest.scan || manifest.flat.image || Object.keys(keptParts().parts).length > 0) return true
+  if (manifest.scan || manifest.datums?.elements.length || manifest.flat.image || Object.keys(keptParts().parts).length > 0) return true
   return projectSections().some((s) => manifest[s.key] !== undefined && (s.hasContent?.(manifest[s.key]) ?? false))
 }
 

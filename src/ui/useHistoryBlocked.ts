@@ -10,7 +10,7 @@ export function useHistoryBlocked(){
   useHistory(s=>s.restoring)
   // Re-evaluate availability as computations and editors start or finish.
   useStore((s) => !!(s.busy || s.draft || s.dimDraft || s.alignDraft || s.sectionDraft))
-  useFlat((s) => !!(s.imageBusy || s.draft || s.dimDraft || s.tool.kind !== 'none'))
+  useFlat((s) => !!(s.draft || s.dimDraft || s.tool.kind !== 'none'))
   useDeviation((s) => s.alignStatus === 'running' || s.mapStatus === 'running' || s.nominalBusy)
   useThickness((s) => s.status === 'running')
   // What the plugins' histories hang on — the same hooks on every render,

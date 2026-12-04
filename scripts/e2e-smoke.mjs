@@ -9,6 +9,7 @@
 // Prereqs: dev server running (npm run dev), Chrome installed.
 //   node scripts/e2e-smoke.mjs
 // Env: CHROME (chrome.exe path), APP_URL, STL (scan path), SHOT_DIR.
+import { existsSync, statSync } from 'node:fs'
 import {
   canvasRect,
   check,
@@ -23,9 +24,14 @@ import {
   selectByLabel,
   shotPath,
   sleep,
+  startDimension,
 } from './e2e-lib.mjs'
+import { ballPairScan } from './e2e-fixtures.mjs'
 
-const STL = process.env.STL ?? repoFile('ballbar.stl')
+// The real scan where it is at hand; else two balls at its measured distance
+// (only an 84-byte stub of ballbar.stl is kept, since 1.3.69).
+const REAL = repoFile('ballbar.stl')
+const STL = process.env.STL ?? (existsSync(REAL) && statSync(REAL).size > 1000 ? REAL : ballPairScan({ distance: 148.64 }))
 
 const { browser, page, consoleErrors } = await launchApp()
 await loadScan(page, STL)
@@ -39,7 +45,7 @@ if (!posB) console.log('WARN: second sphere not fitted')
 console.log('spheres:', JSON.stringify(await rowTexts(page)))
 
 // Create the dimension: New dimension → Point–Point → Sphere 1 → Sphere 2.
-await click(page, '[data-test="new-dimension"]')
+await startDimension(page)
 await selectByLabel(page, '[data-test="dim-ref-0"]', 'Sphere 1')
 await selectByLabel(page, '[data-test="dim-ref-1"]', 'Sphere 2')
 await page.waitForSelector('[data-test="add-dimension"]:not([disabled])', { timeout: 10_000 })
@@ -50,7 +56,7 @@ await sleep(200)
 // the two balls should fill both slots (and highlight the picked elements).
 let viewportDim = false
 if (posA && posB) {
-  await click(page, '[data-test="new-dimension"]')
+  await startDimension(page)
   await page.mouse.click(...posA)
   await sleep(150)
   await page.mouse.click(...posB)

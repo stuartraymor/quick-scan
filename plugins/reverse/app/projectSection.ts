@@ -18,6 +18,8 @@ import { fullTurn, type FaceRef, type Feature, type MoveFaceFeature } from '../c
 import { validateFolders, type BodyFolder } from '../core/bodyFolders'
 import { evaluateParameters, type Parameter } from '../core/parameters'
 import { useReverse, type BodyStyles } from '../state/reStore'
+import { documentWithOpenWork } from '../state/reDraftCommits'
+import { KIND_LABELS } from '../state/reFeatureHelpers'
 import { validControlSpline } from '../core/controlSpline'
 
 /** A feature as the file holds it: a surface's region — a typed array in
@@ -175,6 +177,8 @@ export function validateFeatureJson(e: Record<string, unknown>): void {
     fields(route, 'bendRadius', 'number', 'sweep.route')
   }
   if (e.kind === 'import') {
+    if (e.simplifyPolygonBoundaries !== undefined && typeof e.simplifyPolygonBoundaries !== 'boolean') invalid('import.simplifyPolygonBoundaries')
+    if (e.restorePeriodicBands !== undefined && typeof e.restorePeriodicBands !== 'boolean') invalid('import.restorePeriodicBands')
     if(e.alignment!==undefined){
         const pose=object(e.alignment,'import.alignment')
         for(const [key,n] of [['r',9],['t',3]] as const)if(!Array.isArray(pose[key])||pose[key].length!==n||!pose[key].every(Number.isFinite))invalid('import.alignment')
@@ -289,6 +293,12 @@ export function validateReversePart(raw: unknown): ReversePart {
   const r = object(raw, 'reverse')
   fields(r, 'nextFeatureId', 'number', 'reverse')
   if (r.version !== undefined && (typeof r.version !== 'number' || !Number.isFinite(r.version))) invalid('reverse.version')
+  // Written by a build that came after this one: its features may mean what
+  // this build does not know, and reading them as its own would change the
+  // model without saying so.
+  if (typeof r.version === 'number' && r.version > PART_VERSION) {
+    throw new Error(`This project's CAD model was saved by a newer Quick Scan (model format ${r.version}; this version reads up to ${PART_VERSION}). Update Quick Scan to open it.`)
+  }
   object(r.nextOfKind, 'reverse.nextOfKind')
   entries(r.features, 'reverse.features', validateFeatureJson)
   if (r.rolledTo !== undefined && (!Number.isSafeInteger(r.rolledTo) || (r.rolledTo as number) < 0 || (r.rolledTo as number) > (r.features as unknown[]).length)) invalid('reverse.rolledTo')
@@ -333,27 +343,36 @@ function importedKeys(features: readonly Feature[]): string[] {
   return [...new Set(features.flatMap((f) => (f.kind === 'import' ? [f.file.key] : [])))]
 }
 
-/** The workspace as the file is to hold it, or undefined with no feature —
- *  with `ctx`, the STEP files its Imports name put into the archive
- *  beside it. */
+/** The workspace as the file is to hold it, or undefined when it holds
+ *  nothing: no feature, no parameter and no feature ever made — with `ctx`, the STEP files its Imports name put into the archive
+ *  beside it. A sketch, extrude or revolve open in its box goes in as its
+ *  OK would put it, the box left open: what is on the screen is what is
+ *  saved (documentWithOpenWork). */
 export function collectReversePart(ctx?: Pick<CollectContext, 'addMember'>): ReversePart | undefined {
   const re = useReverse.getState()
-  const all = [...re.features, ...re.rolledBack]
-  if (all.length === 0) return undefined
+  // A playback shows the part a step at a time, no box open.
+  const doc = re.playback ? re : documentWithOpenWork(re)
+  const all = [...doc.features, ...re.rolledBack]
+  // Parameters are typed into a table that is there before any feature, and
+  // the feature counter outlives deleted features (notes keep their bodies'
+  // ids): before 1.3.90 a part with no feature was not written at all, so
+  // both were lost on Save while it said saved, and new features reopened
+  // under ids a note still pointed at.
+  if (all.length === 0 && re.parameters.length === 0 && doc.nextFeatureId <= 1) return undefined
   const keys = importedKeys(all)
   const texts = Object.fromEntries(keys.flatMap((k) => (re.stepFiles[k] !== undefined ? [[k, re.stepFiles[k]]] : [])))
   const steps = ctx && Object.keys(texts).length > 0
   if (steps) ctx.addMember(STEP_MEMBER, strToU8(JSON.stringify(texts)))
   // A playback moves the bar for the camera: the file has it where it stood.
-  const rolledTo = re.playback?.origin ?? re.features.length
+  const rolledTo = re.playback?.origin ?? doc.features.length
   // The lasting set: bodies a failed build or a rollback lacks now too.
   const hidden = re.hiddenBodies
   return {
     version: PART_VERSION,
     features: all.map(featureToJson),
     ...(rolledTo < all.length ? { rolledTo } : {}),
-    nextFeatureId: re.nextFeatureId,
-    nextOfKind: re.nextOfKind,
+    nextFeatureId: doc.nextFeatureId,
+    nextOfKind: doc.nextOfKind,
     ...(re.parameters.length > 0 ? { parameters: re.parameters, nextParameterId: re.nextParameterId } : {}),
     ...(Object.keys(re.bodyStyles).length > 0 ? { bodyStyles: re.bodyStyles } : {}),
     ...(hidden.length > 0 ? { hiddenBodies: hidden } : {}),
@@ -483,6 +502,27 @@ export function applyReversePart(p: ReversePart | undefined, ctx?: RestoreContex
 const PERSISTED = ['features', 'rolledBack', 'nextFeatureId', 'nextOfKind', 'parameters', 'nextParameterId', 'bodyStyles', 'bodyFolders', 'scanSeeThrough', 'bodiesSeeThrough', 'overlapsShown', 'elementsShown', 'stepFiles', 'hiddenBodies', 'scanHidden', 'bodiesHidden'] as const
 const DRAFTS = ['sketchDraft', 'extrudeDraft', 'revolveDraft', 'featureDraft'] as const
 
+/** What of an open sketch goes into the file: a click that only selects
+ *  or picks a tool changes none of it, and is no unsaved change. */
+function sketchSaved(d: ReturnType<typeof useReverse.getState>['sketchDraft']): readonly unknown[] {
+  return d ? [d.sketch, d.name, d.plane, d.frame, d.exprs, d.image, d.featureId] : []
+}
+
+/** Work open in a box that the file does not take as it stands: the boxes
+ *  other than Sketch, Extrude and Revolve (a round, a surface, a trim…),
+ *  and an Extrude or Revolve box not ready. Save asks to finish them. */
+function reverseOpenWork(): { name: string; finish?: () => boolean }[] {
+  const r = useReverse.getState()
+  const open: { name: string; finish?: () => boolean }[] = []
+  if (!r.playback) for (const left of documentWithOpenWork(r).left) open.push({ name: left })
+  const d = r.featureDraft
+  if (d) {
+    const label = KIND_LABELS[d.kind as keyof typeof KIND_LABELS] ?? 'feature'
+    open.push({ name: `the ${label} box`, finish: () => useReverse.getState().commitFeature() !== null })
+  }
+  return open
+}
+
 export const reverseSection: ProjectSection<ReversePart> = {
   key: 'reverse',
   collect: (ctx) => collectReversePart(ctx),
@@ -495,16 +535,21 @@ export const reverseSection: ProjectSection<ReversePart> = {
       if (prepared) useReverse.setState((s) => ({ ...prepared, buildVersion: s.buildVersion + 1 }))
     }
   },
-  hasContent: () => true,
-  holdsWork: () => useReverse.getState().features.length > 0,
-  holds: () => ({ features: useReverse.getState().features.length }),
-  hasDraft: () => {
-    const r = useReverse.getState()
-    return DRAFTS.some((k) => !!r[k])
-  },
+  // Features or parameters are work; a part written only for its feature
+  // counter (every feature deleted) is not, on its own.
+  hasContent: (value) => value.features.length > 0 || (value.parameters?.length ?? 0) > 0,
+  holdsWork: () => useReverse.getState().features.length > 0 || useReverse.getState().parameters.length > 0,
+  holds: () => ({ features: useReverse.getState().features.length, parameters: useReverse.getState().parameters.length }),
+  // An open sketch, extrude or revolve is saved as it stands (collect), so
+  // only what the file cannot take is unfinished work.
+  hasDraft: () => reverseOpenWork().length > 0,
+  openWork: reverseOpenWork,
+  saveSays: () => reverseOpenWork().map((w) => `${w.name[0].toUpperCase()}${w.name.slice(1)} is still open and is not in the file.`),
   watch(changed, draft) {
     return useReverse.subscribe((s, prev) => {
-      if (PERSISTED.some((k) => s[k] !== prev[k])) changed()
+      const now = sketchSaved(s.sketchDraft), was = sketchSaved(prev.sketchDraft)
+      const sketchChanged = now.length !== was.length || now.some((v, i) => v !== was[i])
+      if (PERSISTED.some((k) => s[k] !== prev[k]) || sketchChanged || s.extrudeDraft !== prev.extrudeDraft || s.revolveDraft !== prev.revolveDraft) changed()
       if (DRAFTS.some((k) => s[k] !== prev[k])) draft()
     })
   },

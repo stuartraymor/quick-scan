@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type RefObject } from 'react'
 import type { FlatScene } from '../../../src/viewer/FlatScene'
 import { dimensionFor } from '../core/draw'
 import { datumTraces } from '../core/datums'
-import { constraintEntities, entityOf, relationTakes, sketchBounds, splineJoint, type ConstraintKind, type SketchEntity } from '../core/sketch'
+import { anchorPoint, constraintEntities, entityOf, relationTakes, sketchBounds, splineJoint, type ConstraintKind, type SketchEntity } from '../core/sketch'
 import { useReverse } from '../state/reStore'
+import { piecesAtPoint, pointInHand, pointPieceAt } from '../state/reSketchSlice'
 import { useSketchBrush } from '../state/sketchBrushStore'
 import { useSketchCornerTrim } from '../state/sketchCornerTrimStore'
 import { useSketchProject } from '../state/sketchProjectStore'
 import { useSketchPresentation } from '../state/sketchPresentation'
 import { SketchCommandIcon, type SketchCommandIconName } from './SketchCommandIcon'
+import { drawOnChange, sheetViewKey } from './sheetFollow'
 
 /** Selection-owned actionable glyphs. Applied relation glyphs remain on the sheet. */
 export function SketchSelectionTools({ scene }: { scene: FlatScene | null }) {
@@ -19,16 +21,21 @@ export function SketchSelectionTools({ scene }: { scene: FlatScene | null }) {
   const project = useSketchProject(s => s.open)
   const extra = useSketchPresentation(s => s.tool)
   const toolbar = useRef<HTMLDivElement>(null)
-  const visible = Boolean(scene && draft?.tool === 'select' && draft.selection.length && !draft.imagePick && !draft.pattern && !brush && !extra && !corner && !project)
+  // An end point selected alone has its own quick menu, beside the point
+  // (QUICKSURFACE: Fix position, and Make Tangent where two pieces meet).
+  const point = pointInHand(draft)
+  const visible = Boolean(scene && draft?.tool === 'select' && (draft.selection.length || point) && !draft.imagePick && !draft.pattern && !brush && !extra && !corner && !project)
   useEffect(() => {
     const el = toolbar.current, host = el?.parentElement
     if (!visible || !scene || !el || !host) return
-    let frame = 0
     const position = () => {
       const d = useReverse.getState().sketchDraft
       const active = document.activeElement
       const textInput = active instanceof HTMLElement && (active.matches('input,textarea,select') || active.isContentEditable)
-      const selected = d?.sketch.entities.filter(e => d.selection.includes(e.id)) ?? []
+      const chosen = new Set(d?.selection)
+      const selected = d?.sketch.entities.filter(e => chosen.has(e.id)) ?? []
+      const held = pointInHand(d), owner = held && d ? entityOf(d.sketch, held.entity) : null
+      if (owner && held) selected.push({ kind: 'point', id: -1, p: anchorPoint(owner, held.at) })
       if (!selected.length || textInput || d?.tool !== 'select') el.style.visibility = 'hidden'
       else {
         const bounds = sketchBounds({ entities: selected }), rect = host.getBoundingClientRect()
@@ -43,12 +50,23 @@ export function SketchSelectionTools({ scene }: { scene: FlatScene | null }) {
           el.style.visibility = 'visible'
         }
       }
-      frame = requestAnimationFrame(position)
     }
-    frame = requestAnimationFrame(position)
-    return () => cancelAnimationFrame(frame)
+    // Placed again only when the sheet moves, the sketch or its selection
+    // changes, the focus moves (a text field hides it), or its own buttons
+    // change its size: not every frame (1.3.91).
+    return drawOnChange(() => [sheetViewKey(scene, host), useReverse.getState().sketchDraft, document.activeElement, el.offsetWidth, el.offsetHeight], position)
   }, [visible, scene])
   if (!visible || !draft) return null
+  if (point) {
+    const fixedPoint = pointPieceAt(draft.sketch, point)?.fixed ?? false
+    const owner = entityOf(draft.sketch, point.entity)
+    const meet = piecesAtPoint(draft.sketch, point)
+    const tangent = meet.length === 2 && relationTakes('tangent', meet) && !draft.sketch.constraints.some(c => c.kind === 'tangent' && ((c.a === meet[0].id && c.b === meet[1].id) || (c.a === meet[1].id && c.b === meet[0].id)))
+    const pointActions: { icon: SketchCommandIconName; label: string; action: () => void; pressed?: boolean }[] = []
+    if (tangent) pointActions.push({ icon: 'tangent', label: 'Make Tangent', action: () => useReverse.getState().tangentAtPoint() })
+    if (owner && !owner.projected) pointActions.push({ icon: 'fix', label: fixedPoint ? 'Release fixed position' : 'Fix position', pressed: fixedPoint, action: () => useReverse.getState().toggleFixedPoint() })
+    return toolStrip(toolbar, pointActions, 'Selected sketch point')
+  }
   const pieces = draft.selection.map(id => entityOf(draft.sketch, id)).filter((e): e is SketchEntity => Boolean(e))
   if (pieces.length !== draft.selection.length) return null
   const constraints = draft.sketch.constraints
@@ -83,7 +101,14 @@ export function SketchSelectionTools({ scene }: { scene: FlatScene | null }) {
   const dimension = pieces.length <= 2 ? dimensionFor(draft.sketch, { kind: 'piece', id: pieces[0].id }, pieces[1] ? { kind: 'piece', id: pieces[1].id } : null, datumTraces(draft.frame)) : null
   const alreadyDimensioned = dimension && constraints.some(c => c.kind === dimension.kind && constraintEntities(c).length === set.size && constraintEntities(c).every(id => set.has(id)))
   if (dimension && !alreadyDimensioned) actions.push({ icon: 'dimension', label: 'Dimensions', action: () => useReverse.getState().dimensionSelection() })
-  return <div ref={toolbar} data-test="sketch-context-tools" role="toolbar" aria-label="Selected sketch geometry" style={{ position: 'absolute', left: 0, top: 0, visibility: 'hidden', zIndex: 8, display: 'flex', flexWrap: 'wrap', maxWidth: 'min(300px, calc(100% - 16px))', gap: 2, padding: 3, background: 'var(--panel, #f0f0f0)', border: '1px solid var(--line-strong, #aaa)', boxShadow: '0 2px 5px #0003', borderRadius: 2 }} onPointerDown={e => { e.preventDefault(); e.stopPropagation() }} onPointerUp={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()} onContextMenu={e => { e.preventDefault(); e.stopPropagation() }}>
+  return toolStrip(toolbar, actions, 'Selected sketch geometry')
+}
+
+type QuickAction = { icon: SketchCommandIconName; label: string; action: () => void; pressed?: boolean }
+
+/** The quick menu's buttons, beside what is selected. */
+function toolStrip(toolbar: RefObject<HTMLDivElement | null>, actions: QuickAction[], label: string) {
+  return <div ref={toolbar} data-test="sketch-context-tools" role="toolbar" aria-label={label} style={{ position: 'absolute', left: 0, top: 0, visibility: 'hidden', zIndex: 8, display: 'flex', flexWrap: 'wrap', maxWidth: 'min(300px, calc(100% - 16px))', gap: 2, padding: 3, background: 'var(--panel, #f0f0f0)', border: '1px solid var(--line-strong, #aaa)', boxShadow: '0 2px 5px #0003', borderRadius: 2 }} onPointerDown={e => { e.preventDefault(); e.stopPropagation() }} onPointerUp={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()} onContextMenu={e => { e.preventDefault(); e.stopPropagation() }}>
     {actions.map(action => <button key={action.icon} type="button" data-test={`sketch-context-${action.icon}`} title={action.label} aria-label={action.label} aria-pressed={action.pressed} onClick={e => { e.preventDefault(); e.stopPropagation(); action.action() }} style={{ width: 30, height: 30, minWidth: 30, padding: 2, display: 'grid', placeItems: 'center', color: '#343434', border: action.pressed ? '1px solid #4e8cb9' : '1px solid transparent', background: action.pressed ? '#b7ddfa' : '#e3f1fc' }}><SketchCommandIcon name={action.icon}/></button>)}
   </div>
 }

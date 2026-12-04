@@ -24,6 +24,18 @@ class Reader {
   expect(n: number, label: string) { if (this.u32() !== n) throw new Error(`Unsupported QSF ${label}`); }
 }
 const hex = (a: Uint8Array) => Array.from(a, n => n.toString(16).padStart(2, '0')).join('');
+/** An arc's three stored points on its stored circle, distinct, and its
+ *  cached polyline the same start, through-point, end and centre. */
+export function consistentArc(e: QsfSketchEntity, cache: readonly number[] | undefined): boolean {
+  if (e.kind !== 'arc' || !e.center || !(e.radius! > 0)) return false;
+  const r = e.radius!, tol = 1e-7 * Math.max(1, r);
+  const p = [0, 1, 2].map(k => e.points.slice(3 * k, 3 * k + 3));
+  if (p.some(q => Math.abs(Math.hypot(q[0] - e.center![0], q[1] - e.center![1]) - r) > tol || Math.abs(q[2] - e.center![2]) > tol)) return false;
+  if (Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) <= tol || Math.hypot(p[0][0] - p[2][0], p[0][1] - p[2][1]) <= tol || Math.hypot(p[1][0] - p[2][0], p[1][1] - p[2][1]) <= tol) return false;
+  if (!cache || cache.length !== 12) return false;
+  const expected = [...p[0], ...p[2], ...p[1], ...e.center];
+  return expected.every((x, i) => Math.abs(x - cache[i]) <= tol);
+}
 const verifiedRotation = (a: number[]) => [IDENTITY, [0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0]].some(expected => a.every((n, i) => [3, 7, 11].includes(i) || Math.abs(n - expected[i]) <= 1e-12));
 export type QsfSketchEntity = {
   kind: 'line' | 'circle' | 'arc' | 'spline'; classGuid: string; transform: number[];
@@ -37,10 +49,14 @@ export type QsfSketchConstraint = {
   nativeType: number; value: number; entityIndices: [number, number]; pointIndices: [number, number];
   raw: Uint8Array; auxiliary: Uint8Array;
   /** 'other': a native type not mapped yet — carried so it can be named, never applied. */
-  semantic: 'coincident' | 'horizontal' | 'vertical' | 'distance' | 'angle' | 'radius' | 'pointOn' | 'other';
+  semantic: 'coincident' | 'horizontal' | 'vertical' | 'distance' | 'angle' | 'radius' | 'pointOn' | 'tangent' | 'other';
 };
 const SEMANTICS: Record<number, QsfSketchConstraint['semantic']> = {
   2: 'coincident', 5: 'horizontal', 6: 'vertical', 9: 'distance', 11: 'angle', 12: 'radius',
+  // An arc tangent to a line where the two meet: Auto Fillet's arcs carry
+  // one at each end beside the coincidence, naming the same two points.
+  // Mapped only where the drawing is tangent there (qsfProject checks).
+  13: 'tangent',
   // A piece's point on another piece (block-curve-reference.qsf: a line's
   // start and a spline's first and last pole on the upright line).
   21: 'pointOn',
@@ -130,11 +146,15 @@ export function decodeQsfSketch(record: Uint8Array) {
     const pointIndices: [number, number] = [v.getInt32(52, true), v.getInt32(56, true)];
     if (entityIndices.some(n => n >= count)) throw new Error('Invalid QSF constraint entity index');
     if (nativeType === 12) {
-      if (entities[entityIndices[0]].kind !== 'circle' || pointIndices[0] !== 4 || pointIndices[1] !== -1) throw new Error('Unsupported QSF radius selectors');
+      // A circle's or an arc's radius: the piece itself (selector 4).
+      if (!['circle', 'arc'].includes(entities[entityIndices[0]].kind) || pointIndices[0] !== 4 || pointIndices[1] !== -1) throw new Error('Unsupported QSF radius selectors');
     } else if (semantic !== 'other') {
-      // A point selector names a line's or arc's end (0, 1) or a spline's
-      // control point by its index; "point on" selects nothing on its target.
-      const points = (e: QsfSketchEntity) => e.kind === 'spline' ? (e.poles?.length ?? 0) / 3 : 2;
+      // A point selector indexes the piece's cached points: a line's ends
+      // (0, 1); an arc's start, through-point, end and centre (0–3 — 316
+      // native arcs in 1.3.66's 2,669-project survey: selector 0 meets the
+      // start, 2 the end); a spline's control point by its index. "Point on"
+      // selects nothing on its target.
+      const points = (e: QsfSketchEntity) => e.kind === 'spline' ? (e.poles?.length ?? 0) / 3 : e.kind === 'arc' ? 4 : 2;
       const valid = (n: number, i: number) => n >= 0 && n < points(entities[entityIndices[i]]);
       if (semantic === 'pointOn' ? !valid(pointIndices[0], 0) || pointIndices[1] !== -1 : !valid(pointIndices[0], 0) || !valid(pointIndices[1], 1)) throw new Error('Unsupported QSF point selector');
     }
@@ -194,7 +214,13 @@ export function decodeQsfSketch(record: Uint8Array) {
   const frameSupported = verifiedRotation(transform) && references.every(x => verifiedRotation(x.transform)) && entities.every(x => x.transform.every((n, i) => [3, 7, 11].includes(i) || Math.abs(n - IDENTITY[i]) <= 1e-12));
   const limitations: string[] = [];
   if (!frameSupported) limitations.push('Rotated frame convention is not verified');
-  if (entities.some(e => e.kind === 'arc')) limitations.push('Arc orientation is not independently verified');
+  // An arc is stored as its start, end and a point on it (the angular
+  // midpoint on an Auto Fillet arc, the third click on one drawn by three
+  // points), with its centre and radius: the
+  // three points fix the arc and its way round. It is read only when all
+  // three lie on the stored circle and are distinct, so the two descriptions
+  // agree; the cached polyline (start, through-point, end, centre) must too.
+  if (entities.some((e, i) => e.kind === 'arc' && !consistentArc(e, cachedPoints[i]))) limitations.push('Arc points and circle disagree');
   if (constraints.some(c => c.nativeType === 11 || c.nativeType === 12)) limitations.push('Angle/diameter display metadata is not verified');
   // Constraint records retain native flag/display metadata; decoding does not assert solver equivalence.
   if (constraints.length) limitations.push('Native constraint flags and auxiliary metadata are retained but not semantically verified');
