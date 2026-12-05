@@ -1,6 +1,6 @@
-## Quick Scan 1.4.3 development candidate · December 4, 2026
+## Quick Scan 1.4.3
 
-Unreleased. Corrected held-cylinder and dense curved fitting, plane trim orientation, screen-brush boundary selection and idle viewport redraw. Added native-style Segments picking to Extract Primitives. The original off-shape cone and downstream alignment discrepancies remain in the audit. [20-part parity audit](../../QUICK_SCAN_20_PART_PARITY_AUDIT.md).
+Extract Primitives gains curvature-based Segments picking, calibrated screen-brush boundaries and repeatable curved fits and plane rectangles. Idle viewports redraw on demand. The release notes document the measured fitting and alignment exceptions across 20 scans. [Release notes](https://github.com/stuartraymor/quick-scan/releases/tag/v1.4.3).
 
 ## Quick Scan 1.4.2 | Shell opens at the measured wall from the ribbon, and Play is in the History tree
 
