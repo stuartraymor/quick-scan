@@ -37,7 +37,7 @@ import { ballPairScan } from './e2e-fixtures.mjs'
 const REAL = repoFile('ballbar.stl')
 const STL = process.env.STL ?? (existsSync(REAL) && statSync(REAL).size > 1000 ? REAL : ballPairScan({ distance: 148.64 }))
 // Where the exported STEP file lands — a scratch dir, not the screenshot dir.
-const DOWNLOAD_DIR = process.env.OUT_DIR ?? mkdtempSync(join(tmpdir(), 'scanruler-step-'))
+const DOWNLOAD_DIR = mkdtempSync(join(process.env.OUT_DIR ?? tmpdir(), 'quick-scan-step-'))
 
 const BAR_LENGTH = 148.64 // GOM reference center distance of the ball bar
 

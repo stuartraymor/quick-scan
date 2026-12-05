@@ -19,6 +19,7 @@ import {
 import { FitError } from './errors'
 import { solveLinear } from './linalg'
 import { axialExtents } from './extents'
+import { intrinsicExtractSample } from './extractSample'
 import { axisAgrees, axisOff, guidedEstimate, guidedSeeds, guideRefusal, hasGuide, judgeRound, keepWhere, radialOff, type FitGuide, type GuideSeen } from './guide'
 import { growCylinderRegion, seededFit } from './regionGrow'
 import { MIN_SELECTED, requireSelection } from './selection'
@@ -384,7 +385,12 @@ export function fitCylinderOnSelection(
   settings: FitSettings,
   window?: AxialWindow,
 ): CylinderResult {
-  const result = fitSelectedCylinder(g, selection, settings.sigma)
+  const sample = settings.extractPrimitive && settings.sigma === 0 ? intrinsicExtractSample(g.positions, selection) : selection
+  const result = fitSelectedCylinder(g, sample, settings.sigma)
+  if (sample !== selection) {
+    result.region = selection
+    result.regionSize = selection.length
+  }
   return window ? fitInsideWindow(g, result, window, settings) : result
 }
 

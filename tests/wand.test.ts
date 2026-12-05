@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { buildTriangleGraph, enlargeVertices, shrinkVertices, wandGrowBoth, wandSelect } from '../src/core/geometry/wand'
+import { buildTriangleGraph, enlargeVertices, resizeFaceSelection, shrinkVertices, wandGrowBoth, wandSelect } from '../src/core/geometry/wand'
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { createHash } from 'node:crypto'
 import { parseOBJ } from '../src/core/parsers/obj'
 import captures from './data/extract-primitives/wand-native.json'
+
+it('moves the marked boundary one shared edge at a time', () => {
+  const graph = buildTriangleGraph([0, 1, 2, 2, 1, 3, 2, 3, 4, 0, 5, 6],
+    [0,0,0, 1,0,0, 0,1,0, 1,1,0, 1,2,0, -1,0,0, -1,-1,0])
+  const grown = resizeFaceSelection(graph, Uint8Array.of(1, 0, 0, 0), 1)
+  expect([...grown.mask]).toEqual([1, 1, 0, 0])
+  expect([...grown.vertices].sort()).toEqual([0, 1, 2, 3])
+  expect([...resizeFaceSelection(graph, grown.mask, -1).mask]).toEqual([1, 0, 0, 0])
+})
 
 // A sheet 4 columns long and 1 wide folded 90° at column 2: the first two
 // columns lie flat, the last two stand up.

@@ -12,24 +12,28 @@
 import * as THREE from 'three'
 import { INTERSECTED, NOT_INTERSECTED } from 'three-mesh-bvh'
 import type { RegionColors } from './regionColors'
-import { buildTriangleGraph, enlargeVertices, shrinkVertices, wandGrowBoth, type TriangleGraph } from '../core/geometry/wand'
+import { buildTriangleGraph, enlargeVertices, resizeFaceSelection, shrinkVertices, wandGrowBoth, type TriangleGraph } from '../core/geometry/wand'
+import { segmentCurvature, segmentLabels } from '../core/geometry/segments'
 import { DEFAULT_THEME, type ViewTheme } from './viewThemes'
 
 /** How a marking gesture takes surface: dragged over it with a round brush,
  *  swept with a rectangular window, or ringed with a freehand lasso. The last
  *  two are screen-space and take everything they enclose in one go, which is
  *  what makes excluding a whole riser or a run of spray practical. */
-export type MarkGesture = 'brush' | 'window' | 'lasso' | 'wand' | 'circle' | 'line'
+export type MarkGesture = 'segments' | 'brush' | 'window' | 'lasso' | 'wand' | 'circle' | 'line'
 
 /** The surface marking: a fit is measured on exactly what it covers, instead
  *  of on a region grown from a click or on the whole scan. */
 export interface PaintBrush {
+  segmentSensitivity?: number
   toggleWand?: boolean
   selectWandFaces?: boolean
   /** Tint of the marked surface — the colour the pending element will get. */
   color: string
   /** Width of the brush on the surface, in the scan's own units (mm). */
   diameter: number
+  /** Screen-sized freehand selection in Extract Primitives. */
+  pixelDiameter?: number
   /** Left-drag rubs the marking out instead of laying it down. Right-drag
    *  always rubs out, and Alt inverts whichever way the switch is set. */
   erase: boolean
@@ -99,9 +103,33 @@ function linePoints(a: { x: number; y: number }, b: { x: number; y: number }): {
   return [{ x: a.x + nx, y: a.y + ny }, { x: b.x + nx, y: b.y + ny }, { x: b.x - nx, y: b.y - ny }, { x: a.x - nx, y: a.y - ny }]
 }
 
+// Test a projected triangle against the full width of a line gesture.
+// After checking the two stroke axes, only the three triangle edges can separate them.
+function rectangleTriangleTester(outline: { x: number; y: number }[]) {
+  const [a, b, c, d] = outline
+  const hx = (b.x - a.x) / 2, hy = (b.y - a.y) / 2
+  const vx = (d.x - a.x) / 2, vy = (d.y - a.y) / 2
+  if ((hx === 0 && hy === 0) || (vx === 0 && vy === 0)) return () => false
+  const cx = (a.x + c.x) / 2, cy = (a.y + c.y) / 2
+  const ex = Math.abs(hx) + Math.abs(vx), ey = Math.abs(hy) + Math.abs(vy)
+  return (ax: number, ay: number, bx: number, by: number, dx: number, dy: number) => {
+    ax -= cx; ay -= cy; bx -= cx; by -= cy; dx -= cx; dy -= cy
+    if (Math.min(ax, bx, dx) > ex || Math.max(ax, bx, dx) < -ex ||
+        Math.min(ay, by, dy) > ey || Math.max(ay, by, dy) < -ey) return false
+    const separated = (nx: number, ny: number) => {
+      const radius = Math.abs(hx * nx + hy * ny) + Math.abs(vx * nx + vy * ny)
+      const p = ax * nx + ay * ny, q = bx * nx + by * ny, r = dx * nx + dy * ny
+      return Math.min(p, q, r) > radius || Math.max(p, q, r) < -radius
+    }
+    return !separated(hx, hy) && !separated(vx, vy) &&
+      !separated(ay - by, bx - ax) && !separated(by - dy, dx - bx) && !separated(dy - ay, ax - dx)
+  }
+}
+
 /** The closed outline a two-point marquee gesture stands for. */
-function twoPointOutline(gesture: 'window' | 'circle' | 'line', a: { x: number; y: number }, b: { x: number; y: number }) {
-  return gesture === 'window' ? rectanglePoints(a, b) : gesture === 'circle' ? circlePoints(a, b) : linePoints(a, b)
+function twoPointOutline(gesture: 'window' | 'circle' | 'line', a: { x: number; y: number }, b: { x: number; y: number }, diameter: boolean) {
+  const center = diameter ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : a
+  return gesture === 'window' ? rectanglePoints(a, b) : gesture === 'circle' ? circlePoints(center, b) : linePoints(a, b)
 }
 
 /** Point-in-polygon by crossing number, with the outline's bounding box in
@@ -336,6 +364,11 @@ export class SurfaceMarking {
   handlePointerDown(e: PointerEvent): boolean {
     const gesture = this.pointerGesture()
     if (!gesture) return false
+    if (gesture === 'segments' && (e.button === 0 || e.button === 2) && !e.metaKey && !e.ctrlKey) {
+      this.pickSegment(e.clientX, e.clientY, e.button === 2 || Boolean(this.paint?.erase) !== e.altKey)
+      return true
+    }
+    if (gesture === 'segments') return false
     if ((e.button !== 0 && e.button !== 2) || e.shiftKey || e.ctrlKey || e.metaKey) return false
     const erase = this.eraseFor(e.button === 2, e.altKey)
     if (gesture === 'wand') {
@@ -343,7 +376,7 @@ export class SurfaceMarking {
       return true
     }
     this.lastWand = null
-    this.clearWandFaces()
+    if (!this.paint?.selectWandFaces) this.clearWandFaces()
     this.painting = true
     if (gesture === 'brush') {
       this.paintLast = null
@@ -376,7 +409,13 @@ export class SurfaceMarking {
    */
   setPaintBrush(brush: PaintBrush | null): void {
     if (!brush?.selectWandFaces) this.clearWandFaces()
+    if (this.paint?.gesture === 'segments' && brush?.gesture !== 'segments') {
+      this.clearSegmentOverlay()
+      this.clearPaint()
+      this.ctx.onPaintChange(0)
+    }
     this.paint = brush
+    if (brush?.gesture === 'segments') this.updateSegments(brush.segmentSensitivity ?? 25)
     // Only a live gesture takes the plain drags away from the camera. Idle —
     // and that is the state both marking sessions open in — the camera keeps
     // everything it normally has.
@@ -461,19 +500,9 @@ export class SurfaceMarking {
     if (!hit || typeof hit.faceIndex !== 'number' || !graph) return
     // Remembered so the degrees slider can grow or shrink this pick live.
     const toggleOff = this.paint.toggleWand && hit.face && [hit.face.a, hit.face.b, hit.face.c].every(v => this.ctx.regions.isMarked(v))
-    let beforeFaces: Uint8Array | undefined
-    if (this.paint.selectWandFaces) {
-      const index = mesh.geometry.getIndex()!
-      const previous = this.selectedWandFaces(index)
-      beforeFaces = previous?.slice() ?? new Uint8Array(graph.count)
-      if (!previous && this.ctx.regions.paintCount) {
-        for (let t = 0; t < graph.count; t++) {
-          const j = t * 3
-          if (this.ctx.regions.isMarked(graph.corners[j]) && this.ctx.regions.isMarked(graph.corners[j + 1]) &&
-              this.ctx.regions.isMarked(graph.corners[j + 2])) beforeFaces[t] = 1
-        }
-      }
-    }
+    const beforeFaces = this.paint.selectWandFaces
+      ? this.copyFaceSelection(mesh.geometry.getIndex()!, graph)
+      : undefined
     this.lastWand = { seed: hit.faceIndex, erase: erase || Boolean(toggleOff), before: this.ctx.regions.paintedVertices(), beforeFaces }
     this.applyWand()
     if (!erase && !toggleOff) this.ctx.onWandPick?.({ x: clientX, y: clientY })
@@ -494,6 +523,147 @@ export class SurfaceMarking {
     return this.graphCache.graph
   }
 
+  private segmentMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial[]> | null = null
+  private segmentOutline: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial> | null = null
+  private segmentEdges = new Map<number, number[]>()
+  private hoverSegment = 0
+  private segments: { graph: TriangleGraph; score: Float32Array; labels: Int32Array; sensitivity: number } | null = null
+
+  private clearSegmentOverlay(): void {
+    const outline = this.segmentOutline
+    if (outline) {
+      outline.removeFromParent()
+      outline.geometry.deleteAttribute('position')
+      outline.geometry.dispose()
+      outline.material.dispose()
+      this.segmentOutline = null
+    }
+    this.segmentEdges.clear()
+    this.hoverSegment = 0
+    const overlay = this.segmentMesh
+    if (!overlay) return
+    overlay.removeFromParent()
+    overlay.geometry.deleteAttribute('position')
+    overlay.geometry.dispose()
+    for (const material of overlay.material) material.dispose()
+    this.segmentMesh = null
+  }
+
+  private updateSegments(sensitivity: number): void {
+    const mesh = this.ctx.mesh()
+    const index = mesh?.geometry.getIndex()
+    const graph = this.triangleGraph()
+    if (!mesh || !index || !graph) return
+    if (this.segmentMesh && this.segments?.graph === graph && this.segments.sensitivity === sensitivity) return
+    if (this.segmentMesh) {
+      this.clearPaint()
+      this.ctx.onPaintChange(0)
+    }
+    this.clearSegmentOverlay()
+    const score = this.segments?.graph === graph ? this.segments.score : segmentCurvature(graph, index.array, mesh.geometry.getAttribute('position').array)
+    const labels = segmentLabels(graph, score, sensitivity)
+    this.segments = { graph, score, labels, sensitivity }
+    const colors = [0xc35251, 0x77da89, 0x64c4d1, 0x9296df, 0xd573c5, 0xf3c663]
+    const counts = new Uint32Array(colors.length)
+    const groupFor = (label: number) => label ? 1 + (label - 1) % (colors.length - 1) : 0
+    for (const label of labels) counts[groupFor(label)] += 3
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', mesh.geometry.getAttribute('position'))
+    const offsets = new Uint32Array(colors.length)
+    let start = 0
+    for (let group = 0; group < colors.length; group++) {
+      offsets[group] = start
+      geometry.addGroup(start, counts[group], group)
+      start += counts[group]
+    }
+    const indices = new Uint32Array(index.count)
+    for (let face = 0; face < labels.length; face++) {
+      const group = groupFor(labels[face])
+      const label = labels[face]
+      for (let k = 0; k < 3; k++) {
+        const i = 3 * face + k
+        indices[offsets[group]++] = index.getX(i)
+        const neighbor = graph.next[i]
+        if (!label || (neighbor >= 0 && labels[neighbor] === label)) continue
+        let edges = this.segmentEdges.get(label)
+        if (!edges) {
+          edges = []
+          this.segmentEdges.set(label, edges)
+        }
+        edges.push(index.getX(i), index.getX(3 * face + (k + 1) % 3))
+      }
+    }
+    geometry.setIndex(new THREE.BufferAttribute(indices, 1))
+    const materials = colors.map(color => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.52,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, depthWrite: false, side: THREE.DoubleSide }))
+    const overlay = new THREE.Mesh(geometry, materials)
+    overlay.raycast = () => {}
+    mesh.add(overlay)
+    this.segmentMesh = overlay
+  }
+
+  private updateSegmentHover(at: { x: number; y: number } | null): void {
+    const mesh = this.ctx.mesh()
+    if (!mesh || !this.segmentMesh || !this.segments) return
+    let label = 0
+    if (at && mesh.visible) {
+      this.ctx.setPickRay(at.x, at.y)
+      const hit = this.ctx.raycaster.intersectObject(mesh, false)[0]
+      if (hit?.faceIndex != null) label = this.segments.labels[hit.faceIndex]
+    }
+    if (label === this.hoverSegment) return
+    this.hoverSegment = label
+    const edges = this.segmentEdges.get(label)
+    if (!edges) {
+      if (this.segmentOutline) this.segmentOutline.visible = false
+      return
+    }
+    if (!this.segmentOutline) {
+      const geometry = new THREE.BufferGeometry()
+      geometry.setAttribute('position', mesh.geometry.getAttribute('position'))
+      const material = new THREE.LineBasicMaterial({ color: 0xffdc61, depthWrite: false })
+      this.segmentOutline = new THREE.LineSegments(geometry, material)
+      this.segmentOutline.raycast = () => {}
+      this.segmentOutline.renderOrder = this.segmentMesh.renderOrder + 1
+      mesh.add(this.segmentOutline)
+    }
+    const geometry = this.segmentOutline.geometry
+    // Release the previous GPU index before setting up a different outline.
+    geometry.deleteAttribute('position')
+    geometry.dispose()
+    geometry.setAttribute('position', mesh.geometry.getAttribute('position'))
+    geometry.setIndex(edges)
+    this.segmentOutline.visible = true
+  }
+
+  private pickSegment(x: number, y: number, erase: boolean): void {
+    const mesh = this.ctx.mesh()
+    const index = mesh?.geometry.getIndex()
+    if (!mesh || !index) return
+    this.updateSegments(this.paint?.segmentSensitivity ?? 25)
+    if (!this.segments) return
+    this.ctx.setPickRay(x, y)
+    const hit = this.ctx.raycaster.intersectObject(mesh, false)[0]
+    const { labels, graph } = this.segments
+    const label = hit?.faceIndex == null ? 0 : labels[hit.faceIndex]
+    this.clearPaint()
+    if (erase || label === 0) {
+      this.ctx.onPaintChange(0)
+      return
+    }
+    const mask = new Uint8Array(graph.count)
+    for (let face = 0; face < labels.length; face++) {
+      if (labels[face] !== label) continue
+      mask[face] = 1
+      for (let k = 0; k < 3; k++) this.ctx.regions.markVertex(graph.corners[face * 3 + k], false)
+    }
+    this.finishFaceSelection(graph, mask, false)
+    const attr = this.ctx.paintAttr()
+    if (attr) attr.needsUpdate = true
+    this.ctx.invalidate()
+    this.ctx.onPaintChange(this.ctx.regions.paintCount)
+  }
+
   /** The last wand pick, and the marking as it stood before it. */
   private lastWand: { seed: number; erase: boolean; before: Uint32Array; beforeFaces?: Uint8Array } | null = null
   private wandFrame = 0
@@ -502,6 +672,19 @@ export class SurfaceMarking {
 
   selectedWandFaces(index: THREE.BufferAttribute): Uint8Array | undefined {
     return this.wandFaces?.index === index ? this.wandFaces.mask : undefined
+  }
+
+  private copyFaceSelection(index: THREE.BufferAttribute, graph: TriangleGraph): Uint8Array {
+    const current = this.selectedWandFaces(index)
+    if (current) return current.slice()
+    const mask = new Uint8Array(graph.count)
+    if (!this.ctx.regions.paintCount) return mask
+    for (let face = 0; face < graph.count; face++) {
+      const i = 3 * face
+      if (this.ctx.regions.isMarked(graph.corners[i]) && this.ctx.regions.isMarked(graph.corners[i + 1]) &&
+          this.ctx.regions.isMarked(graph.corners[i + 2])) mask[face] = 1
+    }
+    return mask
   }
 
   private clearWandFaces(): void {
@@ -560,13 +743,7 @@ export class SurfaceMarking {
     if (w.beforeFaces) {
       const mask = w.beforeFaces.slice()
       for (const t of patch.triangles) mask[t] = w.erase ? 0 : 1
-      if (w.erase) {
-        // Keep shared corners that still belong to a selected face.
-        for (let t = 0; t < mask.length; t++) if (mask[t]) {
-          for (let k = 0; k < 3; k++) this.ctx.regions.markVertex(graph.corners[t * 3 + k], false)
-        }
-      }
-      this.showWandFaces(graph, mask)
+      this.finishFaceSelection(graph, mask, w.erase)
     }
     attr.needsUpdate = true
     this.ctx.invalidate()
@@ -588,17 +765,22 @@ export class SurfaceMarking {
   /** Enlarge (+1) or Shrink (-1) the marking by one ring of triangles. */
   resizePaint(direction: 1 | -1): void {
     this.lastWand = null
-    this.clearWandFaces()
     const mesh = this.ctx.mesh()
     const attr = this.ctx.paintAttr()
     const index = (mesh?.geometry as THREE.BufferGeometry | undefined)?.getIndex()
     if (!this.paint || !attr || !index) return
-    const now = this.ctx.regions.paintedVertices()
-    const next =
-      direction > 0
-        ? enlargeVertices(index.array, now, this.ctx.graphVertex)
-        : shrinkVertices(index.array, now, this.ctx.graphVertex)
-    if (!this.ctx.regions.setPaintedVertices(next)) return
+    const mask = this.selectedWandFaces(index)
+    const graph = mask && this.triangleGraph()
+    if (mask && graph) {
+      const resized = resizeFaceSelection(graph, mask, direction)
+      if (!this.ctx.regions.setPaintedVertices(resized.vertices)) return
+      this.showWandFaces(graph, resized.mask)
+    } else {
+      this.clearWandFaces()
+      const now = this.ctx.regions.paintedVertices()
+      const resize = direction > 0 ? enlargeVertices : shrinkVertices
+      if (!this.ctx.regions.setPaintedVertices(resize(index.array, now, this.ctx.graphVertex))) return
+    }
     attr.needsUpdate = true
     this.ctx.invalidate()
     this.ctx.onPaintChange(this.ctx.regions.paintCount)
@@ -632,18 +814,69 @@ export class SurfaceMarking {
   /** One dab per few pixels along the segment the pointer covered, so a fast
    *  drag paints a stroke rather than a dotted line. */
   private stroke(x: number, y: number, erase: boolean): void {
+    const index = this.ctx.mesh()?.geometry.getIndex()
+    const graph = this.paint?.pixelDiameter && this.paint.selectWandFaces && index ? this.triangleGraph() : null
+    const mask = graph && index ? this.copyFaceSelection(index, graph) : null
+    let changed = false
     const last = this.paintLast
     const steps = last
       ? Math.min(24, Math.max(1, Math.round(Math.hypot(x - last.x, y - last.y) / 5)))
       : 1
     for (let i = 1; i <= steps; i++) {
       const t = i / steps
-      this.dab(last ? last.x + (x - last.x) * t : x, last ? last.y + (y - last.y) * t : y, erase)
+      const touched = this.dab(last ? last.x + (x - last.x) * t : x, last ? last.y + (y - last.y) * t : y, erase, mask, graph || null)
+      changed ||= touched === true
     }
+    if (graph && mask && changed) this.finishFaceSelection(graph, mask, erase)
     this.paintLast = { x, y }
     const attr = this.ctx.paintAttr()
     if (attr) attr.needsUpdate = true
     this.ctx.invalidate()
+  }
+
+  /** Physical pixel rows recovered from the two native freehand tools.
+   * A subpixel triangle contributes at its projected center. Larger faces
+   * can also cover one of the brush's pixel centers. */
+  private screenBrushHit(clientX: number, clientY: number, diameter: number, mesh: THREE.Mesh) {
+    const { camera, container } = this.ctx
+    const rect = container.getBoundingClientRect()
+    const scale = window.devicePixelRatio * 19.4 / diameter
+    const matrix = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(mesh.matrixWorld)
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
+    const project = (out: THREE.Vector3, v: THREE.Vector3) => {
+      out.copy(v).applyMatrix4(matrix)
+      out.x = ((out.x + 1) * rect.width / 2 + rect.left - clientX) * scale
+      out.y = ((1 - out.y) * rect.height / 2 + rect.top - clientY) * scale
+    }
+    const halfWidths = [4, 5, 7, 7, 8, 9, 9, 9, 9, 9, 9, 9, 9, 9, 8, 7, 7, 5]
+    const edge = (u: THREE.Vector3, v: THREE.Vector3, x: number, y: number) =>
+      (v.x - u.x) * (y - u.y) - (v.y - u.y) * (x - u.x)
+    return (tri: THREE.Triangle) => {
+      project(a, tri.a); project(b, tri.b); project(c, tri.c)
+      const row = Math.round((a.y + b.y + c.y) / 3) + 9
+      if (Math.abs(Math.round((a.x + b.x + c.x) / 3)) <= halfWidths[row]) {
+        const subpixel = Math.max(a.x, b.x, c.x) - Math.min(a.x, b.x, c.x) < 1 &&
+          Math.max(a.y, b.y, c.y) - Math.min(a.y, b.y, c.y) < 1
+        return subpixel ? 1 : 2
+      }
+      const minX = Math.ceil(Math.min(a.x, b.x, c.x)), maxX = Math.floor(Math.max(a.x, b.x, c.x))
+      const last = Math.min(8, Math.floor(Math.max(a.y, b.y, c.y)))
+      for (let y = Math.max(-9, Math.ceil(Math.min(a.y, b.y, c.y))); y <= last; y++) {
+        const w = halfWidths[y + 9]
+        for (let x = Math.max(-w, minX); x <= Math.min(w, maxX); x++) {
+          const ab = edge(a, b, x, y), bc = edge(b, c, x, y), ca = edge(c, a, x, y)
+          if ((ab >= 0 && bc >= 0 && ca >= 0) || (ab <= 0 && bc <= 0 && ca <= 0)) return 2
+        }
+      }
+      return 0
+    }
+  }
+
+  private brushRadius(brush: PaintBrush): number {
+    if (brush.pixelDiameter === undefined) return Math.max(brush.diameter / 2, 1e-6)
+    const { camera, container } = this.ctx
+    const physicalHeight = Math.max(1, container.clientHeight * window.devicePixelRatio)
+    return brush.pixelDiameter * (camera.top - camera.bottom) / (2 * camera.zoom * physicalHeight)
   }
 
   /**
@@ -662,7 +895,7 @@ export class SurfaceMarking {
    * under the cursor does. That same test keeps a stroke near an edge from
    * spilling onto the face around the corner.
    */
-  private dab(clientX: number, clientY: number, erase: boolean): void {
+  private dab(clientX: number, clientY: number, erase: boolean, mask: Uint8Array | null, graph: TriangleGraph | null): boolean | void {
     const mesh = this.ctx.mesh()
     const brush = this.paint
     if (!mesh || !brush || !this.ctx.paintAttr()) return
@@ -672,7 +905,7 @@ export class SurfaceMarking {
     if (geometry.userData.pointCloud) {
       this.ctx.partGroup.updateWorldMatrix(true, false)
       const localRay = this.ctx.raycaster.ray.clone().applyMatrix4(this.ctx.partGroup.matrixWorld.clone().invert())
-      const radiusSq = Math.max(brush.diameter / 2, 1e-6) ** 2
+      const radiusSq = this.brushRadius(brush) ** 2
       const position = geometry.getAttribute('position')
       const point = new THREE.Vector3()
       for (let i = 0; i < position.count; i++) {
@@ -688,7 +921,13 @@ export class SurfaceMarking {
     const pos = geometry.getAttribute('position').array as Float32Array
     const { inverse, includes } = selectionDepth(mesh, this.ctx.camera)
     const through = brush.backfaces === true
-    const radius = Math.max(brush.diameter / 2, 1e-6)
+    const radius = this.brushRadius(brush)
+    const footprint = brush.pixelDiameter && brush.selectWandFaces
+      ? this.screenBrushHit(clientX, clientY, brush.pixelDiameter, mesh) : null
+    const brushFaces = footprint && graph ? new Set<number>() : null
+    const subpixelFaces = new Set<number>()
+    let centerFace: number | undefined
+    let touched = false
     const ray = this.ctx.raycaster.ray.clone().applyMatrix4(inverse)
     const box = new THREE.Box3()
     const midpoint = new THREE.Vector3()
@@ -697,6 +936,7 @@ export class SurfaceMarking {
     if (!through) {
       const hit = this.ctx.raycaster.intersectObject(mesh, false)[0]
       if (typeof hit?.faceIndex !== 'number') return
+      centerFace = hit.faceIndex
       centre.copy(hit.point).applyMatrix4(inverse)
       const f = hit.faceIndex * 3
       face = this.faceNormal(pos, idx[f], idx[f + 1], idx[f + 2])
@@ -712,11 +952,16 @@ export class SurfaceMarking {
 
     bvh.shapecast({
       intersectsBounds: bounds => {
-        const touches = through ? ray.intersectsBox(box.copy(bounds).expandByScalar(radius)) : sphere.intersectsBox(bounds)
+        const touches = through || footprint ? ray.intersectsBox(box.copy(bounds).expandByScalar(radius * (footprint ? 1.5 : 1))) : sphere.intersectsBox(bounds)
         return touches ? INTERSECTED : NOT_INTERSECTED
       },
       intersectsTriangle: (tri, triIndex) => {
-        if (through) {
+        let sample = 0
+        if (footprint) {
+          sample = footprint(tri)
+          if (!sample) return false
+          if (face && edge1.subVectors(tri.b, tri.a).cross(edge2.subVectors(tri.c, tri.a)).dot(face) <= 0) return false
+        } else if (through) {
           // A circular footprint swept along the viewing ray reaches every depth,
           // including a rear sheet when the centre of the dab is over a gap.
           if (!ray.intersectTriangle(tri.a, tri.b, tri.c, false, near) &&
@@ -731,13 +976,45 @@ export class SurfaceMarking {
           if (edge1.cross(edge2).dot(face!) <= 0) return false
         }
         if (!includes(tri.getMidpoint(midpoint), through)) return false
+        if (brushFaces) {
+          brushFaces.add(triIndex)
+          if (sample === 1) subpixelFaces.add(triIndex)
+          return false
+        }
         const f = triIndex * 3
+        if (mask) mask[triIndex] = erase ? 0 : 1
+        touched = true
         regions.markVertex(own(idx[f]), erase)
         regions.markVertex(own(idx[f + 1]), erase)
         regions.markVertex(own(idx[f + 2]), erase)
         return false
       },
     })
+    if (brushFaces && mask && graph) {
+      for (const face of brushFaces) {
+        const j = 3 * face
+        // A centroid in a corner pixel can reach a lone subpixel facet
+        // across a vertex. Keep direct picks, separate mesh islands and
+        // boundary facets sharing an edge with the rest of this dab.
+        if (subpixelFaces.has(face) && face !== centerFace && brushFaces.size > 1) {
+          const a = graph.next[j], b = graph.next[j + 1], c = graph.next[j + 2]
+          if (a >= 0 && b >= 0 && c >= 0 && !brushFaces.has(a) && !brushFaces.has(b) && !brushFaces.has(c)) continue
+        }
+        mask[face] = erase ? 0 : 1
+        for (let k = 0; k < 3; k++) regions.markVertex(graph.corners[j + k], erase)
+        touched = true
+      }
+    }
+    return touched
+  }
+
+  private finishFaceSelection(graph: TriangleGraph, mask: Uint8Array, erase: boolean): void {
+    if (erase) {
+      for (let face = 0; face < mask.length; face++) if (mask[face]) {
+        for (let k = 0; k < 3; k++) this.ctx.regions.markVertex(graph.corners[3 * face + k], false)
+      }
+    }
+    this.showWandFaces(graph, mask)
   }
 
   /** A triangle's unit normal, or null for a degenerate sliver that has no
@@ -797,7 +1074,7 @@ export class SurfaceMarking {
     const m = this.marquee
     if (!m) return
     const outline =
-      m.gesture !== 'lasso' ? twoPointOutline(m.gesture, m.points[0], m.points[1] ?? m.points[0]) : m.points
+      m.gesture !== 'lasso' ? twoPointOutline(m.gesture, m.points[0], m.points[1] ?? m.points[0], !!this.paint?.selectWandFaces) : m.points
     this.marqueeShape.setAttribute('points', outline.map((p) => `${p.x},${p.y}`).join(' '))
   }
 
@@ -809,14 +1086,12 @@ export class SurfaceMarking {
   /**
    * Take every triangle the outline encloses.
    *
-   * A triangle counts when its centre falls inside — the resolution of a scan
-   * is far finer than anything drawn by hand, so where exactly the boundary
-   * cuts a single triangle is below the noise of the gesture itself.
-   *
+   * Area gestures on face selections include triangles with a corner inside.
+   * Other gestures use the triangle center.
    * Visible-only gestures test occlusion at each candidate centre. Select
    * through uses the same outline at every depth of the displayed mesh.
    */
-  private markMarquee(outline: { x: number; y: number }[], erase: boolean): void {
+  private markMarquee(outline: { x: number; y: number }[], erase: boolean, gesture: string): void {
     const mesh = this.ctx.mesh()
     const marker = this.paint
     if (!mesh || !marker || !this.ctx.paintAttr() || outline.length < 3) return
@@ -875,10 +1150,37 @@ export class SurfaceMarking {
     const regions = this.ctx.regions
     const own = this.ctx.graphVertex
     const before = regions.paintCount
+    const boxHit = marker.selectWandFaces && (gesture === 'line' || (gesture === 'window' && !through))
+      ? rectangleTriangleTester(outline) : null
+    const useCorners = marker.selectWandFaces && !boxHit
+    const inside = useCorners ? Uint8Array.from(sx, (x, v) => Number(test(x, sy[v]))) : null
+    const stroke = marker.selectWandFaces && gesture === 'lasso' && !through
+      ? outline.slice(1).map((end, i) => rectangleTriangleTester(linePoints(outline[i], end)))
+      : []
+    let strokeLeft = Infinity, strokeTop = Infinity, strokeRight = -Infinity, strokeBottom = -Infinity
+    if (stroke.length) for (const point of outline) {
+      strokeLeft = Math.min(strokeLeft, point.x - LINE_HALF_WIDTH)
+      strokeRight = Math.max(strokeRight, point.x + LINE_HALF_WIDTH)
+      strokeTop = Math.min(strokeTop, point.y - LINE_HALF_WIDTH)
+      strokeBottom = Math.max(strokeBottom, point.y + LINE_HALF_WIDTH)
+    }
+    const graph = marker.selectWandFaces ? this.triangleGraph() : null
+    const mask = graph ? this.copyFaceSelection(index, graph) : null
+    let touched = false
     for (let f = 0; f < idx.length; f += 3) {
       const a = idx[f], b = idx[f + 1], c = idx[f + 2]
       if (clipped[a] || clipped[b] || clipped[c]) continue
-      if (!test((sx[a] + sx[b] + sx[c]) / 3, (sy[a] + sy[b] + sy[c]) / 3)) continue
+      const hit = boxHit ? boxHit(sx[a], sy[a], sx[b], sy[b], sx[c], sy[c])
+        : inside ? inside[a] || inside[b] || inside[c] : test((sx[a] + sx[b] + sx[c]) / 3, (sy[a] + sy[b] + sy[c]) / 3)
+      if (!hit) {
+        if (!stroke.length || Math.max(sx[a], sx[b], sx[c]) < strokeLeft || Math.min(sx[a], sx[b], sx[c]) > strokeRight
+          || Math.max(sy[a], sy[b], sy[c]) < strokeTop || Math.min(sy[a], sy[b], sy[c]) > strokeBottom) continue
+        let crosses = false
+        for (const overlaps of stroke) {
+          if (overlaps(sx[a], sy[a], sx[b], sy[b], sx[c], sy[c])) { crosses = true; break }
+        }
+        if (!crosses) continue
+      }
       if (!through && !facesCamera(pos, a, b, c, viewLocal)) continue
       p.set(
         (pos[3 * a] + pos[3 * b] + pos[3 * c]) / 3,
@@ -886,9 +1188,15 @@ export class SurfaceMarking {
         (pos[3 * a + 2] + pos[3 * b + 2] + pos[3 * c + 2]) / 3,
       )
       if (!depth.includes(p, through)) continue
+      if (mask) mask[f / 3] = erase ? 0 : 1
+      touched = true
       regions.markVertex(own(a), erase)
       regions.markVertex(own(b), erase)
       regions.markVertex(own(c), erase)
+    }
+    if (graph && mask && touched) {
+      this.finishFaceSelection(graph, mask, erase)
+      this.ctx.invalidate()
     }
     if (regions.paintCount !== before) {
       this.ctx.paintAttr()!.needsUpdate = true
@@ -983,11 +1291,11 @@ export class SurfaceMarking {
       const outline =
         m.gesture !== 'lasso'
           ? m.points.length > 1
-            ? twoPointOutline(m.gesture, m.points[0], m.points[1])
+            ? twoPointOutline(m.gesture, m.points[0], m.points[1], !!this.paint?.selectWandFaces)
             : []
           : m.points
       this.endMarquee()
-      if (outline.length >= 3) this.markMarquee(outline, m.erase)
+      if (outline.length >= 3) this.markMarquee(outline, m.erase, m.gesture)
     }
     // One report per gesture: the fit behind it is worth running when the user
     // lifts the button, not sixty times a second while they draw.
@@ -1008,6 +1316,7 @@ export class SurfaceMarking {
     // change is just the ring going away.
     this.ctx.invalidate()
     const mesh = this.ctx.mesh()
+    if (this.paint?.gesture === 'segments') this.updateSegmentHover(at)
     if (!this.paint || this.gestureOf(this.paint) !== 'brush' || !at || !mesh?.visible) {
       this.brushRing.visible = false
       return
@@ -1035,7 +1344,7 @@ export class SurfaceMarking {
     const centre = this.ctx.partGroup.worldToLocal(this.scratchD.copy(hit.point))
     this.brushRing.position.copy(centre)
     this.brushRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal)
-    this.brushRing.scale.setScalar(Math.max(this.paint.diameter / 2, 1e-6))
+    this.brushRing.scale.setScalar(this.brushRadius(this.paint))
     this.brushRing.visible = true
   }
 
@@ -1065,6 +1374,8 @@ export class SurfaceMarking {
   /** Abandon whatever gesture is in flight — the mesh it was marking is gone.
    *  The mask itself is the compositor's to drop. */
   meshDisposed(): void {
+    this.clearSegmentOverlay()
+    this.segments = null
     this.painting = false
     this.paintLast = null
     this.strokeQueue.length = 0
@@ -1072,6 +1383,8 @@ export class SurfaceMarking {
   }
 
   dispose(): void {
+    this.clearSegmentOverlay()
+    this.segments = null
     this.clearWandFaces()
     this.ctx.container.removeEventListener('contextmenu', this.onMarkContextMenu)
     document.removeEventListener('pointermove', this.onPaintMove)

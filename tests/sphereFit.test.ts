@@ -8,6 +8,20 @@ const CENTER: [number, number, number] = [10, -5, 3]
 const R = 12.7
 
 describe('Gaussian sphere fit', () => {
+  it('converges on a shallow noisy cap where centre and radius move together', () => {
+    const points: number[] = []
+    for (let x = -3; x <= 3; x++) {
+      for (let y = -3; y <= 3; y++) {
+        const z = 100 - Math.sqrt(100 ** 2 - x ** 2 - y ** 2)
+        points.push(x, y, z + 0.015 * Math.sin(11 * x + 7 * y))
+      }
+    }
+    const result = fitSphereClipped(Float32Array.from(points), allIndices(49), 0)!
+    // Independent radial least-squares solution on these float32 samples.
+    expect(result.sphere.r).toBeCloseTo(99.98713, 2)
+    expect(result.sigma).toBeCloseTo(0.01026996, 6)
+  })
+
   it('recovers a full noisy sphere to micron level', () => {
     const pts = sampleSphere(30_000, CENTER, R, 0.02)
     const fit = fitSphereClipped(pts, allIndices(30_000), 3)!

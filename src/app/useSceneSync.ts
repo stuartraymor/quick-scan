@@ -187,10 +187,12 @@ export function useSceneSync({
   const paintWorkspace = useShell((s) => s.workspace === 'elements')
   const marking = useDeviation((s) => s.marking)
   const markWorkspace = useShell((s) => s.workspace === 'deviation')
+  const segmentSensitivity = useMark(s => s.segmentSensitivity)
   const markGesture = useMark((s) => s.gesture)
   const markErase = useMark((s) => s.erase)
   const markBackfaces = useMark((s) => s.backfaces)
   const brushDiameter = useMark((s) => s.diameter)
+  const extractBrushPixels = useMark((s) => s.extractBrushPixels)
   const paintSession = painting && paintWorkspace
   const markSession = marking && markWorkspace
   // A plugin's workspace marks with the same tools, in a colour of its own —
@@ -219,10 +221,12 @@ export function useSceneSync({
       return
     }
     scene.setPaintBrush({
+      segmentSensitivity,
       toggleWand: editScan,
       selectWandFaces,
       color: scene.isPointCloud() && (editScan || holdSelection) ? '#ed4844' : extractSession || paintSession ? EXTRACT_MARK_COLOR : (pluginMarkColor ?? MARK_COLOR),
       diameter: brushDiameter,
+      pixelDiameter: extractSession ? extractBrushPixels : undefined,
       erase: markErase,
       gesture: holdSelection || (pluginMarkColor !== null && !pluginGestures) ? null : markGesture,
       backfaces: markBackfaces,
@@ -241,6 +245,8 @@ export function useSceneSync({
     selectWandFaces,
     draftColor,
     brushDiameter,
+    segmentSensitivity,
+    extractBrushPixels,
     markErase,
     markGesture,
     markBackfaces,

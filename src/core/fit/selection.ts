@@ -13,10 +13,10 @@ import { FitError } from './errors'
  *  matched exactly by almost any surface. */
 export const MIN_SELECTED = 20
 
-export function requireSelection(selection: Uint32Array, noun: string): void {
-  if (selection.length < MIN_SELECTED) {
+export function requireSelection(selection: Uint32Array, noun: string, minimum = MIN_SELECTED): void {
+  if (selection.length < minimum) {
     throw new FitError(
-      `Paint more of the ${noun} — a fit needs at least ${MIN_SELECTED} marked points, and this selection has ${selection.length}.`,
+      `Paint more of the ${noun} — a fit needs at least ${minimum} marked points, and this selection has ${selection.length}.`,
     )
   }
 }

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Independently drawn compact glyphs for the observed extraction tool rows.
 import type {ReactNode} from 'react'
-export type ExtractIconName='navigate'|'wand'|'brush'|'lasso'|'line'|'window'|'circle'|'through'|'enlarge'|'shrink'|'isolate'|'hide'|'show'|'deselect'|'all'|'plane'|'cylinder'|'axis'|'cone'|'sphere'|'freeform'|'boundary'|'swap'|'invert'|'erase'|'smooth'|'split'|'project'|'remove'
+export type ExtractIconName='navigate'|'segments'|'wand'|'brush'|'lasso'|'line'|'window'|'circle'|'through'|'enlarge'|'shrink'|'isolate'|'hide'|'show'|'deselect'|'all'|'plane'|'cylinder'|'axis'|'cone'|'sphere'|'freeform'|'boundary'|'swap'|'invert'|'erase'|'smooth'|'split'|'project'|'remove'
 const glyphs:Record<ExtractIconName,ReactNode>={
+ segments:<><circle cx="12" cy="12" r="9" fill="var(--extract-blue)"/><path d="M12 3v9l7 6M12 12l-8 3" fill="none" stroke="var(--extract-well)" strokeWidth="2"/></>,
  boundary:<circle cx="12" cy="12" r="10" fill="#d1beb2" strokeWidth="2"/>,
  swap:<><path d="M1 12q10-15 22 0Q12 26 1 12Z" fill="#c8c6a9" stroke="#625e50"/><path d="M12 1v22" stroke="#494436"/><circle cx="12" cy="12" r="4" stroke="#605945"/></>,
  invert:<><circle cx="12" cy="12" r="10" fill="#cebcaf" stroke="#44392f"/><path d="M17 3a10 10 0 0 1-10 18Z" fill="var(--extract-blue)" stroke="#44392f"/></>,

@@ -57,7 +57,9 @@ await sleep(400)
 const idle = await diff(idleA, await shot())
 check(idle < 0.05, `an untouched viewport repaints identically (${idle.toFixed(3)}% differ)`)
 
-await page.click('[data-test="start-alignment"]')
+if (await page.$('[data-test="cancel-alignment"]')) await page.click('[data-test="cancel-alignment"]')
+await page.click('[data-test="align-menu"] summary')
+await page.click('[data-test="ribbon-align-by-coordinate-system-"]')
 await sleep(500)
 // Opening the editor puts the target frame on the stage — the coordinate
 // planes and axes — and centres the part on it, which repaints most pixels.
@@ -77,10 +79,35 @@ await page.select('[data-test="align-primary"]', '__pick__')
 await sleep(200)
 
 /** Click the scan until a pick lands, sweeping offsets for the holes. */
-async function alignPick(fx, fy, offsets = [[0, 0], [30, 0], [0, 30], [-30, 0], [0, -30]]) {
+async function alignPick(fx, fy) {
+  const candidates = await page.evaluate(({ fx, fy }) => {
+    const canvas = document.querySelector('.viewport canvas')
+    const box = canvas.getBoundingClientRect()
+    const ctx = window.__scanruler.scene().marking.ctx
+    const mesh = ctx.mesh()
+    const picks = window.__scanruler.measure.getState().alignDraft.primaryPicks
+    const hits = []
+    for (let ix = 1; ix < 20; ix++) for (let iy = 1; iy < 20; iy++) {
+      const nx = ix / 20, ny = iy / 20
+      const x = box.x + nx * box.width, y = box.y + ny * box.height
+      if (document.elementFromPoint(x, y) !== canvas) continue
+      ctx.setPickRay(x, y)
+      const hit = ctx.raycaster.intersectObject(mesh, false)[0]
+      if (!hit) continue
+      const point = mesh.worldToLocal(hit.point.clone())
+      const from = pick => point.clone().fromArray(pick)
+      if (picks.some(pick => point.distanceTo(from(pick)) < 1)) continue
+      if (picks.length === 2) {
+        const baseline = from(picks[1]).sub(from(picks[0])).normalize()
+        if (point.clone().sub(from(picks[0])).cross(baseline).length() < 1) continue
+      }
+      hits.push({ x, y, d: Math.hypot(nx - fx, ny - fy) })
+    }
+    return hits.sort((a, b) => a.d - b.d).slice(0, 10)
+  }, { fx, fy })
   const before = (await pickLabels()).length
-  for (const [dx, dy] of offsets) {
-    await page.mouse.click(rect.x + rect.w * fx + dx, rect.y + rect.h * fy + dy)
+  for (const { x, y } of candidates) {
+    await page.mouse.click(x, y)
     await sleep(250)
     if ((await pickLabels()).length > before) return true
   }
@@ -102,23 +129,37 @@ check(
 )
 const levelled = await shot('2-levelled')
 const swing = await diff(picking, levelled)
-check(swing > 5, `the part swings onto the plane as the third point lands (${swing.toFixed(1)}%)`)
+check(swing > 5, `the completed pick is shown in the viewport (${swing.toFixed(1)}%)`)
 check(
   await page.$eval('[data-test="apply-alignment"]', (el) => !el.disabled),
   'the panel agrees a transform is ready (Align part is enabled)',
 )
 
-// Which side of the part the picked face is — a live control too.
-await page.select('[data-test="align-primary-axis"]', 'y-')
-await sleep(500)
-const reaxed = await shot('3-axis-changed')
-const turn = await diff(levelled, reaxed)
-check(turn > 5, `the part swings again when the face is read differently (${turn.toFixed(1)}%)`)
-
-await page.select('[data-test="align-primary-axis"]', 'z-')
-await sleep(500)
-const back = await diff(levelled, await shot())
-check(back < 0.05, `and swings back when the bottom is chosen again (${back.toFixed(3)}%)`)
+// Coordinate alignment moves the preview axes while the scan stays put.
+const preview = () => page.evaluate(() => {
+  const scene = window.__scanruler.scene()
+  return { axes: scene.stage.group.matrix.toArray(), mesh: scene.marking.ctx.mesh().matrixWorld.toArray(),
+    axis: window.__scanruler.measure.getState().alignDraft.primaryAxis }
+})
+const matrixDelta = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])))
+const initial = await preview()
+const tiles = { x: 'right', y: 'front', z: 'top' }
+const other = initial.axis[0] === 'y' ? 'top' : 'front'
+await page.click(`[data-test="align-tile-${other}"]`)
+await sleep(300)
+const changed = await preview()
+check(matrixDelta(initial.axes, changed.axes) > 0.1 && matrixDelta(initial.mesh, changed.mesh) < 1e-8,
+  'changing the primary tile reorients the datum axes and keeps the scan stationary')
+await page.click(`[data-test="align-tile-${tiles[initial.axis[0]]}"]`)
+if ((await preview()).axis !== initial.axis) await page.click('[data-test="align-primary-flip"]')
+await sleep(300)
+check(matrixDelta(initial.axes, (await preview()).axes) < 1e-7, 'restoring the initial tile and direction restores the datum frame')
+await page.click('[data-test="align-primary-flip"]')
+await sleep(200)
+check(matrixDelta(initial.axes, (await preview()).axes) > 0.1, 'Flip reverses the preview frame')
+await page.click('[data-test="align-primary-flip"]')
+await sleep(200)
+check(matrixDelta(initial.axes, (await preview()).axes) < 1e-7, 'flipping again restores the datum frame')
 
 // Applying only makes the preview real. The camera re-frames the part as it
 // always has, so what is checked here is that it ends up on screen and that
@@ -129,18 +170,19 @@ await page.waitForFunction(() => (document.body.innerText ?? '').includes('Part 
 })
 await sleep(800)
 const applied = await shot('4-applied')
-check((await pickLabels()).length === 0, 'the pick markers come off when the alignment is applied')
+check((await pickLabels()).length === 3, 'Apply retains the chosen references in the open editor')
 const settled = await diff(applied, await shot())
 check(settled < 0.05, `the aligned part comes to rest (${settled.toFixed(3)}% differ)`)
-check(
-  (await page.$('[data-test="reset-alignment"]')) !== null,
-  'the alignment is recorded and can be reset',
-)
+await page.click('[data-test="align-reset"]')
+await page.waitForFunction(() => window.__scanruler.measure.getState().alignDraft.primaryPicks.length === 0)
+check((await pickLabels()).length === 0, 'Reset clears the picked references and their markers')
 
 // A preview that failed to let go would leave the part carrying its transform
 // twice over, nowhere near the middle of the view. Ask the app where the part
 // is by clicking at it: a pick only lands where the ray hits the scan.
-await page.click('[data-test="start-alignment"]')
+if (await page.$('[data-test="cancel-alignment"]')) await page.click('[data-test="cancel-alignment"]')
+await page.click('[data-test="align-menu"] summary')
+await page.click('[data-test="ribbon-align-by-coordinate-system-"]')
 await page.select('[data-test="align-primary"]', '__pick__')
 await sleep(200)
 check(await alignPick(0.5, 0.5), 'the aligned part sits under the middle of the view')

@@ -161,11 +161,7 @@ function planeWith(fit: PlaneFit, pos: Float32Array, idx: ArrayLike<number>, n: 
  *  the axis, fitted again — or about `through`, an
  *  axis point held too, with only the radius free. */
 function cylinderWith(fit: CylinderFit, pos: Float32Array, idx: ArrayLike<number>, a: Vec3, through?: Vec3): CylinderFit | null {
-  // On a horizontal hold QUICKSURFACE preserves the free axis height.
-  // The 0.01° control recovers both transverse degrees of freedom.
-  const horizontal = Math.abs(a[2]) < 1e-12
-  const bu: Vec3 = horizontal ? [-a[1], a[0], 0] : orthoBasis(a)[0]
-  const bv = cross(a, bu)
+  const [bu, bv] = orthoBasis(a)
   const n = idx.length
   if (n < 3) return null
   let cu: number, cv: number
@@ -175,7 +171,7 @@ function cylinderWith(fit: CylinderFit, pos: Float32Array, idx: ArrayLike<number
   } else {
     const x=new Float64Array(n), y=new Float64Array(n)
     for(let i=0;i<n;i++){const p=point(pos,idx[i]);x[i]=dot(bu,p);y[i]=dot(bv,p)}
-    const circle=fitCircle2d(x,y,horizontal ? dot(bv, fit.center) : undefined)
+    const circle=fitCircle2d(x,y)
     if(!circle)return null
     cu=circle.cu;cv=circle.cv
   }

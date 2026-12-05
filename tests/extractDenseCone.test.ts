@@ -6,7 +6,10 @@ import { extractFitSample } from '../src/core/fit/extractSample'
 import { centroidOf } from '../src/core/fit/linalg'
 import { buildMeshGraph } from '../src/core/geometry/buildGraph'
 import { parseSTL } from '../src/core/parsers/stl'
-import { fitConeOnSelection } from '../src/core/fit/fitConeFromSeed'
+import { coneResidual } from '../src/core/fit/cone'
+import { extractConeSeeds } from '../src/core/fit/extractConeSeeds'
+import { fitExtractConeDirections } from '../src/core/fit/extractConeSearch'
+import { coneReport, fitConeOnSelection } from '../src/core/fit/fitConeFromSeed'
 import { constrainFit } from '../src/core/elements/constrain'
 import type { ConeFit } from '../src/core/types'
 
@@ -35,16 +38,53 @@ function apex(fit: ConeFit) {
   return fit.center.map((v, i) => v - height * fit.axis[i])
 }
 
-it('fits and constrains the dense marking measured in the native saved projects', () => {
-  const free = fitConeOnSelection(mesh, selection, { method: 'gaussian', sigma: 0, extractPrimitive: true })
+it('replays the original native sampling and fit on the saved dense cone', () => {
+  const sample = extractFitSample(mesh.positions, selection)
+  const points = new Float32Array(3 * sample.length)
+  for (let i = 0; i < sample.length; i++) {
+    const start = 3 * sample[i]
+    points.set(mesh.positions.subarray(start, start + 3), 3 * i)
+  }
+  const center = centroidOf(mesh.positions, sample)
+  const cone = fitExtractConeDirections(points, center, extractConeSeeds(points, center))!
+  const report = coneReport(mesh.positions, sample, cone)!
+  let squares = 0
+  for (let i = 0; i < points.length; i += 3) {
+    squares += coneResidual(cone, points[i], points[i + 1], points[i + 2]) ** 2
+  }
+  const free: ConeFit = { kind: 'cone', ...report, usedPoints: sample.length, regionSize: selection.length,
+    sigma: Math.sqrt(squares / sample.length) / Math.cos(cone.phi) }
   expect(free.regionSize).toBe(65_691)
-  expect(free.used?.length).toBe(23_515)
+  expect(sample.length).toBe(23_515)
   expect(Math.hypot(...apex(free).map((v, i) => v - [298.042788826, 601.882597342, 3.653976107][i]))).toBeLessThan(0.1)
   expect(Math.abs(free.halfAngle - 19.265121469)).toBeLessThan(0.02)
   expect(Math.abs(free.sigma - 0.296271360)).toBeLessThan(0.02 * 0.296271360)
-  const held = constrainFit(free, mesh.positions, free.used!, 'perpendicular-oxy')
+  const held = constrainFit(free, mesh.positions, sample, 'perpendicular-oxy')
   if (held?.kind !== 'cone') throw Error('Expected the Z-constrained cone')
   expect(Math.hypot(held.axis[0], held.axis[1], held.axis[2] + 1)).toBe(0)
   expect(Math.hypot(...apex(held).map((v, i) => v - [299.983925467, 599.987265452, 0.030720603][i]))).toBeLessThan(0.002)
   expect(Math.abs(held.sigma - 0.012659719)).toBeLessThan(0.00001)
+})
+
+it('repeats the free and held dense cone after moving the mesh', () => {
+  const fit = (positions: Float32Array) => {
+    const free = fitConeOnSelection({ ...mesh, positions }, selection, { method: 'gaussian', sigma: 0, extractPrimitive: true })
+    const held = constrainFit(free, positions, free.used!, 'perpendicular-oxy')
+    if (held?.kind !== 'cone') throw Error('Expected a Z-constrained cone')
+    return [free, held]
+  }
+  const c = Math.cos(0.73), s = Math.sin(0.73)
+  const move = ([x, y, z]: readonly number[]) => [60 + c*x - s*y, -40 + s*x + c*y, z + 20]
+  const positions = mesh.positions.slice()
+  for (let i = 0; i < positions.length; i += 3) positions.set(move([positions[i], positions[i+1], positions[i+2]]), i)
+  const original = fit(mesh.positions), moved = fit(positions)
+  for (let i = 0; i < original.length; i++) {
+    const a = original[i], b = moved[i]
+    expect(a.sigma).toBeLessThan(0.013)
+    expect(Math.abs(a.halfAngle - b.halfAngle)).toBeLessThan(0.001)
+    expect(Math.abs(a.sigma - b.sigma)).toBeLessThan(0.001)
+    expect(Math.abs(a.radius - b.radius)).toBeLessThan(0.001)
+    const expected = move(apex(a))
+    expect(Math.hypot(...apex(b).map((v, j) => v - expected[j]))).toBeLessThan(0.001)
+  }
 })

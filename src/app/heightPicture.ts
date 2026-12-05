@@ -6,6 +6,7 @@
 // pocket floors, ledges and a tilt read at a glance.
 // The drawing needs OffscreenCanvas — a browser.
 
+import { canvasPng } from '../core/canvasPng'
 import { colormapById, rampColor } from '../core/field/colormap'
 import { pictureGridStep } from './flatPicture'
 
@@ -134,6 +135,6 @@ export async function heightPicturePng(p: HeightPictureInput): Promise<{ bytes: 
   ctx.fillStyle = '#4a5260'
   ctx.fillText(p.bare ?? 'no hit', sx + sw + 4, MARGIN.top + mh + 13)
 
-  const blob = await canvas.convertToBlob({ type: 'image/png' })
+  const blob = await canvasPng(canvas)
   return { bytes: new Uint8Array(await blob.arrayBuffer()), width: W, height: H }
 }

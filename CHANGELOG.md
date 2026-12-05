@@ -1,3 +1,7 @@
+## Quick Scan 1.4.3 development candidate · December 4, 2026
+
+Unreleased. Corrected held-cylinder and dense curved fitting, plane trim orientation, screen-brush boundary selection and idle viewport redraw. Added native-style Segments picking to Extract Primitives. The original off-shape cone and downstream alignment discrepancies remain in the audit. [20-part parity audit](../../QUICK_SCAN_20_PART_PARITY_AUDIT.md).
+
 ## Quick Scan 1.4.2 | Shell opens at the measured wall from the ribbon, and Play is in the History tree
 
 - **CAD › Shell on the ribbon opens at the wall the Thickness map measured,** as the Shell key on the CAD panel already did. From the ribbon it opened at the default wall.

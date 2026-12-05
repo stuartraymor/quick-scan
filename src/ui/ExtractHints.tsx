@@ -37,6 +37,11 @@ export function ctrlWheelStep(deltaY: number): void {
     useStore.getState().setStatus(`Magic Wand sensitivity ${useMark.getState().wandDegrees}°`)
     return
   }
+  if (useShell.getState().extractOpen) {
+    m.setExtractBrushPixels(m.extractBrushPixels * (up ? 1.1 : 1 / 1.1))
+    useStore.getState().setStatus(`Brush ${useMark.getState().extractBrushPixels.toFixed(1)} pixels across`)
+    return
+  }
   const { min, max } = brushRange(useStore.getState().modelSize)
   m.setDiameter(Math.min(Math.max(m.diameter * (up ? 1.1 : 1 / 1.1), min), max))
   useStore.getState().setStatus(`Brush ${fmtLen(useMark.getState().diameter, usePrefs.getState().units, 2)} across`)

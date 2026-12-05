@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The sphere's best fit: Coope's algebraic fit, linear and dependable, as a
-// start, then the orthogonal-distance fixed-point iteration that makes it the
+// start, then the orthogonal-distance refinement that makes it the
 // Gaussian best fit, once per round of the "used points" clipping. The robust
 // estimate a click starts from lives in ransac.ts.
 //
@@ -11,18 +11,18 @@
 // each other, and a surface that reads a little off towards the grazing rim
 // moves both of them several times as far as it is off.
 
-import type { Sphere } from '../types'
+import type { Sphere, Vec3 } from '../types'
 import { clippedRefit } from './clip'
 import { centroidOf, solveLinear } from './linalg'
 
 /** Linear (algebraic) sphere fit after Coope: with q = p − centroid, solve
  *  2q·a + t = |q|² in least squares for center offset a and t = r² − |a|².
  *  Fast and dependable as an initial estimate. */
-function fitSphereAlgebraic(positions: Float32Array, idx: ArrayLike<number>): Sphere | null {
+function fitSphereAlgebraic(positions: Float32Array, idx: ArrayLike<number>, center: Vec3): Sphere | null {
   const n = idx.length
   if (n < 4) return null
 
-  const [mx, my, mz] = centroidOf(positions, idx)
+  const [mx, my, mz] = center
 
   let sxx = 0, sxy = 0, sxz = 0, syy = 0, syz = 0, szz = 0
   let sx = 0, sy = 0, sz = 0
@@ -63,21 +63,21 @@ function fitSphereAlgebraic(positions: Float32Array, idx: ArrayLike<number>): Sp
   return { cx: mx + u[0], cy: my + u[1], cz: mz + u[2], r: Math.sqrt(r2) }
 }
 
-/** Geometric (orthogonal-distance) refinement minimizing Σ(dᵢ − r)² via the
- *  standard fixed-point iteration c ← x̄ − r̄·ū. This is the Gaussian best-fit. */
+/** Well-covered spheres converge cheaply with fixed-point iteration. Switch
+ *  to the joint solve if the centre is still moving after eight passes. */
 function refineSphereGeometric(
   positions: Float32Array,
   idx: ArrayLike<number>,
   init: Sphere,
-  maxIter = 150,
+  center: Vec3,
 ): Sphere {
   const n = idx.length
   if (n === 0) return init
 
-  const [mx, my, mz] = centroidOf(positions, idx)
+  const [mx, my, mz] = center
 
   let cx = init.cx, cy = init.cy, cz = init.cz, r = init.r
-  for (let iter = 0; iter < maxIter; iter++) {
+  for (let iter = 0; iter < 8; iter++) {
     let sd = 0, sux = 0, suy = 0, suz = 0, m = 0
     for (let i = 0; i < n; i++) {
       const j = idx[i] * 3
@@ -102,10 +102,70 @@ function refineSphereGeometric(
     cy = ncy
     cz = ncz
     r = rNew
-    if (move < 1e-10 * Math.max(1, r)) break
+    if (move < 1e-10 * Math.max(1, r)) return { cx, cy, cz, r }
   }
   if (!Number.isFinite(cx) || !Number.isFinite(r)) return init
-  return { cx, cy, cz, r }
+  return refineSphereJoint(positions, idx, { cx, cy, cz, r })
+}
+
+/** Refine the centre and radius together. On shallow caps the two are
+ *  strongly correlated, so alternating their updates can stall far from
+ *  the least-squares solution. Accept only steps that reduce radial error. */
+function refineSphereJoint(
+  positions: Float32Array,
+  idx: ArrayLike<number>,
+  init: Sphere,
+): Sphere {
+  function squaredError(s: Sphere): number {
+    let error = 0
+    for (let i = 0; i < idx.length; i++) {
+      const j = idx[i] * 3
+      const dx = positions[j] - s.cx, dy = positions[j + 1] - s.cy, dz = positions[j + 2] - s.cz
+      const residual = Math.sqrt(dx * dx + dy * dy + dz * dz) - s.r
+      error += residual * residual
+    }
+    return error
+  }
+
+  let sphere = init
+  let error = squaredError(sphere)
+  const row = new Float64Array([0, 0, 0, 1])
+  for (let iteration = 0; iteration < 60; iteration++) {
+    const matrix = new Float64Array(16), rhs = new Float64Array(4)
+    for (let i = 0; i < idx.length; i++) {
+      const j = idx[i] * 3
+      const dx = positions[j] - sphere.cx, dy = positions[j + 1] - sphere.cy, dz = positions[j + 2] - sphere.cz
+      const distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
+      if (distance === 0) continue
+      row[0] = dx / distance
+      row[1] = dy / distance
+      row[2] = dz / distance
+      const residual = distance - sphere.r
+      for (let a = 0; a < 4; a++) {
+        rhs[a] += row[a] * residual
+        for (let b = a; b < 4; b++) matrix[a * 4 + b] += row[a] * row[b]
+      }
+    }
+    for (let a = 1; a < 4; a++) {
+      for (let b = 0; b < a; b++) matrix[a * 4 + b] = matrix[b * 4 + a]
+    }
+    const step = solveLinear(4, matrix, rhs)
+    if (!step || Math.hypot(...step) <= 1e-10 * Math.max(1, sphere.r)) break
+    const previous = sphere
+    for (let scale = 1; scale >= 1 / 1024; scale *= 0.5) {
+      const next = { cx: sphere.cx + scale * step[0], cy: sphere.cy + scale * step[1],
+        cz: sphere.cz + scale * step[2], r: sphere.r + scale * step[3] }
+      if (!(next.r > 0)) continue
+      const nextError = squaredError(next)
+      if (nextError < error) {
+        sphere = next
+        error = nextError
+        break
+      }
+    }
+    if (sphere === previous) break
+  }
+  return sphere
 }
 
 /** The centre of the sphere of radius `r` that fits best — Gauss–Newton on
@@ -178,8 +238,10 @@ export function fitSphereClipped(
   held?: number,
 ): ClippedFit | null {
   const freeFit = (used: ArrayLike<number>) => {
-    const alg = fitSphereAlgebraic(positions, used)
-    return alg && refineSphereGeometric(positions, used, alg)
+    if (used.length < 4) return null
+    const center = centroidOf(positions, used)
+    const alg = fitSphereAlgebraic(positions, used, center)
+    return alg && refineSphereGeometric(positions, used, alg, center)
   }
   const r = clippedRefit<Sphere>(
     positions,

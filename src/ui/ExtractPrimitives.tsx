@@ -51,6 +51,8 @@ export const SELECTION_TOOLS: Tool[] = [
   { id: 'through', icon: 'through', title: 'Select through' },
 ]
 
+const extractionTools: Tool[] = [{ id: 'segments', icon: 'segments', title: 'Segments' }, ...SELECTION_TOOLS.slice(1), SELECTION_TOOLS[0]]
+
 /** What QUICKSURFACE 8.0.128 shows over each type button (read live, 2026-11-09); "Line" is its reference line. */
 const fitTip = (t: { kind: ElementKind; label: string }): string => `Fit ${t.kind === 'line' ? 'reference line' : t.label.toLowerCase()} through the selected triangles`
 
@@ -88,8 +90,8 @@ export function ExtractSelection({ count, onHide, onIsolate, onShowAll, onClear 
   }
   const none = count === 0
   return <>
-      <div className="qs-iconrow" role="toolbar" aria-label="Selection tools">
-        {SELECTION_TOOLS.map((t) => (
+      <div className="qs-iconrow qs-extract-tools" role="toolbar" aria-label="Selection tools">
+        {extractionTools.map((t) => (
           <button key={String(t.id)} className={toolOn(t) ? 'on' : undefined} aria-pressed={toolOn(t)}
             data-test={`extract-tool-${t.id ?? 'navigate'}`} disabled={t.id === 'through' && !canSelectThrough}
             title={t.id === 'through' ? throughTitle : t.title} aria-label={t.title} onClick={() => pick(t)}>
@@ -98,13 +100,16 @@ export function ExtractSelection({ count, onHide, onIsolate, onShowAll, onClear 
         ))}
       </div>
       <div className="qs-degrees">
+        {m.gesture === 'segments' ? <input type="range" min={0} max={100} step={1}
+          aria-label="Segment sensitivity" data-test="extract-segment-slider" value={m.segmentSensitivity}
+          onChange={e => m.setSegmentSensitivity(Number(e.target.value))} /> : <>
         <input type="range" min={WAND_MIN_DEG} max={WAND_MAX_DEG} step={0.01} value={m.wandDegrees} disabled={m.wandConnected} aria-label="Sensitivity in degrees"
           data-test="extract-degrees-slider" onChange={(e) => m.setWandDegrees(Number(e.target.value))} />
         <WandDegreesField />
-        <span>degrees</span>
+        <span>degrees</span></>}
       </div>
       <label className="checkrow">
-        <input type="checkbox" checked={m.wandConnected} data-test="extract-connected" onChange={(e) => m.setWandConnected(e.target.checked)} />
+        <input type="checkbox" checked={m.wandConnected} disabled={m.gesture === 'segments'} data-test="extract-connected" onChange={(e) => m.setWandConnected(e.target.checked)} />
         <span>Select all connected triangles</span>
       </label>
       <div className="qs-iconrow" role="toolbar" aria-label="Selection options">

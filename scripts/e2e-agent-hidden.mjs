@@ -59,7 +59,7 @@ try {
       times.push({ tool, ms: Date.now() - at, error: r.error ? r.text.slice(0, 120) : null })
       return r
     }
-    await timed('scan_query', { near: { at: { point: toward(0.05) }, radius: 5 }, limit: 500 })
+    await timed('scan_query', { near: { at: toward(0.05), radius: 5 }, limit: 500 })
     const fit = await timed('element_fit', { kind: 'sphere', at: { point: toward(0.05) } })
     await timed('view_set', { view: 'iso', fit: true })
     await timed('view_render', {})

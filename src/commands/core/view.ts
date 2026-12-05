@@ -7,6 +7,7 @@
 // for the session to settle and the viewport to draw it first — what a
 // workspace puts on the stage follows its stores a frame or two behind.
 
+import { canvasPng } from '../../core/canvasPng'
 import { exportStem } from '../../app/exports'
 import { round4, roundTo } from '../../core/round'
 import { canCutAlong, isWorldAxis, tiltOf, worldPlaneName, type SectionRef } from '../../core/section/frame'
@@ -373,7 +374,7 @@ async function sheetOfViews(scene: SceneManager, views: readonly StandardView[],
     ctx.textBaseline = 'middle'
     ctx.fillText(views[i], x + 12, y + 17)
   }
-  const blob = await canvas.convertToBlob({ type: 'image/png' })
+  const blob = await canvasPng(canvas)
   const bytes = new Uint8Array(await blob.arrayBuffer())
   const stem = exportStem('scanruler')
   return { file: { name: `${stem}-views.png`, mimeType: 'image/png', bytes }, width: canvas.width, height: canvas.height, views: [...views], ...(show ? { shown: shownNow(scene) } : {}) }

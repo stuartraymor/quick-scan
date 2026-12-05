@@ -42,6 +42,9 @@ interface MarkState {
    *  drill is called out. Sized to the part when one is loaded: a brush is only
    *  usable if it is small against what it marks. */
   diameter: number
+  /** Extract Primitives sizes its freehand footprint in physical screen pixels. */
+  extractBrushPixels: number
+  setExtractBrushPixels: (diameter: number) => void
   /** Vertices marked right now. The marking itself lives in the scene — this is
    *  the one number the panels need from it. */
   count: number
@@ -51,6 +54,8 @@ interface MarkState {
    *  split-screen picker's while it is open — watches this and does it. */
   inverts: number
   /** Magic Wand sensitivity in degrees (the manual's "degrees slider"). */
+  segmentSensitivity: number
+  setSegmentSensitivity: (value: number) => void
   wandDegrees: number
   /** "Select all connected triangles": the wand takes the whole connected piece. */
   wandConnected: boolean
@@ -87,12 +92,19 @@ export const useMark = create<MarkState>((set) => ({
   erase: false,
   backfaces: false,
   diameter: 2,
+  // Effective diameter of the reference brush on a dense grid at 96 and 192 DPI.
+  extractBrushPixels: 19.4,
+  setExtractBrushPixels: (diameter) => {
+    if (Number.isFinite(diameter)) set({ extractBrushPixels: Math.max(1, diameter) })
+  },
   count: 0,
   inverts: 0,
   // QUICKSURFACE 8.0.128 opens both Extract primitives and Edit Scan on 10°,
   // the slider at its end (2026-11-11, twice: a session of its own and one
   // started fresh after a crash; it keeps no tool settings between runs — the
   // 1° recorded on 2026-11-03 was a value set in that session).
+  segmentSensitivity: 25,
+  setSegmentSensitivity: value => { if (Number.isFinite(value)) set({ segmentSensitivity: Math.max(0, Math.min(100, value)) }) },
   wandDegrees: 10,
   wandConnected: false,
   quickTools: true,

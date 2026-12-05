@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { principalFrame } from '../deviation/prealign'
 import type { Vec3 } from '../types'
+
+const target = 20_000
 
 interface Cell {
   lo: Vec3
@@ -15,7 +18,6 @@ function middle(lo: Vec3, hi: Vec3): Vec3 {
 /** One measured vertex nearest each occupied cell center, at the first
  *  complete octree level containing at least 20,000 occupied cells. */
 export function extractFitSample(positions: Float32Array, selection: Uint32Array): Uint32Array {
-  const target = 20_000
   if (selection.length <= target) return selection
   const lo: Vec3 = [Infinity, Infinity, Infinity], hi: Vec3 = [-Infinity, -Infinity, -Infinity]
   for (const id of selection) {
@@ -64,4 +66,26 @@ export function extractFitSample(positions: Float32Array, selection: Uint32Array
     }
     return best
   })
+}
+
+/** Bin in the marking's principal frame so rotating the scan rotates the
+ * sampling grid with it. Repeated principal moments leave the bin orientation
+ * undetermined, in which case every marked vertex contributes. */
+export function intrinsicExtractSample(positions: Float32Array, selection: Uint32Array): Uint32Array {
+  if (selection.length <= target) return selection
+  const local = new Float32Array(3 * selection.length)
+  for (let i = 0; i < selection.length; i++) {
+    const j = selection[i] * 3
+    local[3 * i] = positions[j]
+    local[3 * i + 1] = positions[j + 1]
+    local[3 * i + 2] = positions[j + 2]
+  }
+  const { centroid, axes, spread } = principalFrame(local)
+  if (Math.min(spread[0] - spread[1], spread[1] - spread[2]) <= spread[0] * 1e-5) return selection
+  for (let i = 0; i < local.length; i += 3) {
+    const x = local[i] - centroid[0], y = local[i + 1] - centroid[1], z = local[i + 2] - centroid[2]
+    for (let k = 0; k < 3; k++) local[i + k] = axes[k][0] * x + axes[k][1] * y + axes[k][2] * z
+  }
+  const ids = Uint32Array.from({ length: selection.length }, (_, i) => i)
+  return extractFitSample(local, ids).map(i => selection[i])
 }

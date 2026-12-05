@@ -28,6 +28,32 @@ export interface TriangleGraph {
   vertexSpan: number
 }
 
+/** Move a triangle selection's boundary across one shared edge. Read the
+ *  original mask throughout so a new face cannot add a second ring. */
+export function resizeFaceSelection(graph: TriangleGraph, mask: Uint8Array, direction: 1 | -1) {
+  const result = mask.slice()
+  const vertices = new Set<number>()
+  const boundaryValue = direction > 0 ? 1 : 0
+  for (let face = 0; face < graph.count; face++) {
+    const start = 3 * face
+    if (mask[face] !== boundaryValue) {
+      for (let edge = 0; edge < 3; edge++) {
+        const neighbor = graph.next[start + edge]
+        if (neighbor >= 0 && mask[neighbor] === boundaryValue) {
+          result[face] = boundaryValue
+          break
+        }
+      }
+    }
+    if (result[face]) {
+      vertices.add(graph.corners[start])
+      vertices.add(graph.corners[start + 1])
+      vertices.add(graph.corners[start + 2])
+    }
+  }
+  return { mask: result, vertices: Uint32Array.from(vertices) }
+}
+
 /** Build the graph. `own` maps a render vertex to the vertex it was cut from,
  *  as in core/geometry/crease, so split corners still join their neighbours. */
 export function buildTriangleGraph(

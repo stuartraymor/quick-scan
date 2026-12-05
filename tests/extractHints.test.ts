@@ -4,9 +4,11 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { ctrlWheelStep, EXTRACT_HINT_LINES } from '../src/ui/ExtractHints'
 import { brushRange, useMark, WAND_MAX_DEG } from '../src/state/markStore'
+import { useShell } from '../src/state/shellStore'
 import { useStore } from '../src/state/store'
 
 beforeEach(() => {
+  useShell.setState({ extractOpen: false })
   useStore.setState({ modelSize: 100 })
   useMark.setState({ gesture: 'wand', wandDegrees: 1, wandConnected: false, diameter: 8 })
 })
@@ -21,6 +23,16 @@ describe('Ctrl + wheel while extracting', () => {
     useMark.setState({ wandDegrees: WAND_MAX_DEG })
     ctrlWheelStep(-100)
     expect(useMark.getState().wandDegrees).toBe(WAND_MAX_DEG)
+  })
+
+  it('sizes the extraction brush in screen pixels while the panel is open', () => {
+    useShell.setState({ extractOpen: true })
+    useMark.setState({ gesture: 'brush', extractBrushPixels: 19.4 })
+    ctrlWheelStep(-100)
+    expect(useMark.getState().extractBrushPixels).toBeCloseTo(21.34)
+    expect(useMark.getState().diameter).toBe(8)
+    ctrlWheelStep(100)
+    expect(useMark.getState().extractBrushPixels).toBeCloseTo(19.4)
   })
 
   it('sizes the brush with any other tool, within the part-sized range', () => {

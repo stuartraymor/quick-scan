@@ -171,6 +171,8 @@
 .extract-icon { display: block; flex-shrink: 0; }
 /* Extraction controls have fixed cells: glyphs cannot squeeze or touch. */
 .tool-inspector .qs-dialog .qs-iconrow { display: grid; grid-template-columns: repeat(8, 26px); gap: 1px; }
+.tool-inspector .qs-dialog .qs-extract-tools { grid-template-columns: repeat(9, minmax(20px, 26px)); }
+.tool-inspector .qs-dialog .qs-extract-tools button { width: 100%; }
 .tool-inspector .qs-dialog .qs-iconrow button { box-sizing: border-box; display: grid; place-items: center; flex: none; }
 .tool-inspector .qs-dialog .qs-typerow { gap: 4px; }
 .tool-inspector .qs-dialog .qs-typerow button:not(.qs-clear) { flex: 0 0 35px; box-sizing: border-box; }

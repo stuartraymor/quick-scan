@@ -6,6 +6,7 @@
  * viewport (SceneManager) and the split picker's halves (PickScene) each
  * compose one of these and hang their own content off its scene.
  */
+import { canvasPng } from '../core/canvasPng'
 import * as THREE from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js'
@@ -179,6 +180,10 @@ export class OrthoViewport {
    *  connected — see dispose. */
   private controlsRoot: Node
   private rafId = 0
+  private idleTimer = 0
+  private running = false
+  private activeUntil = 0
+  private readonly wakeEvents = ['pointerdown', 'pointermove', 'wheel', 'keydown'] as const
   private pointerDown: { x: number; y: number } | null = null
   /** Fingers down on the canvas, and whether this touch has been more than one
    *  of them at any point. A tap picks, but the moment a second finger lands
@@ -186,10 +191,9 @@ export class OrthoViewport {
    *  and end within the drag threshold must not also fit a sphere. */
   private touchIds = new Set<number>()
   private multiTouch = false
-  /** Render-on-demand: the rAF loop keeps ticking (the early-out is nearly
-   *  free) but the scene is only drawn on frames something marked. A missed
-   *  mark shows as a stale image, so every path that could change what is on
-   *  screen calls invalidate — an extra repaint costs nothing. */
+  /** A dirty viewport wakes on the next display frame. While idle we
+   * occasionally check the owner's tick hooks for linked camera or store
+   * changes that came from another viewport. */
   private needsRender = true
   /** A turn of the camera under way — see animateLook. `from` is how far
    *  along the eased way the pose q0, t0, zoom0 was taken: 0 for a turn
@@ -207,8 +211,30 @@ export class OrthoViewport {
     dist: number
   } | null = null
 
+  private requestTick = (): void => {
+    if (this.running && !this.rafId) this.rafId = requestAnimationFrame(this.animate)
+  }
+
+  private wake = (): void => {
+    this.activeUntil = performance.now() + 120
+    if (this.idleTimer) {
+      window.clearTimeout(this.idleTimer)
+      this.idleTimer = 0
+    }
+    this.requestTick()
+  }
+
+  private animate = (): void => {
+    this.frame()
+    this.rafId = 0
+    if (!this.running) return
+    if (this.flight || spaceMouseAttached() || performance.now() < this.activeUntil) this.requestTick()
+    else this.idleTimer = window.setTimeout(this.requestTick, 150)
+  }
+
   invalidate = (): void => {
     this.needsRender = true
+    this.wake()
   }
 
   constructor(private container: HTMLDivElement, private opts: OrthoViewportOptions) {
@@ -320,14 +346,13 @@ export class OrthoViewport {
       this.flight = null
     })
 
-    const animate = (): void => {
-      this.rafId = requestAnimationFrame(animate)
-      this.frame()
+    // Other viewports can drive a linked camera. Wake them for the same
+    // document input, including a drag that leaves the initiating canvas.
+    for (const event of this.wakeEvents) {
+      this.container.ownerDocument.addEventListener(event, this.wake, { capture: true, passive: true })
     }
-    // Scheduled, not run inline: the owner composing this viewport is still
-    // mid-constructor here, and its tick hooks reach for modules it has not
-    // built yet. The first frame is one rAF away either way.
-    this.rafId = requestAnimationFrame(animate)
+    this.running = true
+    this.wake()
   }
 
   /** One frame drawn now, out of the browser's turn — while the tab is
@@ -918,9 +943,7 @@ export class OrthoViewport {
     this.opts.onBeforeRender?.()
     this.drawScene()
     this.opts.onAfterRender?.(width, height)
-    const blob = new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('The view could not be encoded as a PNG.'))), 'image/png'),
-    )
+    const blob = canvasPng(canvas)
     this.keyLight.intensity = key
     this.ambientLight.intensity = fill
     this.renderer.setPixelRatio(ratio)
@@ -938,6 +961,9 @@ export class OrthoViewport {
   }
 
   dispose(): void {
+    this.running = false
+    window.clearTimeout(this.idleTimer)
+    for (const event of this.wakeEvents) this.container.ownerDocument.removeEventListener(event, this.wake, true)
     cancelAnimationFrame(this.rafId)
     releaseSpaceMouse(this)
     this.resizeObserver.disconnect()

@@ -12,6 +12,7 @@
 // The model (sectionPictureModel) is plain numbers, tested without a
 // browser; the drawing needs OffscreenCanvas.
 
+import { canvasPng } from '../core/canvasPng'
 import type { Vec2 } from '../core/flat/types'
 import type { SectionOutline, SectionPiece } from '../commands/sectionLayers'
 import { pictureFrame, pictureGridStep, type PictureFrame } from './flatPicture'
@@ -453,7 +454,7 @@ export async function sectionPicturePng(input: SectionPictureInput, title: strin
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('This browser gave no canvas to draw the section on.')
   drawSectionPicture(ctx, input, model, title)
-  const blob = await canvas.convertToBlob({ type: 'image/png' })
+  const blob = await canvasPng(canvas)
   return { bytes: new Uint8Array(await blob.arrayBuffer()), model }
 }
 
@@ -487,6 +488,6 @@ export async function sectionSheetsPng(
     ctx.lineWidth = 1
     ctx.strokeRect(x + 0.5, y + 0.5, tw - 1, th - 1)
   })
-  const blob = await canvas.convertToBlob({ type: 'image/png' })
+  const blob = await canvasPng(canvas)
   return { bytes: new Uint8Array(await blob.arrayBuffer()), models, width: canvas.width, height: canvas.height }
 }

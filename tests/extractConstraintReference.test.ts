@@ -22,6 +22,32 @@ function fixture(file: string) {
 }
 
 const settings = { method: 'gaussian', sigma: 0, extractPrimitive: true } as const
+
+it('extracts a plane from a marked facet and rejects a collinear patch', () => {
+  const mesh = {
+    positions: Float32Array.of(0, 0, 5, 2, 0, 5, 0, 3, 5, 4, 0, 5),
+    normals: Float32Array.from([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
+  }
+  const facet = Uint32Array.of(0, 1, 2)
+  const plane = fitPlaneOnSelection(mesh, facet, settings)
+  expect(plane.normal[2]).toBeCloseTo(1, 12)
+  expect(plane.center[2]).toBeCloseTo(5, 12)
+  expect(plane.sigma).toBe(0)
+  expect(() => fitPlaneOnSelection(mesh, Uint32Array.of(0, 1, 3), settings)).toThrow(/line/)
+  expect(() => fitPlaneOnSelection(mesh, facet, { sigma: 0 })).toThrow(/20/)
+})
+it('boxes an extracted plane along its measured edges', () => {
+  const mesh = {
+    positions: Float32Array.of(0, 0, 2, 4, 4, 2, 3, 5, 2, -1, 1, 2),
+    normals: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1),
+  }
+  const fit = fitPlaneOnSelection(mesh, Uint32Array.of(0, 1, 2, 3), settings)
+  expect(Math.hypot(fit.center[0] - 1.5, fit.center[1] - 2.5, fit.center[2] - 2)).toBeLessThan(1e-12)
+  const spans = [fit.extentU, fit.extentV].sort((a, b) => a - b)
+  expect(spans[0]).toBeCloseTo(Math.SQRT1_2, 12)
+  expect(spans[1]).toBeCloseTo(2 * Math.SQRT2, 12)
+})
+
 const fitters = { cone: fitConeOnSelection, cylinder: fitCylinderOnSelection }
 
 it.each([[0.3,false],[1.8,false],[1.8121,false],[1.8122,true],[2,true],[85,true]] as const)(
@@ -117,18 +143,13 @@ it('measures the bumpy patch as a free plane and held to OXY', () => {
   }
 })
 
-it('keeps the free cylinder height for a horizontal constraint and refits a tilted hold in both directions', () => {
+it('refits both transverse coordinates under a rigid rotation of the cylinder constraint', () => {
   const { mesh, points } = fixture('held-cone.obj')
   const free = fitCylinderOnSelection(mesh, points, settings)
   const plane = fitPlaneOnSelection(mesh, points, settings)
   const refs = [{id: 1, name: 'Plane(1)', fit: plane}]
   const held = constrainFit(free, mesh.positions, points, 'perpendicular-el1', refs)
   if (held?.kind !== 'cylinder') throw Error('Missing held cylinder')
-  // Saved QUICKSURFACE 8.0.128 cylinder perpendicular to Plane(1).
-  expect(Math.hypot(...held.center.map((v, i) => v - [0.420095831,0.199999815,-0.000002660][i]))).toBeLessThan(0.0002)
-  expect(held.radius).toBeCloseTo(7.645055020, 4)
-  expect(held.sigma).toBeCloseTo(2.737042301, 5)
-
   // Rotate the same frustum so the equivalent hold becomes vertical.
   const rotated = new Float32Array(mesh.positions)
   for (let j = 0; j < rotated.length; j += 3) {
@@ -138,6 +159,10 @@ it('keeps the free cylinder height for a horizontal constraint and refits a tilt
   const upright = constrainFit(free, rotated, points, 'perpendicular-oxy')
   if (upright?.kind !== 'cylinder') throw Error('Missing rotated cylinder')
   expect(Math.hypot(...upright.center.map((v, i) => v - [0.404642029,-0.870321485,0.199999809][i]))).toBeLessThan(0.0002)
+  const turnedCenter = [held.center[0], -held.center[2], held.center[1]]
+  expect(Math.hypot(...upright.center.map((v, i) => v - turnedCenter[i]))).toBeLessThan(1e-5)
+  expect(held.radius).toBeCloseTo(upright.radius, 6)
+  expect(held.sigma).toBeCloseTo(upright.sigma, 6)
   expect(upright.radius).toBeCloseTo(7.712033741, 4)
   expect(upright.sigma).toBeCloseTo(2.686890452, 5)
 })

@@ -9,8 +9,9 @@ import type { AxialWindow, Cone, ConeFit, FitBase, FitSettings, MeshGraph } from
 import { coneAxisFromNormals, coneResidual, fitConeClipped, fitConeOnAxis, ransacCone } from './cone'
 import { FitError } from './errors'
 import { axisAgrees, axisOff, guidedEstimate, guidedSeeds, guideRefusal, hasGuide, judgeRound, type FitGuide, type GuideSeen } from './guide'
+import { principalFrame } from '../deviation/prealign'
 import { axialExtents } from './extents'
-import { extractFitSample } from './extractSample'
+import { intrinsicExtractSample } from './extractSample'
 import { extractConeSeeds } from './extractConeSeeds'
 import { fitExtractConeDirections } from './extractConeSearch'
 import { growConeRegion, seededFit } from './regionGrow'
@@ -150,7 +151,7 @@ export function fitConeOnSelection(
   requireSelection(selection, 'conical surface')
 
   if (settings.extractPrimitive && settings.sigma === 0) {
-    const sample = extractFitSample(g.positions, selection)
+    const sample = intrinsicExtractSample(g.positions, selection)
     const center: [number, number, number] = [0, 0, 0]
     const points = new Float32Array(sample.length * 3)
     for (let i = 0; i < sample.length; i++) {
@@ -167,17 +168,34 @@ export function fitConeOnSelection(
     const cone = fitExtractConeDirections(points, center, extractConeSeeds(points, center))
     const report = cone && coneReport(g.positions, sample, cone)
     if (cone && report) {
+      const cos = Math.cos(cone.phi)
       let sum = 0, min = Infinity, max = -Infinity
-      const cos = Math.cos(cone.phi), slope = Math.tan(cone.phi)
       for (let i = 0; i < points.length; i += 3) {
-        const x = points[i] - cone.px, y = points[i + 1] - cone.py, z = points[i + 2] - cone.pz
-        const t = x * cone.ax + y * cone.ay + z * cone.az
-        const radial = Math.hypot(x - t * cone.ax, y - t * cone.ay, z - t * cone.az) - cone.r - t * slope
-        sum += radial * radial
-        min = Math.min(min, radial * cos)
-        max = Math.max(max, radial * cos)
+        const residual = coneResidual(cone, points[i], points[i + 1], points[i + 2])
+        sum += residual * residual
+        min = Math.min(min, residual)
+        max = Math.max(max, residual)
       }
-      const measured = coneOutput(report, { cone, used: sample, sigma: Math.sqrt(sum / sample.length), min, max, span: max - min }, selection)
+      const rms = Math.sqrt(sum / sample.length)
+      let measured = coneOutput(report, { cone, used: sample, sigma: rms / cos, min, max, span: max - min }, selection)
+      // When the observed arc bows less than the residual scatter, radial
+      // fitting alone poorly locates the axis. Try the marking's three principal
+      // directions as starting axes for orthogonal-distance refinement.
+      const sag = report.radius * (1 - Math.cos(report.coverage * Math.PI / 360))
+      if (sample !== selection || (report.coverage < 180 && sag < rms)) {
+        let bestRms = rms
+        for (const axis of principalFrame(points).axes) {
+          const seed = fitConeOnAxis(g.positions, sample, axis)
+          const refined = seed && fitConeClipped(g.positions, sample, seed, 0)
+          if (!refined || refined.sigma >= bestRms) continue
+          const extent = coneReport(g.positions, sample, refined.cone)
+          if (!extent) continue
+          bestRms = refined.sigma
+          measured = coneOutput(extent, {
+            ...refined, sigma: bestRms / Math.cos(refined.cone.phi),
+          }, selection)
+        }
+      }
       return sample === selection ? measured : { ...measured, used: sample }
     }
   }

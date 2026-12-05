@@ -16,7 +16,7 @@ import { fitPlaneClipped, ransacPlane } from './plane'
 import { growPlaneRegion, seededFit } from './regionGrow'
 import { guidePatch, type FitGuide } from './guide'
 import type { AxialWindow } from '../types'
-import { requireSelection } from './selection'
+import { MIN_SELECTED, requireSelection } from './selection'
 
 /** The single-plane alignment uses the projected patch bounds in a
  *  reproducible plane frame. Keep the actual plane and its display extents
@@ -60,6 +60,7 @@ export function patchExtents(
   positions: Float32Array,
   region: ArrayLike<number>,
   p: Plane,
+  frame: 'minimum-area' | 'marking' = 'minimum-area',
 ): { center: Vec3; basisU: Vec3; basisV: Vec3; extentU: number; extentV: number; datum: PlaneFit['datum'] } | null {
   const n = region.length
   let mx = 0, my = 0, mz = 0
@@ -73,27 +74,39 @@ export function patchExtents(
   my /= n
   mz /= n
 
-  const [u0, v0] = orthoBasis([p.nx, p.ny, p.nz])
-  if(n<3)return null
-  const uv=new Float64Array(n*2)
-  for(let i=0;i<n;i++){
-    const j=region[i]*3,x=positions[j]-mx,y=positions[j+1]-my,z=positions[j+2]-mz
-    uv[2*i]=x*u0[0]+y*u0[1]+z*u0[2]
-    uv[2*i+1]=x*v0[0]+y*v0[1]+z*v0[2]
+  if (n < 3) return null
+  let [u0, v0] = orthoBasis([p.nx, p.ny, p.nz])
+  if (frame === 'marking') {
+    // A measured direction in the plane breaks equal-area ties without
+    // introducing a world-axis preference when the part turns.
+    const normal: Vec3 = [p.nx, p.ny, p.nz]
+    let longest = 0
+    for (let i = 0; i < n; i++) {
+      const j = region[i] * 3
+      const x = positions[j] - mx, y = positions[j + 1] - my, z = positions[j + 2] - mz
+      const h = x * p.nx + y * p.ny + z * p.nz
+      const u: Vec3 = [x - h * p.nx, y - h * p.ny, z - h * p.nz]
+      const length = dot(u, u)
+      if (length <= longest * (1 + 1e-5)) continue
+      longest = length
+      u0 = normalize(u) ?? u0
+    }
+    v0 = cross(normal, u0)
   }
-  const bestAngle=boxAngle(uv)
-  const ca = Math.cos(bestAngle)
-  const sn = Math.sin(bestAngle)
-  const basisU: Vec3 = [
-    u0[0] * ca + v0[0] * sn,
-    u0[1] * ca + v0[1] * sn,
-    u0[2] * ca + v0[2] * sn,
-  ]
-  const basisV: Vec3 = [
-    -u0[0] * sn + v0[0] * ca,
-    -u0[1] * sn + v0[1] * ca,
-    -u0[2] * sn + v0[2] * ca,
-  ]
+  let basisU = u0, basisV = v0
+  {
+    const uv = new Float64Array(n * 2)
+    for (let i = 0; i < n; i++) {
+      const j = region[i] * 3
+      const x = positions[j] - mx, y = positions[j + 1] - my, z = positions[j + 2] - mz
+      uv[2 * i] = x * u0[0] + y * u0[1] + z * u0[2]
+      uv[2 * i + 1] = x * v0[0] + y * v0[1] + z * v0[2]
+    }
+    const angle = boxAngle(uv)
+    const ca = Math.cos(angle), sn = Math.sin(angle)
+    basisU = [u0[0] * ca + v0[0] * sn, u0[1] * ca + v0[1] * sn, u0[2] * ca + v0[2] * sn]
+    basisV = [v0[0] * ca - u0[0] * sn, v0[1] * ca - u0[1] * sn, v0[2] * ca - u0[2] * sn]
+  }
 
   let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity
   for (let i = 0; i < n; i++) {
@@ -225,7 +238,9 @@ export function fitPlaneOnSelection(
   selection: Uint32Array,
   settings: Pick<FitSettings, 'sigma'> & Partial<FitSettings>,
 ): PlaneFit & { region: Uint32Array; used?: Uint32Array } {
-  requireSelection(selection, 'surface')
+  // Extract Primitives can use a single marked facet. TLS checks that the
+  // selected positions span an area before assigning a normal.
+  requireSelection(selection, 'surface', settings.extractPrimitive ? 3 : MIN_SELECTED)
   const fin = fitPlaneClipped(g.positions, selection, settings.sigma)
   if (!fin) {
     throw new FitError(
@@ -233,7 +248,7 @@ export function fitPlaneOnSelection(
     )
   }
   const plane = orientToSurface(fin.plane, g.normals, selection)
-  const ext = patchExtents(g.positions, selection, plane)
+  const ext = patchExtents(g.positions, selection, plane, settings.extractPrimitive ? 'marking' : 'minimum-area')
   if (!ext) {
     throw new FitError("Couldn't measure the extent of the marked surface — try marking a wider patch.")
   }

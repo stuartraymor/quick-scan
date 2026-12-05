@@ -14,6 +14,7 @@
 // image pixels — and everything over it in the same document units the
 // store's readings are in.
 
+import { canvasPng } from '../core/canvasPng'
 import { gridSpacing } from '../core/flat/datum'
 import { DRAWING_EDGE_COLOR, DRAWING_NOTE_COLOR, labelSpot } from '../core/flat/drawing'
 import type { EdgeChains } from '../core/flat/edges'
@@ -346,7 +347,7 @@ export async function sheetPicturePng(input: SheetPictureInput): Promise<Uint8Ar
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('This browser gave no canvas to draw the sheet on.')
   drawSheetPicture(ctx, input)
-  const blob = await canvas.convertToBlob({ type: 'image/png' })
+  const blob = await canvasPng(canvas)
   return new Uint8Array(await blob.arrayBuffer())
 }
 
