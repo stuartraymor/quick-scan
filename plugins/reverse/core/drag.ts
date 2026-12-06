@@ -64,7 +64,7 @@ export function circleThrough(e: SketchCircle, p: Vec2): SketchCircle {
 }
 
 export function sketchGrips(e: SketchEntity, selected = false): { at: AnchorAt | 'body'; point: Vec2 }[] {
-  if (e.kind === 'line') return [{at:'a',point:e.a},{at:'b',point:e.b},{at:'body',point:anchorPoint(e,'center')}]
+  if (e.kind === 'line') return [{at:'a',point:e.a},{at:'b',point:e.b},{at:'center',point:anchorPoint(e,'center')}]
   if (e.kind === 'arc') return (['a','b','p0','center'] as const).map(at=>({at,point:anchorPoint(e,at)}))
   if (e.kind === 'circle' && selected) return [{ at: 'center', point: e.c }, ...quadrantsOf(e)]
   return anchorsOf(e).map(at=>({at,point:anchorPoint(e,at)}))

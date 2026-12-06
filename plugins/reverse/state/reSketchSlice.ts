@@ -52,6 +52,8 @@ type StoreGet = StoreApi<ReState>['getState']
  *  the hand's move carries them all. */
 let sketchDrag: {
   entity: number; at: AnchorAt | 'body'; start: Vec2; origin: SketchEntity; last: Vec2
+  /** An unselected line carries by its body until its midpoint acquires a target. */
+  midpointBody?: boolean
   snapped: SnapHold | null; pull: Pull[]; begun: boolean; rigid: SketchEntity[] | null; radius: number
   guideSnap: 'original' | 'carrier' | 'intersection' | null; handleSnap: 'point' | 'curve' | null
   grips: Map<number, AnchorAt>; moving: Set<number>; raw: boolean; crossings: Vec2[]; before?: SketchDraft; held?: Set<number>; refused?: string | null
@@ -1054,6 +1056,7 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
     // An arc taken anywhere along it bends through the hand, its ends where
     // they are, as by its middle grip (SOLIDWORKS, observed 2026-12-01).
     const handle: { entity: number; at: AnchorAt | 'body' } = e.kind === 'arc' && found.at === 'body' ? { entity: e.id, at: 'p0' } : found
+    const midpointBody = e.kind === 'line' && handle.at === 'center' && !d.selection.includes(e.id)
     // A circle taken by its rim — a quadrant grip or anywhere along it —
     // keeps its centre while the rim follows the hand. With its radius
     // driven, nothing gives: SOLIDWORKS leaves it where it is, no message.
@@ -1068,13 +1071,13 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
     // (QUICKSURFACE 8.0.128, observed 2026-12-01 on a lone line, an open V
     // and a triangle): the press only selects it. A line joined to that
     // point through another piece's end still turns about it.
-    if (e.kind === 'line' && handle.at === 'body' && ownsFixedPoint(d.sketch, e.id)) return false
+    if (e.kind === 'line' && (handle.at === 'body' || midpointBody) && ownsFixedPoint(d.sketch, e.id)) return false
     // Nothing changes yet: a press let go where it landed is a click, and
     // the click is what selects — a selection made here would be the one
     // that click then takes off again.
-    const rigid = rim ? null : rigidCluster(d.sketch, handle)
+    const rigid = rim ? null : rigidCluster(d.sketch, midpointBody ? { entity: e.id, at: 'body' } : handle)
     const start = new Map(d.sketch.entities.map((x) => [x.id, moving.has(x.id) ? detached(x) : x]))
-    sketchDrag = { grips, moving, rim, start: spot, startPieces: start, entity: handle.entity, at: handle.at, origin: detached(e), last: spot, snapped: null, pull: [], begun: false, radius, guideSnap: null, handleSnap: null, raw: false, crossings: e.kind === 'line' ? lineDragCrossings(e, d.sketch) : [], rigid: rigid ? (JSON.parse(JSON.stringify(rigid.map((id) => entityOf(d.sketch, id)!))) as SketchEntity[]) : null }
+    sketchDrag = { grips, moving, rim, midpointBody: midpointBody && grips.size === 1, start: spot, startPieces: start, entity: handle.entity, at: handle.at, origin: detached(e), last: spot, snapped: null, pull: [], begun: false, radius, guideSnap: null, handleSnap: null, raw: false, crossings: e.kind === 'line' ? lineDragCrossings(e, d.sketch) : [], rigid: rigid ? (JSON.parse(JSON.stringify(rigid.map((id) => entityOf(d.sketch, id)!))) as SketchEntity[]) : null }
     return true
   },
 
@@ -1129,6 +1132,9 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
       drag.raw = Boolean(snapCtx.off)
       drag.guideSnap = null
       drag.align = null
+      const excluded = drag.rigid ? new Set(drag.rigid.map(piece => piece.id)) : drag.moving
+      const midpointSnap = drag.midpointBody ? snapSketchPoint(sketch, spot, radius, snapCtx, excluded) : null
+      if (midpointSnap) drag.at = snapHold(midpointSnap) ? 'center' : 'body'
       if (drag.rigid) {
         // The whole shape goes with the hand, as it is: by the hand's move
         // for a piece carried, by where the end or centre snaps for a point
@@ -1144,7 +1150,7 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
           drag.snapped = null
           drag.last = [drag.start[0] + delta[0], drag.start[1] + delta[1]]
         } else {
-          const snap = snapSketchPoint(sketch, spot, radius, snapCtx, new Set(drag.rigid.map((x) => x.id)))
+          const snap = midpointSnap ?? snapSketchPoint(sketch, spot, radius, snapCtx, excluded)
           const original = drag.rigid.length === 1 && drag.origin.kind === 'line' && (drag.at === 'a' || drag.at === 'b') ? snapLineDrag(drag.origin, drag.at, spot, radius, snapCtx.off, drag.crossings) : null
           const useOriginal = original?.kind && (snap.kind === null || snap.kind === 'edge' || snap.kind === 'grid' || (original.kind === 'intersection' && snap.kind === 'entity'))
           const point = useOriginal ? original.point : snap.point
@@ -1209,7 +1215,7 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
         // An end or a centre lands on what is near — another end, a slice
         // point, the grid — and the hand's piece is left out of the search,
         // or it would snap to itself.
-        const snap = snapSketchPoint(sketch, spot, radius, snapCtx, drag.moving)
+        const snap = midpointSnap ?? snapSketchPoint(sketch, spot, radius, snapCtx, excluded)
         const original = drag.origin.kind === 'line' && (drag.at === 'a' || drag.at === 'b')
           ? snapLineDrag(drag.origin, drag.at, spot, radius, snapCtx.off, drag.crossings)
           : null
@@ -1382,11 +1388,26 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
         const e = entityOf(d.sketch, drag.entity)
         return Boolean(e && len2(sub2(anchorPoint(e, drag.at), drag.last)) <= drag.radius / 2)
       })()
-      if (reached && drag.at !== 'body' && drag.snapped) holdAt(d.sketch, { entity: drag.entity, at: drag.at }, drag.snapped)
+      let snapped: SketchDraft | null = null
+      if (reached && drag.at !== 'body' && drag.snapped) {
+        const trial = cloneSketch(d.sketch)
+        const hold = drag.snapped
+        holdAt(trial, { entity: drag.entity, at: drag.at }, hold)
+        if (trial.constraints.length > d.sketch.constraints.length) {
+          const target = 'piece' in hold ? hold.piece : 'entity' in hold ? hold.entity : undefined
+          const result = settle({ ...d, sketch: trial }, undefined, drag.pull, false, false, drag.rest, target)
+          if (result.report?.ok && !result.error) {
+            // Test independence at the same geometry, with the target free
+            // again. A relation already implied by a chain adds no freedom restriction.
+            const previous = inspectSketch({ ...trial, constraints: d.sketch.constraints }, { datums: datumTraces(d.frame) })
+            if (result.report.equations - result.report.redundant > previous.equations - previous.redundant) snapped = result
+          }
+        }
+      }
       // Settled once more in full, the hand still on the piece where it let
       // go: the drag's steps were solved briefly, and this is what puts the
       // piece exactly where the hand left it, the constraints holding.
-      const next = settle({ ...d }, undefined, drag.pull, false, false, drag.rest)
+      const next = snapped ?? settle({ ...d }, undefined, drag.pull, false, false, drag.rest)
       const before = drag.before
       // A released drag is atomic. Do not leave a formerly satisfied
       // sketch torn apart when the hand's requested move cannot settle.

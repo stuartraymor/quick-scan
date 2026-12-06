@@ -233,6 +233,8 @@ export interface Pull {
 }
 
 export interface SolveOptions {
+  /** Keep the snap target at its preview position during drop inference. */
+  snapTarget?: number
   /** Restoring a solved snapshot or joining exact carriers must not refit
    * otherwise satisfied geometry. Still solve if any hard equation fails. */
   preserveSatisfied?: boolean
@@ -512,7 +514,7 @@ function solveHeld(sketch: Sketch, options: SolveOptions, inspectOnly = false): 
     }
   }
   for (const e of sketch.entities) {
-    if (e.fixed || (active && !active.has(e.id))) {
+    if (e.fixed || e.id === options.snapTarget || (active && !active.has(e.id))) {
       const s = slots.get(e.id)!
       for (let i = 0; i < s.count; i++) free[s.offset + i] = 0
     }

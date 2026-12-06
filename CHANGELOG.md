@@ -1,3 +1,7 @@
+## Quick Scan 1.4.12
+
+Line midpoints can snap to construction lines, regular lines, endpoints and other midpoints. Select a line to move its middle grip freely. Dropping a grip checks the proposed relation while holding its target in place. Connected geometry continues to follow its existing relations and dimensions.
+
 ## Quick Scan 1.4.10
 
 Grouped project persistence and QSF import code by purpose. Settings and STL import now share their unit-choice controls. Added a developer guide to feature ownership and tests.

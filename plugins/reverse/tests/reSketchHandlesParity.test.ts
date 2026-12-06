@@ -35,8 +35,8 @@ describe('handles drawn all the time', () => {
   })
 
   it('keeps a line’s middle grip for the line in hand only', () => {
-    expect(sketchGripShown('line', 'body', false)).toBe(false)
-    expect(sketchGripShown('line', 'body', true)).toBe(true)
+    expect(sketchGripShown('line', 'center', false)).toBe(false)
+    expect(sketchGripShown('line', 'center', true)).toBe(true)
     expect(sketchGripShown('point', 'center', true)).toBe(false)
   })
 })

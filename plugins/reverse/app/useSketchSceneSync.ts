@@ -254,10 +254,10 @@ export function axisIntentMark(from: Vec2, to: Vec2, s: number, referenceSnapped
 export const sketchPointVisible = (showAll: boolean, selected: boolean, hovered: boolean): boolean => showAll || selected || hovered
 
 /** Whether a grip's square is drawn: every end and centre always, as
- *  QUICKSURFACE draws them; a line's middle (its body grip) only while the
+ *  QUICKSURFACE draws them; a line's midpoint grip only while the
  *  line is selected, hovered or Control Points is on. */
 export const sketchGripShown = (kind: SketchEntity['kind'], at: AnchorAt | 'body', inHand: boolean): boolean =>
-  kind !== 'point' && (at !== 'body' || inHand)
+  kind !== 'point' && (kind !== 'line' || at !== 'center' || inHand)
 
 /** A screen-scaled dotted original carrier. Its dashes extend beyond both
  *  original ends and the current drag position, with a bounded work count. */
