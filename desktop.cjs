@@ -1,7 +1,7 @@
 const { app, BrowserWindow, protocol, net, dialog, ipcMain, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const updater = require('./updater.cjs');
-const { createStartupGuard, createUnloadPrompt, createInstallOnQuit, seedProfile } = require('./desktop-startup.cjs');
+const { createStartupGuard, createUnloadPrompt, createInstallOnQuit, seedProfile, displayUnitsFile } = require('./desktop-startup.cjs');
 const recents = require('./recents.cjs');
 const { openSplash, createReveal } = require('./splash.cjs');
 const agentSetup = require('./agent-setup.cjs');
@@ -17,7 +17,25 @@ if (smoke) app.commandLine.appendSwitch('remote-debugging-port', '9237');
 let win, reveal = null, splash = null;
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => { if (reveal && !reveal.done) { splash?.window()?.focus(); return; } if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  // Explorer passes the project as an argument on both first and subsequent launches.
+  let pendingProject = projectArgument(process.argv.slice(1), process.cwd());
+  let rendererReady = false;
+  function projectArgument(args, cwd) {
+    const file = args.find(arg => !arg.startsWith('-') && path.extname(arg).toLowerCase() === '.scanruler');
+    return file ? path.resolve(cwd, file) : null;
+  }
+  function deliverProject() {
+    if (!pendingProject || !rendererReady || !win || win.isDestroyed()) return;
+    recents.remember(recentFile(), pendingProject);
+    win.webContents.send('files:associatedProject', pendingProject);
+    pendingProject = null;
+  }
+  app.on('second-instance', (_event, args, cwd) => {
+    pendingProject = projectArgument(args.slice(1), cwd) ?? pendingProject;
+    deliverProject();
+    if (reveal && !reveal.done) { splash?.window()?.focus(); return; }
+    if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+  });
   app.whenReady().then(async () => {
     const root = path.join(__dirname, 'dist');
     // Branded loading screen while the main window starts hidden (not in the verification run).
@@ -28,6 +46,13 @@ else {
     const {indexFolder,resolveKey}=require('./example-library.cjs');
     const catalog=require('./src/app/referenceExamples.json');
     const ours=e=>e.senderFrame?.url?.startsWith('scanruler://app/');
+    const displayUnits = displayUnitsFile(app.getPath('userData'), fs, path);
+    ipcMain.on('prefs:readDisplayUnits', event => {
+      event.returnValue = ours(event) ? displayUnits.read() : null;
+    });
+    ipcMain.on('prefs:writeDisplayUnits', (event, units) => {
+      event.returnValue = ours(event) && displayUnits.write(units);
+    });
     let index=null, refresh=null;
     const scan=async()=>{
       const dir=library;
@@ -114,7 +139,14 @@ else {
       },
     });
     const fromMainWindow = event => event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame && event.senderFrame.url.startsWith('scanruler://app/');
-    ipcMain.on('startup:ready', event => { if (fromMainWindow(event)) { startup.ready(); reveal?.ready(); } });
+    win.webContents.on('render-process-gone', () => { rendererReady = false; });
+    ipcMain.on('startup:ready', event => {
+      if (!fromMainWindow(event)) return;
+      startup.ready();
+      reveal?.ready();
+      rendererReady = true;
+      deliverProject();
+    });
     ipcMain.on('startup:error', event => { if (fromMainWindow(event)) startup.fail('boot-error'); });
     win.webContents.on('render-process-gone', () => startup.fail('renderer-gone'));
     win.webContents.on('preload-error', () => startup.fail('preload-failed'));
@@ -274,11 +306,11 @@ function wireFiles() {
   ipcMain.handle('files:recent', event => (ours(event) ? recents.describe(recentFile()) : []));
   ipcMain.handle('files:remember', (event, p) => { if (ours(event)) recents.remember(recentFile(), p); return recents.describe(recentFile()); });
   ipcMain.handle('files:clear', event => { if (ours(event)) recents.clear(recentFile()); return []; });
-  ipcMain.handle('files:open', (event, p) => {
+  ipcMain.handle('files:open', async (event, p) => {
     if (!ours(event)) throw new Error('Refused.');
-    const { name, data } = recents.read(recentFile(), p);
+    const { name, data } = await recents.read(recentFile(), p);
     recents.remember(recentFile(), p);
-    return { name, data: new Uint8Array(data), token: path.extname(p).toLowerCase() === '.scanruler' ? targetToken(p) : undefined };
+    return { name, data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength), token: path.extname(p).toLowerCase() === '.scanruler' ? targetToken(p) : undefined };
   });
 }
 

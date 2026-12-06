@@ -4,7 +4,7 @@ Date: 1 November 2026 · Quick Scan v0.0.8 · Reference: QUICKSURFACE 8 bundled 
 
 > **Updated for v0.0.14:** since this audit, Phase 1 is done (Trim, Delete Faces, Helix placed; Import CAD as bodies; Hide Selected / Isolate / Show Hidden; Snapshot to clipboard; Help tab; mouse-help status line) and Phase 2 has started (Extract primitives dialog with quick tools; Create Sketch live cut outline, Pick, Create & Stay, Stacked sections). Rows below still show the v0.0.8 status — see CHANGELOG.md for what changed.
 
-QUICKSURFACE behaviour is summarised in our own words from the manual; nothing here is verified by running QUICKSURFACE modelling (still activation-locked). Quick Scan status was checked by searching the source (`C:/Users/stuar/Programs/ScanRuler`); items marked *(to verify)* were not confirmed in code.
+This November 2026 audit used the manual for QUICKSURFACE behaviour. Modelling was activation-locked at the time. Quick Scan findings came from the source tree used for that audit. Items marked *(to verify)* still needed confirmation at the time.
 
 **Status key** — **Same**: works the same way, in the same place. **Placed wrong**: the capability exists in Quick Scan but is not where QUICKSURFACE puts it, or is shown disabled. **Partial**: exists but the workflow or options differ. **Missing**: not built.
 

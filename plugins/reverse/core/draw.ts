@@ -373,7 +373,12 @@ export type ArcMode = 'threePoint' | 'center'
 /** A polygon from its centre and a corner (inscribed in its circle), or
  *  from its centre and the middle of a side (circumscribed — the circle's
  *  diameter the width across flats). */
-export type PolygonMode = PolygonFit
+export type PolygonMode = PolygonFit | 'diameter'
+
+export function polygonPicks(first: Vec2, second: Vec2, mode: PolygonMode): { centre: Vec2; at: Vec2; fit: PolygonFit } {
+  if (mode === 'diameter') return { centre: [(first[0] + second[0]) / 2, (first[1] + second[1]) / 2], at: first, fit: 'inscribed' }
+  return { centre: first, at: second, fit: mode }
+}
 
 export interface DrawModes {
   rectangle: RectangleMode

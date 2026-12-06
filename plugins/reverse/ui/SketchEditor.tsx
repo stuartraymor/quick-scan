@@ -72,6 +72,7 @@ const DRAW_MODES: { [K in keyof DrawModes]: (DrawMode & { id: DrawModes[K] })[] 
     { id: 'center', icon: 'arcCenter', label: 'Centre arc', title: 'The centre, the start, then where it ends — the shorter way round; a longer arc is drawn through three points', clicks: ['Click the centre.', 'Click the start — how far it lies is the radius.', 'Click where it ends — it runs the shorter way round.'] },
   ],
   polygon: [
+    { id: 'diameter', icon: 'polygon', label: 'Across diameter', title: 'Place the polygon across its construction circle', clicks: ['Click the first corner.', 'Click the opposite end of the diameter.'] },
     { id: 'inscribed', icon: 'polygon', label: 'Inscribed polygon', title: 'The centre, then a corner — the corners lie on the construction circle', clicks: ['Click the centre.', 'Click a corner.'] },
     { id: 'circumscribed', icon: 'polygonOutside', label: 'Circumscribed polygon', title: 'The centre, then the middle of a side — the sides touch the construction circle, whose diameter is the width across flats', clicks: ['Click the centre.', 'Click the middle of a side.'] },
   ],

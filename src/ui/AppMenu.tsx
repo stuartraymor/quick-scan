@@ -3,7 +3,7 @@
 // way the File menu of the reference opens. Commands on the left, recent
 // documents on the right. Recent documents exist in the desktop app only —
 // a browser cannot reopen a file by its path.
-import { recentProjectTargets } from '../app/projectWriter'
+import { recentProjectTargets } from '../app/persistence/writer'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ExampleLibrarySettings } from './ExampleLibrarySettings'
 import { useDismiss } from './useDismiss'
@@ -30,9 +30,17 @@ interface FilesBridge {
   open(path: string): Promise<{ name: string; data: Uint8Array; token?: string }>
   clear(): Promise<RecentDocument[]>
   onChanged(cb: () => void): () => void
+  onAssociatedProject?(cb: (path: string) => void): () => void
 }
 export const OPEN_FILE_EVENT = 'quickscan:open-file'
 export const filesBridge = (): FilesBridge | undefined => (window as unknown as { quickScanFiles?: FilesBridge }).quickScanFiles
+
+export async function readDesktopFile(files: FilesBridge, path: string): Promise<File> {
+  const { name, data, token } = await files.open(path)
+  const file = new File([data as BlobPart], name)
+  if (token) recentProjectTargets.set(file, token)
+  return file
+}
 
 /** "2 h ago", "yesterday", or the date — for the recent list. */
 export function ago(then: number, now = Date.now()): string {
@@ -127,10 +135,8 @@ export function AppMenu({
   const openRecent = async (doc: RecentDocument) => {
     if (!files) return
     try {
-      const { name, data, token } = await files.open(doc.path)
+      const file = await readDesktopFile(files, doc.path)
       close()
-      const file = new File([new Uint8Array(data)], name)
-      if (token) recentProjectTargets.set(file, token)
       onOpenFile(file)
     } catch (e) {
       setProblem(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, '') : String(e))

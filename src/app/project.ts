@@ -406,7 +406,7 @@ function scanPartState(p: DatumPart): Partial<ReturnType<typeof useStore.getStat
     elementsHidden: p.elementsHidden === true,
     scanTint: p.scanTint ? [p.scanTint[0], p.scanTint[1], p.scanTint[2]] : null,
     // What the file says is hidden; the viewport takes it once the scan is
-    // on the stage, and says back what it could put away (projectIo).
+    // on the stage, and says back what it could put away (persistence/projectIo).
     scanHiddenTriangles: p.hiddenTriangles ?? null,
     // Planes only: the cuts are taken again once the scan is in the worker —
     // see sectionCuts.

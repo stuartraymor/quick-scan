@@ -10,7 +10,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../state/store'
-import { filesBridge, OPEN_FILE_EVENT, type RecentDocument } from './AppMenu'
+import { filesBridge, OPEN_FILE_EVENT, readDesktopFile, type RecentDocument } from './AppMenu'
 import { SCAN_ACCEPT } from '../core/formats'
 import { usePulse } from '../app/useHints'
 import { SAMPLE_DETAIL } from '../app/sampleScan'
@@ -168,7 +168,7 @@ function RecentFiles() {
           className="ghost"
           style={{ display: 'block', width: '100%', textAlign: 'left' }}
           title={d.path}
-          onClick={() => void files.open(d.path).then(({ name, data }) => window.dispatchEvent(new CustomEvent(OPEN_FILE_EVENT, { detail: new File([new Uint8Array(data)], name) }))).catch((e) => useStore.getState().setError(e instanceof Error ? e.message : String(e)))}
+          onClick={() => void readDesktopFile(files, d.path).then(file => window.dispatchEvent(new CustomEvent(OPEN_FILE_EVENT, { detail: file }))).catch((e) => useStore.getState().setError(e instanceof Error ? e.message : String(e)))}
         >
           {d.name} <small style={{ opacity: 0.6 }}>{d.folder}</small>
         </button>

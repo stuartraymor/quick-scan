@@ -106,6 +106,59 @@ describe('section-point brush geometry', () => {
     expect(original.entities).toHaveLength(0)
     expect(made.constraints).toMatchObject([{ kind: 'horizontal', entity: 1, inferred: true }])
   })
+  it('retains an independent return visit within an open section', () => {
+    // Original obj_000015 section, translated to the native verification frame.
+    const points: Vec2[] = [
+      [1.873250961, 1.443238139], [-1.440198898, 9.16528511], [-1.369411469, 8.810884476],
+      [-1.192779541, 7.916795254], [-1.053186417, 7.448885441], [-0.7896080613, 6.496637344],
+      [-0.6688271165, 6.115690231], [-0.4354382157, 5.431370735], [-0.3660116792, 5.245923996],
+      [-0.3253908753, 5.13595295], [-0.04228407145, 4.564693928], [0.3751839995, 3.642709732],
+      [0.8598155379, 2.894886017], [1.287602425, 2.216831207], [1.414032936, 2.026978493],
+      [1.873250961, 1.443238139],
+    ]
+    const result = fitBrushPrimitive('line', sample([...points, [40, 40]]).slice(0, -1), { ...options, axisDegrees: 0 })
+    if (!result.ok || result.entity.kind !== 'line') throw Error('Expected line')
+    expect(result.entity.a[0]).toBeCloseTo(-1.96193663, 6)
+    expect(result.entity.a[1]).toBeCloseTo(8.91205890, 6)
+    expect(result.entity.b[0]).toBeCloseTo(1.70313950, 6)
+    expect(result.entity.b[1]).toBeCloseTo(1.36067428, 6)
+  })
+  it('fits the same selected perimeter across a change of ring start', () => {
+    const ring: Vec2[] = [[0, 0], [2, 0.1], [3, -0.1], [5, 0], [5, 4], [0, 4]]
+    const ends = (offset: number) => {
+      const reordered = [...ring.slice(offset), ...ring.slice(0, offset)]
+      const selected = sample([...reordered, reordered[0]]).filter(point => point.p[1] < 1)
+      const fit = fitBrushPrimitive('line', selected, { ...options, axisDegrees: 0 })
+      if (!fit.ok || fit.entity.kind !== 'line') throw Error('Expected line')
+      return [fit.entity.a, fit.entity.b].sort((a, b) => a[0] - b[0])
+    }
+    expect(ends(2)).toEqual(ends(0))
+  })
+  it('includes an isolated picked vertex beyond the painted run in the free fit', () => {
+    const points: Vec2[] = [[0, 1], [2, 0], [3, 0.1], [4, 0], [7, 1]]
+    const withGap = sample([...points.slice(0, 4), [5, 3], points[4]]).filter(p => p.index !== 4)
+    const free = (selected: ReturnType<typeof sample>) => {
+      const fit = fitBrushPrimitive('line', selected, { ...options, axisDegrees: 0 })
+      if (!fit.ok || fit.entity.kind !== 'line') throw Error('Expected line')
+      return [fit.entity.a, fit.entity.b]
+    }
+    expect(free(withGap)).toEqual(free(sample(points)))
+  })
+  it('snaps a tilted fit through the midpoint of its projected ends', () => {
+    const points: Vec2[] = [[0, 0], [2, 0.02], [5, 0.14], [10, 0.1]]
+    for (const flip of [false, true]) {
+      const stroke = sample(points.map(([x, y]): Vec2 => flip ? [y, x] : [x, y]))
+      const free = fitBrushPrimitive('line', stroke, { ...options, axisDegrees: 0 })
+      const snap = fitBrushPrimitive('line', stroke, options)
+      if (!free.ok || !snap.ok || free.entity.kind !== 'line' || snap.entity.kind !== 'line') throw Error('Expected lines')
+      const across = flip ? 0 : 1, along = 1 - across
+      const offset = (free.entity.a[across] + free.entity.b[across]) / 2
+      expect(snap.entity.a[across]).toBeCloseTo(offset, 8)
+      expect(snap.entity.b[across]).toBeCloseTo(offset, 8)
+      expect(snap.entity.a[along]).toBeCloseTo(Math.min(free.entity.a[along], free.entity.b[along]), 8)
+      expect(snap.entity.b[along]).toBeCloseTo(Math.max(free.entity.a[along], free.entity.b[along]), 8)
+    }
+  })
   it('applies axis inference only within the configured angle', () => {
     const points = sample([[0, 0], [10, 0.1]])
     const on = fitBrushPrimitive('line', points, options)
@@ -268,8 +321,8 @@ describe('brush fit draft commit', () => {
       const rect = fitBrushPrimitive('rectangle', sample(polygonPoints([[-10, -4], [10, -4], [10, 4], [-10, 4]])), o)
       expect(rect.ok).toBe(true)
       if (rect.ok) expect(rect.shapeSketch!.entities.every((e) => e.kind === 'point' || e.scatter === 0.001)).toBe(true)
-      // Fit Curve, where the field is enabled, still refuses it.
-      expect(fitBrushPrimitive('curve', sample(Array.from({ length: 30 }, (_, i): Vec2 => [i / 3, 2 + i / 6])), o).ok).toBe(false)
+      // Zero accepts the measured curve. Negative or nonfinite tolerances are invalid.
+      expect(fitBrushPrimitive('curve', sample(Array.from({ length: 30 }, (_, i): Vec2 => [i / 3, 2 + i / 6])), o).ok).toBe(tolerance === 0)
     }
   })
   it('does not commit a truncated selection after the brush point budget is exceeded', () => {

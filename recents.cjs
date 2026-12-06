@@ -32,16 +32,43 @@ const clear = file => { save(file, []); return []; };
 /** The list with whether each file is still there. */
 const describe = file => load(file).map(e => ({ ...e, folder: path.dirname(e.path), exists: fs.existsSync(e.path) }));
 /** Read a listed file; refuses anything that is not on the list or is too large. */
-function read(file, p) {
+async function read(file, p) {
   if (!load(file).some(e => e.path === p)) throw new Error('That file is not in the recent list.');
-  const size = fs.statSync(p).size;
-  if (size > LARGEST) throw new Error('That file is too large to open from the recent list.');
-  return { name: path.basename(p), data: fs.readFileSync(p) };
+  const handle = await fs.promises.open(p, 'r');
+  try {
+    const before = await handle.stat();
+    if (!before.isFile()) throw new Error('Choose a file to open.');
+    if (before.size > LARGEST) throw new Error('That file is too large to open from the recent list.');
+    // The buffer owns its backing store and only fully read bytes reach IPC.
+    const data = Buffer.allocUnsafeSlow(before.size);
+    let offset = 0;
+    while (offset < data.length) {
+      const count = Math.min(4 * 1024 * 1024, data.length - offset);
+      const { bytesRead } = await handle.read(data, offset, count, offset);
+      if (!bytesRead) throw new Error('The file changed while it was opening. Try opening it again.');
+      offset += bytesRead;
+    }
+    const after = await handle.stat();
+    if (after.size !== before.size || after.mtimeMs !== before.mtimeMs)
+      throw new Error('The file changed while it was opening. Try opening it again.');
+    return { name: path.basename(p), data };
+  } finally { await handle.close(); }
 }
 /** Whether `file` holds exactly `bytes`, read back from the disk. */
 async function holds(file, bytes) {
-  const back = await fs.promises.readFile(file);
-  return back.length === bytes.byteLength && Buffer.compare(back, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)) === 0;
+  const handle = await fs.promises.open(file, 'r');
+  try {
+    if ((await handle.stat()).size !== bytes.byteLength) return false;
+    const expected = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const chunk = Buffer.allocUnsafe(Math.min(1024 * 1024, expected.length));
+    let pos = 0;
+    while (pos < expected.length) {
+      const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, expected.length - pos), pos);
+      if (!bytesRead || !chunk.subarray(0, bytesRead).equals(expected.subarray(pos, pos + bytesRead))) return false;
+      pos += bytesRead;
+    }
+    return (await handle.stat()).size === expected.length;
+  } finally { await handle.close(); }
 }
 /** Replace only a complete project archive. A failed write leaves the previous
  *  file intact, including when the disk is full or the destination is locked.

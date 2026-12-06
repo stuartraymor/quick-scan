@@ -55,7 +55,7 @@ try {
   pass('the quick tools are placed when the sheet or the selection changes, not every frame')
 
   // Duplicate's preview.
-  await select([1]); await key('sketch-duplicate'); await sleep(300)
+  await select([1]); await key('sketch-duplicate'); await key('sketch-duplicate-xy'); await page.waitForSelector('[data-test=sketch-edit-preview] path')
   const preview = '[data-test=sketch-edit-preview] path'
   const drawn = await page.$eval(preview, (e) => e.getAttribute('d'))
   assert.ok(drawn?.includes('L'), 'the preview is drawn')

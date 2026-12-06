@@ -357,6 +357,19 @@ describe('segmenting a slice chain', () => {
 })
 
 describe('inferring corners and closing', () => {
+  it('keeps both crossings of a shallow chord and a major arc in a closed profile', () => {
+    const s = emptySketch()
+    const angle = 0.2, radius = 16
+    const x = radius * Math.cos(angle), y = radius * Math.sin(angle)
+    const line = addEntity(s, { kind: 'line', a: [x, -y], b: [x, y] })
+    const arc = addEntity(s, { kind: 'arc', c: [0, 0], r: radius, start: angle, sweep: 2 * Math.PI - 2 * angle })
+    const report = inferCorners(s, [{ id: line, from: 'a', to: 'b' }, { id: arc, from: 'a', to: 'b' }], true)
+    expect(report).toEqual({ joined: 2, tangent: 0, open: 0 })
+    expect(solveSketch(s).ok).toBe(true)
+    expect(entityOf(s, arc)).toMatchObject({ sweep: expect.closeTo(2 * Math.PI - 2 * angle, 6) })
+    expect(findRegions(s)[0].area).toBeGreaterThan(790)
+  })
+
   it('joins a rounded rectangle at eight tangent corners into one solvable loop', () => {
     const chain = roundedRectChain(60, 40, 5, 0.25, 0.03)
     const cut = segmentChain(chain)

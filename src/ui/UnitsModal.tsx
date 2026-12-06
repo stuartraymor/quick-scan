@@ -7,6 +7,7 @@
 
 import { useEffect, useState } from 'react'
 import { MESH_UNITS, type MeshUnits } from '../core/meshUnits'
+import { UnitChoices } from './UnitChoices'
 import { usePrefs } from '../state/prefsStore'
 import { useUnitsPrompt } from '../state/unitsPromptStore'
 
@@ -65,21 +66,8 @@ export function UnitsModal() {
           Say what this one is in and it is read in millimetres, like everything measured here.
         </p>
         <div className="setting">
-          <span id="units-label">Coordinates in</span>
-          <div className="keys" role="radiogroup" aria-labelledby="units-label">
-            {MESH_UNITS.map((u) => (
-              <button
-                key={u.id}
-                role="radio"
-                aria-checked={units === u.id}
-                className={units === u.id ? 'on' : undefined}
-                data-test={`units-${u.id}`}
-                onClick={() => setUnits(u.id)}
-              >
-                {u.label}
-              </button>
-            ))}
-          </div>
+          <span id="import-units-label">Coordinates in</span>
+          <UnitChoices labelId="import-units-label" choices={MESH_UNITS} value={units} onChange={setUnits} />
         </div>
         <label className="checkrow settings-check">
           <input

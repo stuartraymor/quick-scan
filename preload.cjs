@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('quickScanStartup', { ready: () => ipcRenderer.send('startup:ready'), error: () => ipcRenderer.send('startup:error') });
+contextBridge.exposeInMainWorld('quickScanDisplayUnits', {
+  read: () => ipcRenderer.sendSync('prefs:readDisplayUnits'),
+  write: units => ipcRenderer.sendSync('prefs:writeDisplayUnits', units),
+});
 contextBridge.exposeInMainWorld('quickScanAgent', {
   setup: () => ipcRenderer.invoke('agent:setup'),
   remembered: () => ipcRenderer.invoke('agent:remembered'),
@@ -20,6 +24,11 @@ contextBridge.exposeInMainWorld('quickScanFiles', {
   recent: () => ipcRenderer.invoke('files:recent'),
   remember: file => { try { const p = webUtils.getPathForFile(file); return p ? ipcRenderer.invoke('files:remember', p) : Promise.resolve([]); } catch { return Promise.resolve([]); } },
   open: p => ipcRenderer.invoke('files:open', p),
+  onAssociatedProject: cb => {
+    const receive = (_event, path) => cb(path);
+    ipcRenderer.on('files:associatedProject', receive);
+    return () => ipcRenderer.removeListener('files:associatedProject', receive);
+  },
   saveProject: (name, bytes, saveAs, token, file) => {
     const openedPath = file ? webUtils.getPathForFile(file) : '';
     return ipcRenderer.invoke('files:saveProject', { name, bytes, saveAs, token, openedPath });

@@ -253,10 +253,13 @@ describe('Auto Fillet reads the corner from the scan', () => {
     expect(r.shape).toBe('arc')
     expect(r.sketch.entities.map((e) => e.kind).sort()).toEqual(['arc', 'line', 'line'])
   })
-  it('refuses rather than guesses when no scan section reaches the corner', () => {
+  it('joins painted endpoints without adding a radius when the scan lies elsewhere', () => {
     const away = [[-50, -50], [-40, -50], [-40, -40]] as Vec2[]
     const r = sweepCornerTrim(edges(), { path: across, radius: 0.1 }, auto, [], [away])
-    expect(r.result.ok).toBe(false)
+    const joined = ok(r)
+    expect(joined.noNearbySection).toBe(true)
+    expect(joined.sketch.entities.map(e => e.kind)).toEqual(['line', 'line'])
+    expect(joined.sketch.constraints.some(c => c.kind === 'coincident')).toBe(true)
   })
   it('lines fitted slightly off the scan still find the round', () => {
     const s = emptySketch()

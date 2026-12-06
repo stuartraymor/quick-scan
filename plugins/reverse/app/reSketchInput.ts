@@ -8,7 +8,6 @@ import { invalid, waitFor } from '../../../src/commands/core/common'
 import { findSection } from '../../../src/commands/core/section'
 import { commandHost } from '../../../src/commands/host'
 import { errorMessage } from '../../../src/commands/types'
-import { EDGE_MIN_FEATURE_MM } from '../../../src/core/flat/edges'
 import type { Vec2 } from '../../../src/core/flat/types'
 import { round4 } from '../../../src/core/round'
 import type { SectionFrame } from '../../../src/core/section/frame'
@@ -801,7 +800,7 @@ async function cutOn(plane: PlaneRef, frame: SectionFrame, level?: number): Prom
   const worker = commandHost().session.clientRef.current
   if (!worker) throw new CommandError('unavailable', 'The mesh worker is not running.')
   const off = level ?? (plane.kind === 'fitted' || plane.kind === 'bodyFace' ? -FACE_SLICE_INSET_MM : 0)
-  return worker.section(addScaled(frame.origin, frame.normal, off), frame.normal, EDGE_MIN_FEATURE_MM)
+  return worker.section(addScaled(frame.origin, frame.normal, off), frame.normal, 0)
 }
 
 /** The scan's outline on a plane, as the sketch's slice chains in the
@@ -1226,7 +1225,7 @@ function whyNot(chain: readonly Vec2[], tolerance: number | null, options: FitOp
   if (options.spline) return `A spline through ${Math.round(options.spline)} points needs twice as many slice points on the chain — it has ${chain.length}.`
   try {
     if (options.arcs) arcsOfChain(chain, options.arcs, tol)
-    else segmentChain(chain, { detail: options.detail, ...tol })
+    else segmentChain(chain, { preserveShortRuns: true, detail: options.detail, ...tol })
     return 'It did not fit.'
   } catch (e) {
     return errorMessage(e)

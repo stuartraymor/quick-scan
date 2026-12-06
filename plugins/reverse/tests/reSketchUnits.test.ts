@@ -21,12 +21,12 @@ describe('a sketch dimension in the units shown', () => {
     expect(bareLength(12.7)).toBe('12.7')
     expect(bareLength(12.7, 'in')).toBe('0.5')
     expect(bareLength(12.5, 'in')).toBe('0.4921')
-    expect(dimensionText(dim('length', 25.4))).toBe('25.4')
-    expect(dimensionText(dim('length', 25.4), 'in')).toBe('1')
-    expect(dimensionText(dim('radius', 6.35), 'in')).toBe('R 0.25')
-    expect(dimensionText(dim('diameter', 12.7), 'in')).toBe('Ø 0.5')
-    expect(dimensionText(dim('angle', 30), 'in')).toBe('30°')
-    expect(dimensionText(dim('length', 25.4, 'w'), 'in')).toBe('ƒ 1')
+    expect(dimensionText(dim('length', 25.4))).toBe('25.4 mm')
+    expect(dimensionText(dim('length', 25.4), 'in')).toBe('1 in')
+    expect(dimensionText(dim('radius', 6.35), 'in')).toBe('R: 0.25 in')
+    expect(dimensionText(dim('diameter', 12.7), 'in')).toBe('Ø: 0.5 in')
+    expect(dimensionText(dim('angle', 30), 'in')).toBe('30 deg')
+    expect(dimensionText(dim('length', 25.4, 'w'), 'in')).toBe('ƒ 1 in')
   })
 
   it('opens the field on the inch figure, the expression where one drives it', () => {

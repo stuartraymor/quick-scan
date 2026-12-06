@@ -2,7 +2,7 @@
 // 2D Sketch overhaul 5: Duplicate / Pattern in four modes, and the exact
 // curve evaluation behind Along Curve spacing.
 import { describe, expect, it } from 'vitest'
-import { addConstraint, addEntity, addRectangle, emptySketch, entityOf, type SketchArc, type SketchCircle, type SketchLine, type SketchPoint } from '../core/sketch'
+import { addConstraint, addEntity, addRectangle, copyPiecesAt, emptySketch, entityOf, type SketchArc, type SketchCircle, type SketchLine, type SketchPoint } from '../core/sketch'
 import { applyPattern, defaultPattern, niceStep, planPattern, type PatternSpec } from '../core/sketchPatterns'
 import { curveOf, curvatureOf } from '../core/curveEval'
 import { solveSketch } from '../core/solver'
@@ -44,6 +44,17 @@ describe('exact curve evaluation', () => {
 })
 
 describe('linear pattern', () => {
+  it('preserves the exact fitted cubic under a rigid copy', () => {
+    const sketch = emptySketch()
+    const id = addEntity(sketch, { kind: 'spline', pts: [[1, 0], [3, 5], [5, 4], [6, 0]], controlKnots: [0, 1] })
+    const [[copy]] = copyPiecesAt(sketch, [id], [{ about: [0, 0], turn: Math.PI / 2, move: [8, -2] }])
+    const original = curveOf(entityOf(sketch, id)!)!
+    const transformed = curveOf(entityOf(sketch, copy)!)!
+    for (let i = 0; i <= 32; i++) {
+      const p = original.at(original.end * i / 32)
+      close(transformed.at(transformed.end * i / 32), [8 - p[1], -2 + p[0]])
+    }
+  })
   it('lays a two-direction grid exactly, far from the origin, the original counted', () => {
     const s = emptySketch(), p = addEntity(s, { kind: 'point', p: [1000.25, -2000.5] })
     const spec: PatternSpec = { mode: 'linear', d1: { on: true, ref: { kind: 'x' }, count: 3, spacing: 12.5, flip: false }, d2: { on: true, ref: { kind: 'y' }, count: 2, spacing: 7, flip: true } }

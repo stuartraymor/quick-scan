@@ -64,7 +64,7 @@ try{
   ['arc','sketch-tool-arc',[[-10,-20],[0,-20],[-5,-15]],null,a=>a.length===1&&a[0].kind==='arc'&&Math.abs(a[0].r-5)<0.3],
   ['spline','sketch-tool-spline',[[10,-20],[15,-14],[20,-22],[25,-16]],async()=>{const s=await screen([25,-16]);await page.mouse.click(s.x,s.y,{clickCount:2});await sleep(250)},a=>a.length===1&&a[0].kind==='spline'&&a[0].pts.length>=4],
   ['rectangle','sketch-tool-rectangle',[[0,25],[12,35]],null,a=>a.filter(e=>e.kind==='line').length===4],
-  ['slot','sketch-tool-slot',[[20,30],[35,30],[35,33]],null,a=>a.filter(e=>e.kind==='arc').length===2&&a.filter(e=>e.kind==='line').length===2],
+  ['slot','sketch-tool-slot',[[20,30],[35,30],[35,33]],null,a=>a.length===5&&a.filter(e=>e.kind==='arc'&&!e.construction).length===2&&a.filter(e=>e.kind==='line'&&!e.construction).length===2&&a.filter(e=>e.kind==='line'&&e.construction).length===1],
   ['hexagon','sketch-tool-polygon',[[50,30],[56,30]],null,a=>a.filter(e=>e.kind==='line').length===6],
  ];
  for(const [name,test,pts,finish,ok] of create)await item('create',name,async()=>{
@@ -166,7 +166,7 @@ try{
   await roundTrip(2,3);return 'ok';
  });
  await item('modify','Duplicate by X/Y',async()=>{
-  await reset([{kind:'circle',c:[0,0],r:3}]);await select(await ids());await button('sketch-duplicate');
+  await reset([{kind:'circle',c:[0,0],r:3}]);await select(await ids());await button('sketch-duplicate');await button('sketch-duplicate-xy');
   await typeIn('sketch-duplicate-x',15);await typeIn('sketch-duplicate-y',0);await button('sketch-edit-apply');
   const d=await read();need(d.sketch.entities.length===2&&Math.abs(d.sketch.entities[1].c[0]-15)<1e-9,'copies '+JSON.stringify(d.sketch.entities));await roundTrip(1,2);return 'ok';
  });

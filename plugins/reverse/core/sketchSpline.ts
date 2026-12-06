@@ -18,6 +18,7 @@
 
 import { arcLength, evalSpline, evalSplineDerivative, fitSplinePoints, HANDLE_REACH } from '../../../src/core/flat/spline'
 import type { FlatSplineFit, Vec2 } from '../../../src/core/flat/types'
+import { basisFunctions, findSpan } from './surfaceFit'
 import type { SketchSpline } from './sketch'
 import { validControlSpline } from './controlSpline'
 import { periodicSectionSpline } from '../../../src/core/section/reconstruct'
@@ -29,6 +30,7 @@ import { periodicSectionSpline } from '../../../src/core/section/reconstruct'
 export interface SplineShape {
   pts: readonly Vec2[]
   controlKnots?: readonly number[]
+  interpolation?: 'centripetal'
   controlMults?: readonly number[]
   periodicControl?: boolean
   closed?: boolean
@@ -66,6 +68,10 @@ export function splineCurve(e: SplineShape): FlatSplineFit {
     return periodicSectionSpline(e.pts, e.controlKnots)
   }
   if (e.controlKnots) return controlCurve(e)
+  if (e.interpolation === 'centripetal' && !isClosed(e) && e.pts.length >= 3) {
+    const control = interpolatedControls(e)
+    if (control) return controlCurve(control)
+  }
   const pts = e.pts
   const n = pts.length
   const closed = isClosed(e)
@@ -373,6 +379,87 @@ export function bsplineSamples(b: BSpline<number[]>, count: number): number[][] 
   return Array.from({ length: count + 1 }, (_, i) => bsplineAt(b, t0 + ((t1 - t0) * i) / count))
 }
 
+/** Interpolate new freeform picks at centripetal parameters with natural
+ * ends. Retain the original picks as the editable and constrainable grips.
+ * An end direction replaces its natural boundary equation when present. */
+function interpolatedControls(e: SplineShape): SplineShape | null {
+  const points = e.pts, n = points.length
+  const parameters = [0]
+  for (let i = 1; i < n; i++) {
+    const chord = Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1])
+    if (!(chord > 1e-10)) return null
+    parameters.push(parameters[i - 1] + (n === 3 ? chord : Math.sqrt(chord)))
+  }
+  const t = parameters.map(v => v / parameters[n - 1])
+  if (n === 3 && e.startDir === undefined && e.endDir === undefined) {
+    // Three picks specify a quadratic. Elevate to cubic and insert its
+    // middle knot once to keep both spans exact.
+    const u = t[1], [a, mid, b] = points
+    const h = [0, 1].map(j => a[j] + ((mid[j] - a[j]) - u * u * (b[j] - a[j])) / (2 * u * (1 - u))) as Vec2
+    const p = lerp(a, h, 2 / 3), q = lerp(b, h, 2 / 3)
+    return { pts: [a, lerp(a, p, u), lerp(p, q, u), lerp(q, b, u), b], controlKnots: [0, u, 1] }
+  }
+  const k = [0]
+  for (let i = 0; i < n - 2; i++) k.push(n === 3 ? t[1] : (t[i] + t[i + 1] + t[i + 2]) / 3)
+  k.push(1)
+  const knots = Float64Array.from([0, 0, 0, ...k, 1, 1, 1])
+  // End poles are known. Solve for the n interior poles in coordinates
+  // relative to the first pick to preserve precision away from the origin.
+  const a = points[0], end: Vec2 = [points[n - 1][0] - a[0], points[n - 1][1] - a[1]]
+  const rows = Array.from({ length: n }, () => new Map<number, number>())
+  const rhs: Vec2[] = points.map(p => [p[0] - a[0], p[1] - a[1]])
+  const basis = new Float64Array(4)
+  for (let i = 1; i < n - 1; i++) {
+    const span = findSpan(knots, n + 2, 3, t[i])
+    basisFunctions(knots, span, 3, t[i], basis)
+    for (let j = 0; j < 4; j++) {
+      const pole = span - 3 + j
+      if (pole === n + 1) {
+        rhs[i][0] -= basis[j] * end[0]
+        rhs[i][1] -= basis[j] * end[1]
+      } else if (pole > 0) rows[i].set(pole - 1, basis[j])
+    }
+  }
+  for (const first of [true, false]) {
+    const i = first ? 0 : n - 1, neighbor = first ? 1 : n - 2
+    const h = first ? k[1] : 1 - k[k.length - 2]
+    const h2 = first ? k[2] : 1 - k[k.length - 3]
+    rows[i].set(i, 1)
+    const angle = first ? e.startDir : e.endDir
+    if (angle === undefined) {
+      const w = h / (h + h2)
+      rows[i].set(neighbor, -w)
+      rhs[i] = first ? [0, 0] : [(1 - w) * end[0], (1 - w) * end[1]]
+    } else {
+      const speed = Math.hypot(points[i][0] - points[neighbor][0], points[i][1] - points[neighbor][1]) / Math.abs(t[i] - t[neighbor])
+      const reach = (first ? 1 : -1) * speed * h / 3
+      rhs[i] = [(first ? 0 : end[0]) + reach * Math.cos(angle), (first ? 0 : end[1]) + reach * Math.sin(angle)]
+    }
+  }
+  // Each parameter lies between knots whose indices differ from its own
+  // by at most three. Elimination thus touches a bounded set of rows.
+  for (let i = 0; i < n; i++) {
+    const pivot = rows[i].get(i) ?? 0
+    if (Math.abs(pivot) < 1e-12) return null
+    for (let j = i + 1; j < Math.min(n, i + 4); j++) {
+      const factor = (rows[j].get(i) ?? 0) / pivot
+      if (!factor) continue
+      for (const [col, v] of rows[i]) if (col > i) rows[j].set(col, (rows[j].get(col) ?? 0) - factor * v)
+      rhs[j][0] -= factor * rhs[i][0]
+      rhs[j][1] -= factor * rhs[i][1]
+    }
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    for (const [col, v] of rows[i]) if (col > i) {
+      rhs[i][0] -= v * rhs[col][0]
+      rhs[i][1] -= v * rhs[col][1]
+    }
+    const pivot = rows[i].get(i)!
+    rhs[i] = [rhs[i][0] / pivot, rhs[i][1] / pivot]
+  }
+  return { pts: [a, ...rhs.map(([x, y]): Vec2 => [x + a[0], y + a[1]]), points[n - 1]], controlKnots: k }
+}
+
 /** Exact cubic spans of the saved control-pole curve, never an interpolating
  * approximation. Four evaluations determine each cubic polynomial. */
 function controlCurve(e: SplineShape): FlatSplineFit {
@@ -381,8 +468,22 @@ function controlCurve(e: SplineShape): FlatSplineFit {
   const b: BSpline = { poles: e.pts.map((p) => [...p]), knots: [...knots], mults: e.controlMults ? [...e.controlMults] : knots.map((_, i) => i === 0 || i === knots.length - 1 ? 4 : 1) }
   if (e.closed) b.poles.push([...b.poles[0]])
   const poles: Bezier[] = [], spans: number[] = []
+  const expanded = Float64Array.from(b.knots.flatMap((v, i) => Array<number>(b.mults[i]).fill(v)))
+  const weights = new Float64Array(4)
+  let span = 3
   for (let k = 0; k + 1 < knots.length; k++) {
-    const h = knots[k + 1] - knots[k], at = (u: number) => bsplineAt(b, knots[k] + u * h) as Vec2
+    const h = knots[k + 1] - knots[k]
+    if (k > 0) span += b.mults[k]
+    const at = (u: number): Vec2 => {
+      basisFunctions(expanded, span, 3, knots[k] + u * h, weights)
+      const p: Vec2 = [0, 0]
+      for (let j = 0; j < 4; j++) {
+        const pole = b.poles[span - 3 + j]
+        p[0] += weights[j] * pole[0]
+        p[1] += weights[j] * pole[1]
+      }
+      return p
+    }
     const p0 = at(0), p3 = at(1), f1 = at(1 / 3), f2 = at(2 / 3)
     const p1 = [0, 1].map((j) => p0[j] + (54 * (f1[j] - p0[j]) - 27 * (f2[j] - p0[j]) + 6 * (p3[j] - p0[j])) / 18) as Vec2
     const p2 = [0, 1].map((j) => p0[j] + (54 * (f2[j] - p0[j]) - 27 * (f1[j] - p0[j]) - 15 * (p3[j] - p0[j])) / 18) as Vec2

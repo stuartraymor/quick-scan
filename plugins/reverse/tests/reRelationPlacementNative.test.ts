@@ -22,7 +22,7 @@ const len = (l: SketchLine) => Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1])
 const mid = (l: SketchLine) => [(l.a[0] + l.b[0]) / 2, (l.a[1] + l.b[1]) / 2]
 const close = (p: readonly number[], q: readonly number[], tol: number) => p.forEach((x, i) => expect(Math.abs(x - q[i])).toBeLessThan(tol))
 
-function relate(kind: 'horizontal' | 'vertical' | 'parallel' | 'perpendicular' | 'equal', both = true) {
+function relate(kind: 'horizontal' | 'vertical' | 'parallel' | 'perpendicular' | 'equal' | 'collinear', both = true) {
   useReverse.setState({ sketchDraft: { ...s().sketchDraft!, selection: both ? [1, 2] : [1] } })
   s().addRelation(kind)
   expect(s().sketchDraft!.error).toBeNull()
@@ -35,6 +35,18 @@ beforeEach(() => {
 })
 
 describe('as QUICKSURFACE places the lines', () => {
+  it('shares the movement between two free lines under Make Collinear', () => {
+    const input: EntityInput[] = [
+      { kind: 'line', a: [-1.292117834091, 4.914013385773], b: [3.090039730072, 3.749523878098] },
+      { kind: 'line', a: [3.91744017601, 1.481833934784], b: [7.8399310112, -1.245522975922] },
+    ]
+    s().startSketch({ kind: 'world', axis: 'z', offset: 0 }, XY, input)
+    const [a, b] = relate('collinear')
+    close(a.a, [-0.9906573683636, 5.346486042605], 1e-8)
+    close(a.b, [2.479227405503, 2.87328671926], 1e-8)
+    close(b.a, [4.337711571944, 1.548631267396], 1e-8)
+    close(b.b, [7.729011474108, -0.8685558065279], 1e-8)
+  })
   it('Horizontal: the second end stays, the first comes onto its height', () => {
     const [l1, l2] = relate('horizontal', false)
     close(l1.a, [11.96067476273, 5.155526161194], 1e-6)

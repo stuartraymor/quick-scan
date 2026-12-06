@@ -7,8 +7,8 @@
 // its slot while it is open, so the checkpoints offered for recovery are only
 // those of pages since closed or crashed, not of another tab still working.
 
-import type { ProjectManifest } from '../core/project/manifest'
-import type { ArchiveMember } from '../core/project/archive'
+import type { ProjectManifest } from '../../core/project/manifest'
+import type { ArchiveMember } from '../../core/project/archive'
 
 export interface CheckpointInfo { id: string; name: string; savedAt: number }
 interface Checkpoint extends CheckpointInfo { manifest: ProjectManifest }

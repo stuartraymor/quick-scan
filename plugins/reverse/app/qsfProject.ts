@@ -10,13 +10,13 @@ import { evaluateConstruction } from '../../../src/core/elements/construct'
 import { useStore } from '../../../src/state/store'
 import { elementColor } from '../../../src/state/elementModel'
 import { APP_VERSION } from '../../../src/version'
-import { readQsfContainer, decodeQsfMesh, validateQsfMeshState, validateQsfEmptyAuxiliary, type QsfRecord } from '../core/qsfContainer'
-import { decodeQsfSketch } from '../core/qsfSketch'
-import { decodeQsfExtrude } from '../core/qsfExtrude'
-import { decodeQsfPlane } from '../core/qsfPlane'
-import { decodeQsfPrimitive, isQsfPrimitiveType, type QsfPrimitive } from '../core/qsfPrimitive'
-import { decodeQsfSurface } from '../core/qsfSurface'
-import { decodeQsfFitSurface } from '../core/qsfFitSurface'
+import { readQsfContainer, decodeQsfMesh, validateQsfMeshState, validateQsfEmptyAuxiliary, type QsfRecord } from '../core/exchange/qsf/container'
+import { decodeQsfSketch } from '../core/exchange/qsf/sketch'
+import { decodeQsfExtrude } from '../core/exchange/qsf/extrude'
+import { decodeQsfPlane } from '../core/exchange/qsf/plane'
+import { decodeQsfPrimitive, isQsfPrimitiveType, type QsfPrimitive } from '../core/exchange/qsf/primitive'
+import { decodeQsfSurface } from '../core/exchange/qsf/surface'
+import { decodeQsfFitSurface } from '../core/exchange/qsf/fitSurface'
 import { DEFAULT_SURFACE_FIT } from '../core/surfaceFit'
 import type { Feature, SketchFeature } from '../core/features'
 import { arcPoint, arcThrough, splineAnchor, type AnchorAt, type Sketch, type SketchEntity } from '../core/sketch'
@@ -236,9 +236,19 @@ function sketchFeature(s: ReturnType<typeof decodeQsfSketch>, id: number, droppe
   const flagged = s.pieceFlags.filter(x => x === 1).length
   if (flagged) dropped.push(`${s.name}: a QuickSurface setting on ${flagged === 1 ? 'one piece' : `${flagged} pieces`}, not read yet (the pieces come across as drawn)`)
   const constraints: Sketch['constraints'] = []
+  let nextId = entities.length + 1
   for (const c of s.constraints) {
-    const made = nativeConstraint(c, entities, entities.length + constraints.length + 1, nativeStartIsA)
-    if (made) constraints.push(made)
+    if (c.semantic === 'fixedCenter') {
+      const circle = entities[c.entityIndices[0]]
+      if (circle.kind !== 'circle') throw Error('Invalid fixed circle center')
+      // Use the same fixed point and coincidence as Fix Position in the editor.
+      const pointId = nextId++
+      entities.push({ id: pointId, kind: 'point', p: [...circle.c], fixed: true })
+      constraints.push({ id: nextId++, kind: 'coincident', p: { entity: pointId, at: 'center' }, q: { entity: circle.id, at: 'center' } })
+      continue
+    }
+    const made = nativeConstraint(c, entities, nextId, nativeStartIsA)
+    if (made) { constraints.push(made); nextId++ }
     else dropped.push(c.semantic === 'other' ? `${s.name}: a relation of a kind not read yet (native type ${c.nativeType})` : `${s.name}: a ${c.semantic} relation`)
   }
   const referenceChains: [number, number][][] = s.references.map(r => {
@@ -251,7 +261,7 @@ function sketchFeature(s: ReturnType<typeof decodeQsfSketch>, id: number, droppe
     }
     return points
   })
-  const sketch: Sketch = { entities, constraints, nextId: entities.length + constraints.length + 1, referenceChains }
+  const sketch: Sketch = { entities, constraints, nextId, referenceChains }
   return { id, kind: 'sketch', name: s.name, plane: { kind: 'fitted', frame }, frame, sketch, visible: s.visible }
 }
 
@@ -429,7 +439,7 @@ export function qsfLeftOut(report: QsfInspection): string[] {
     const w = words[Number(key)]
     out.push(w ? `${n} ${n === 1 ? w[0] : w[1]}` : `${n} other item${n === 1 ? '' : 's'} (history, display or project data)`)
   }
-  if (report.dropped.length) out.push(`${report.dropped.length} sketch relation${report.dropped.length === 1 ? '' : 's'} (the sketch comes across as drawn)`)
+  out.push(...new Set(report.dropped))
   return out
 }
 

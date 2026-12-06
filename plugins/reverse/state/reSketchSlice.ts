@@ -20,7 +20,7 @@ import { alreadyJoined, autoJoinPair, autoJoinLinePairs, closeChain, CORNER_GAP_
 import { datumTraces, traceNear } from '../core/datums'
 import { dimPlaceAt } from '../core/dimLayout'
 import { arcEndKeepRadius, arcGripFraction, circleThrough, detached, joinedGrips, moveAnchor, reshapeArc, rigidCluster, rotateSketch, translateEntity } from '../core/drag'
-import { arcAbout, circleFrom, coincidentFor, dimensionFor, dimensionIsImmediate, dimPickAt, drawClicks, originHold, rectangleCorners, relPickAt, tangentArc, type DimPick } from '../core/draw'
+import { arcAbout, circleFrom, coincidentFor, dimensionFor, dimensionIsImmediate, dimPickAt, drawClicks, originHold, polygonPicks, rectangleCorners, relPickAt, tangentArc, type DimPick } from '../core/draw'
 import { centresCoincident, referencePull, roundByCentre, sharesCentre, whyUnmet } from '../core/centreRelations'
 import { planeTakesOffset, type SketchFeature, withPlaneOffset } from '../core/features'
 import { cornerLinesAt, resizeTangentFillet } from '../core/filletCorner'
@@ -29,10 +29,10 @@ import { nominalOf } from '../core/nominal'
 import { resolvePlaneFrame } from '../core/resolve'
 import { shadowPieceCount, shadowSketch } from '../core/shadowPieces'
 import { constraintEntities, addConstraint, addEntity, addPolygon, addRectangle, addRectangleCentre, addTurnedRectangle, type Anchor, type AnchorAt, anchorPoint, anchorsOf, endsOf, arcThrough, cloneSketch, type ConstraintInput, entityOf, fixedEntityOf, isDimension, isQuadrant, QUADRANTS, lineDir, patternPieces, relationTakes, removeConstraint, rimRadius, removeEntities, type Sketch, sketchBounds, type SketchEntity, type SketchArc, type SketchLine, splineJoint, type SketchSpline } from '../core/sketch'
-import { placeForRelation, resizeFreeAngle, resizeAxisLine } from '../core/relationPlacement'
+import { placeFreeCollinear, placeForRelation, resizeFreeAngle, resizeAxisLine } from '../core/relationPlacement'
 import { fitSplineToPoints, splineScatter } from '../core/sketchSpline'
 import { levelImage, moveImage, scaleImage } from '../core/sketchImage'
-import { lineDragCrossings, lineIntent, snapDragAlign, snapHold, type SnapHold, type SnapKind, snapLineDrag, snapSketchPoint } from '../core/snap'
+import { lineDragCrossings, lineIntent, perpendicularChainPoint, snapDragAlign, snapHold, type SnapHold, type SnapKind, snapLineDrag, snapSketchPoint } from '../core/snap'
 import { inspectSketch, measureDimension, readDimension, type Pull } from '../core/solver'
 import { everyRegion, nameFor, remember } from './reFeatureHelpers'
 import { sketchCommitOf } from './reDraftCommits'
@@ -823,7 +823,10 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
       // A drawing tool: the click snaps to a nearby end (which the new piece
       // is then held to), a slice point, a piece or the grid.
       const snap = snapSketchPoint(d.sketch, spot, radius, snapCtx)
-      const at: Vec2 = snap.point
+      const perpendicular = d.tool === 'line' && d.chain && d.pending.length === 1 && !snapCtx.off
+        ? perpendicularChainPoint(d.sketch, d.chain, d.pending[0], snap, radius)
+        : null
+      const at: Vec2 = perpendicular ?? snap.point
       const pending = [...d.pending, at]
       const snaps = [...(d.snaps ?? []), snapHold(snap)]
       if (d.tool === 'spline') {
@@ -872,6 +875,7 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
         // can be taken off again.
         const axis = lineIntent(p, q, d.pendingOnReference || snap.reference)
         if (axis) addConstraint(sketch, { kind: axis, entity: id, inferred: true })
+        else if (perpendicular && d.chain) addConstraint(sketch, { kind: 'perpendicular', a: d.chain.entity, b: id, inferred: true })
       } else if (d.tool === 'rectangle') {
         const mode = modes.rectangle
         const corners = rectangleCorners(mode, pending)
@@ -904,11 +908,16 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
         // lies; on another piece's end, the far side runs through it.
         if (mode === 'threePoint' && snaps[2] && isAnchor(snaps[2])) addConstraint(sketch, { kind: 'pointOn', p: snaps[2], on: { line: ids[2] } })
       } else if (d.tool === 'polygon') {
-        const made = addPolygon(sketch, p, q, useRePrefs.getState().polygonSides, modes.polygon)
+        const shape = polygonPicks(p, q, modes.polygon)
+        const made = addPolygon(sketch, shape.centre, shape.at, useRePrefs.getState().polygonSides, shape.fit)
         if (!made) return { sketchDraft: { ...d, error: 'The polygon edges are too short. Click farther from the centre or choose fewer sides.' } }
         // The centre is held where it snapped, as a circle's is; a corner
         // put on another piece's end goes through it.
-        if (snaps[0]) holdAt(sketch, { entity: made.circle, at: 'center' }, snaps[0])
+        if (modes.polygon === 'diameter') {
+          if (snaps[0]) holdAt(sketch, { entity: made.lines[0], at: 'a' }, snaps[0])
+          if (snaps[1] && made.lines.length % 2 === 0) holdAt(sketch, { entity: made.lines[made.lines.length / 2], at: 'a' }, snaps[1])
+          else if (snaps[1] && isAnchor(snaps[1])) addConstraint(sketch, { kind: 'pointOn', p: snaps[1], on: { curve: made.rim } })
+        } else if (snaps[0]) holdAt(sketch, { entity: made.circle, at: 'center' }, snaps[0])
         if (snaps[1] && isAnchor(snaps[1]) && modes.polygon === 'inscribed') addConstraint(sketch, { kind: 'coincident', p: snaps[1], q: { entity: made.lines[0], at: 'a' } })
       } else if (d.tool === 'circle') {
         const mode = modes.circle
@@ -1435,10 +1444,17 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
       const pieces = share !== undefined && share > 0 ? sharePieces(sketch) : []
       const report: ShareReport | undefined = pieces.length > 0 ? { chains: {}, shared: [], junctions: [], corners: 0 } : undefined
       let error: string | null = null
+      let completed = 0
+      let skipped = 0
       for (const i of targets) {
         if (!chains[i] || fitted[i]) continue
-        error = (report ? fitChainShared(sketch, fitted, i, chains[i], d.tolerance, options, pieces, share!, report) : fitChain(sketch, fitted, i, chains[i], d.tolerance, options)) ?? error
+        const reason = report ? fitChainShared(sketch, fitted, i, chains[i], d.tolerance, options, pieces, share!, report) : fitChain(sketch, fitted, i, chains[i], d.tolerance, options)
+        if (reason) {
+          skipped++
+          error ??= reason
+        } else completed++
       }
+      if (completed && skipped) error = `Fitted ${completed} of ${completed + skipped} chains. ${error}`
       const { shareReport: _last, ...rest } = d
       void _last
       let next = settle({ ...rest, sketch, fitted, selection: [], ...(report ? { shareReport: report } : {}) }, before)
@@ -1451,7 +1467,7 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
           next = settle(next)
           return next.report && !next.report.ok ? new Map(next.report.unmet.map((u) => [u.id, u.residual])) : null
         })
-      return { sketchDraft: { ...next, error } }
+      return { sketchDraft: { ...next, error: next.error ?? error } }
     }),
 
   refitChains: (chains, options = DEFAULT_FIT_OPTIONS) =>
@@ -1573,7 +1589,15 @@ export const sketchSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'startS
         for (const e of picked.slice(1)) {
           const relation = { kind: 'collinear' as const, line: e.id, on: { line: picked[0].id } }
           if (hasPickedRelation(sketch, relation)) continue
-          layAlong(sketch, e.id, picked[0].id)
+          const first = picked[0]
+          const freePair = picked.length === 2 && first.kind === 'line' && e.kind === 'line' &&
+            !first.fixed && !e.fixed && !first.points?.length && !e.points?.length &&
+            !before.constraints.some(c => !c.driven && constraintEntities(c).some(id => id === first.id || id === e.id))
+          const placed = freePair ? placeFreeCollinear(first, e) : undefined
+          if (placed) {
+            const [a, b] = placed
+            sketch.entities = sketch.entities.map(line => line.id === a.id ? a : line.id === b.id ? b : line)
+          } else layAlong(sketch, e.id, first.id)
           id = addConstraint(sketch, relation)
         }
         if (!id) return { sketchDraft: { ...d, error: 'These lines are already collinear.' } }

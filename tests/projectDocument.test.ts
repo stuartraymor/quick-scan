@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startHeadless, stlBytes, type Headless } from './commandKit'
 import { boxMesh } from './helpers'
 import { headlessProjectIo } from '../src/app/headlessProject'
-import { recentProjectTargets, type ProjectWriter } from '../src/app/projectWriter'
+import { recentProjectTargets, type ProjectWriter } from '../src/app/persistence/writer'
 import { useDocument } from '../src/state/documentStore'
-import type { ProjectIo } from '../src/app/projectIo'
+import type { ProjectIo } from '../src/app/persistence/projectIo'
 
 vi.setConfig({ testTimeout: 60_000 })
 const BOX = stlBytes(boxMesh(40, 40))

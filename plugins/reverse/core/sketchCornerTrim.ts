@@ -21,7 +21,7 @@ export interface CornerTrimOptions { mode: CornerTrimMode; radiusMm: number; add
  *  points that decided it. `joined`, when set, is the sharp join of two
  *  separate lines that a fillet is made from: as in QUICKSURFACE, applying it
  *  takes two undo steps, the join and then the fillet. */
-export type CornerTrimResult = { ok: true; sketch: Sketch; changedIds: number[]; farAnchors: { anchor: Anchor; to: Vec2 }[]; radiusMm?: number; rms?: number; usedPoints?: number; shape?: 'sharp' | 'arc'; unswept?: boolean; confirm?: string; profile?: Vec2[]; joined?: Sketch; exact?: boolean } | { ok: false; error: string }
+export type CornerTrimResult = { ok: true; sketch: Sketch; changedIds: number[]; farAnchors: { anchor: Anchor; to: Vec2 }[]; radiusMm?: number; rms?: number; usedPoints?: number; shape?: 'sharp' | 'arc'; unswept?: boolean; noNearbySection?: boolean; confirm?: string; profile?: Vec2[]; joined?: Sketch; exact?: boolean } | { ok: false; error: string }
 /** Nothing to do: the same pieces and relations, with every number within
  *  1e-9 mm. A polyline corner drawn by mouse can meet to 1e-14 rather than
  *  exactly; making those ends bit-identical is not a corner, and must not
@@ -331,7 +331,11 @@ export function buildCornerTrim(source: Sketch, ids: readonly number[], options:
   if (mode === 'autoFillet' && chains) {
     const start = (d: Side) => (d.line[d.near][0] - corner[0]) * d.direction[0] + (d.line[d.near][1] - corner[1]) * d.direction[1]
     read = analyseCornerProfile({ corner, dirA: a.direction, dirB: b.direction, reachA: a.reach, reachB: b.reach, startA: start(a), startB: start(b) }, chains)
-    if (read.kind === 'none') return fail(read.reason)
+    if (read.kind === 'none') {
+      if (!read.noNearbySection || !swept) return fail(read.reason)
+      const join = buildCornerTrim(source, ids, { ...options, mode: 'trim' }, points, ends, chains, swept)
+      return join.ok ? { ...join, noNearbySection: true } : join
+    }
     shape = read.kind; profile = read.used; usedPoints = read.used.length
     if (!read.confident) confirm = `Check the preview: ${read.doubt ?? 'the scan only weakly supports this round'}.`
     if (read.kind === 'sharp') mode = 'trim'

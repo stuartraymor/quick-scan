@@ -10,7 +10,7 @@
 import { writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { datumTraces } from '../core/datums'
-import { arcAbout, type ArcMode, circleFrom, type CircleMode, drawClicks, rectangleCorners, type RectangleMode, tangentArc } from '../core/draw'
+import { arcAbout, type ArcMode, circleFrom, type CircleMode, drawClicks, polygonPicks, rectangleCorners, type RectangleMode, tangentArc } from '../core/draw'
 import { anchorPoint, anchorsOf, arcThrough, constraintEntities, type Constraint, entityOf, polygonCorners, type PolygonFit, type Sketch, type SketchEntity } from '../core/sketch'
 import { snapSketchPoint, type SnapContext } from '../core/snap'
 import { chainArcStart, MAX_HISTORY, splineClosesAt } from '../state/reSketchDraft'
@@ -369,8 +369,9 @@ class Runner {
       case 'arc':
         return (modes.arc === 'center' ? arcAbout(p, q, w) : arcThrough(p, q, w)) ? 1 : 0
       case 'polygon': {
-        const c = polygonCorners(p, q, prefs.polygonSides, modes.polygon)
-        return c ? c.length + (modes.polygon === 'inscribed' ? 1 : 2) : 0
+        const shape = polygonPicks(p, q, modes.polygon)
+        const c = polygonCorners(shape.centre, shape.at, prefs.polygonSides, shape.fit)
+        return c ? c.length + (shape.fit === 'inscribed' ? 1 : 2) : 0
       }
     }
     return 0

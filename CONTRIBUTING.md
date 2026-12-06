@@ -13,6 +13,8 @@ want a change to also reach upstream ScanRuler, send it there and sign their
 CLA. The rest of this file (dependency licence policy, tests, style) applies to
 this fork in full.
 
+The [developer guide](docs/development.md#find-a-feature) maps features to their source, entry points and tests.
+
 Quick Scan specifics:
 
 - Product work follows the existing layout: command tabs in

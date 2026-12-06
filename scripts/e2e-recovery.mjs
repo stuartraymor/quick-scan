@@ -30,7 +30,7 @@ try {
     useStore.setState({ showBackfaces: false })
   })
   await page.waitForFunction(async () => {
-    const { RecoveryStorage } = await import('/src/app/recoveryStorage.ts')
+    const { RecoveryStorage } = await import('/src/app/persistence/recoveryStorage.ts')
     const db = new RecoveryStorage()
     try { const rows = await db.list(); return rows.length && !(await db.read(rows[0].id)).manifest.scan.showBackfaces }
     finally { db.close() }
@@ -61,7 +61,7 @@ try {
   check(true, 'restored work stays dirty until explicitly downloaded')
   // 1.3.74: the checkpoint a restore came from is let go of once it is back.
   await page.waitForFunction(async (id) => {
-    const { RecoveryStorage } = await import('/src/app/recoveryStorage.ts')
+    const { RecoveryStorage } = await import('/src/app/persistence/recoveryStorage.ts')
     const db = new RecoveryStorage()
     try { return !(await db.list()).some((row) => row.id === id) } finally { db.close() }
   }, {}, restoredId)
@@ -76,19 +76,25 @@ try {
   check(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), 'a browser download clears the leave-page warning')
   await new Promise((resolve) => setTimeout(resolve, 2500))
   check(await page.evaluate(async () => {
-    const { RecoveryStorage } = await import('/src/app/recoveryStorage.ts')
+    const { RecoveryStorage } = await import('/src/app/persistence/recoveryStorage.ts')
     const db = new RecoveryStorage()
     try { return (await db.list()).length === 1 } finally { db.close() }
   }), 'a browser download keeps the local checkpoint')
   // A save the desktop's writer confirms on disk (a stand-in for it here,
   // kept for the rest of the run) is saved, and lets the checkpoint go.
   await page.evaluate(() => { window.quickScanFiles = { saveProject: async (name) => ({ canceled: false, name, token: 'e2e-writer', backup: null }), recent: async () => [], clear: async () => [], open: async () => { throw new Error('none') }, onChanged: () => () => {}, remember: async () => [] } })
+  const downloadedName = await page.evaluate(async () => {
+    const { useStore } = await import('/src/state/store.ts')
+    const previous = useStore.getState().projectName
+    useStore.getState().setProjectName('Confirmed revision')
+    return previous
+  })
   await page.click('[data-test="save-project"]')
   await waitStatus('No unsaved changes')
   check(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), 'successful Save Project clears the leave-page warning')
   // 1.3.74: and the checkpoint with it — the file holds it all.
   await page.waitForFunction(async () => {
-    const { RecoveryStorage } = await import('/src/app/recoveryStorage.ts')
+    const { RecoveryStorage } = await import('/src/app/persistence/recoveryStorage.ts')
     const db = new RecoveryStorage()
     try { return (await db.list()).length === 0 } finally { db.close() }
   })
@@ -121,6 +127,15 @@ try {
   await waitStatus('Unsaved changes')
   check(true, 'edits made during project packing are not marked as downloaded')
   await page.click('[data-test="save-project"]')
+  await waitStatus('No unsaved changes')
+  await page.evaluate(async name => {
+    const { useStore } = await import('/src/state/store.ts')
+    useStore.getState().setProjectName(name ?? '')
+  }, downloadedName)
+  await waitStatus('Unsaved changes')
+  check(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))),
+    'after a confirmed save, returning to an older downloaded revision warns on close')
+  await page.evaluate(async () => (await import('/src/state/store.ts')).useStore.getState().setProjectName('Confirmed revision'))
   await waitStatus('No unsaved changes')
   // The empty box Add dimension leaves open for the next one is a kind in
   // hand, not work; one with a slot filled is.
@@ -198,7 +213,7 @@ try {
   check(true, 'storage failure is visible and manual project saving still works')
 
   const results = await page.evaluate(async () => {
-    const { RecoveryStorage } = await import('/src/app/recoveryStorage.ts')
+    const { RecoveryStorage } = await import('/src/app/persistence/recoveryStorage.ts')
     const { collectProject, emptySources } = await import('/src/app/project.ts')
     const manifest = collectProject(emptySources(), null, 'test').manifest
     const a = new RecoveryStorage(), b = new RecoveryStorage()

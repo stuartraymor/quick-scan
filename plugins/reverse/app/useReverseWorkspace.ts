@@ -25,7 +25,7 @@ import { reSceneOf } from '../viewer/reScene'
 import { useControlNet } from '../state/controlNetStore'
 import { useZebra } from '../state/zebraStore'
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { EDGE_MIN_FEATURE_MM, type EdgeChains } from '../../../src/core/flat/edges'
+import type { EdgeChains } from '../../../src/core/flat/edges'
 import type { Vec2 } from '../../../src/core/flat/types'
 import type { Vec3 } from '../../../src/core/types'
 import { useHistory } from '../../../src/state/historyStore'
@@ -235,7 +235,8 @@ export function useReverseWorkspace({
     // ("Ignore small segments of N points") left out.
     const cutting = outline
       ? clientRef.current?.meshOutline(draft.frame)
-      : clientRef.current?.section(origin, n, EDGE_MIN_FEATURE_MM)
+      // Short, isolated intersections still belong to the editable reference.
+      : clientRef.current?.section(origin, n, 0)
     cutting
       ?.then((cut) => {
         if (stale) return

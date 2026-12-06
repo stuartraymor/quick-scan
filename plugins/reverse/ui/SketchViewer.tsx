@@ -17,6 +17,7 @@ import { sceneTheme } from '../../../src/viewer/viewThemes'
 import { useFlatSceneSettings } from '../../../src/ui/FlatViewer'
 import type { SketchChains } from '../app/useReverseWorkspace'
 import { useReverse } from '../state/reStore'
+import { SketchManipulator } from './SketchManipulator'
 import { SketchBrushOverlay } from './SketchBrushOverlay'
 import { SketchExtraOverlay } from './SketchExtraOverlay'
 import { SketchSelectionTools } from './SketchSelectionTools'
@@ -123,7 +124,10 @@ export function SketchViewer({
     }
     scene.onDimensionEdit = (id, value) => dimensionRef.current(id, value)
     scene.onDimensionMove = (id, p, begin) => dimensionMoveRef.current(id, p, begin)
-    scene.onViewChange = (centre, upp) => viewRef.current(centre, upp)
+    scene.onViewChange = (centre, upp) => {
+      viewRef.current(centre, upp)
+      containerRef.current?.dispatchEvent(new Event('sketchviewchange'))
+    }
     sceneRef.current = scene
     setActiveScene(scene)
     readyRef.current(scene)
@@ -138,6 +142,7 @@ export function SketchViewer({
 
   return (
     <div className="viewport" ref={containerRef} data-test="sketch-viewport">
+      <SketchManipulator scene={activeScene} />
       <SketchBrushOverlay scene={activeScene} chainsOf={chainsOf} />
       <SketchCornerTrimOverlay scene={activeScene} chainsOf={chainsOf} />
       <SketchMirrorOverlay scene={activeScene} />

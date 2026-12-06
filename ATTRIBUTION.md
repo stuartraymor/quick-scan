@@ -34,7 +34,9 @@ the upstream author and do not bind contributors to this fork.
 | Open CASCADE Technology (via `occt-wasm`) | LGPL-2.1 with OCCT exception | Loaded as a separate `.wasm` file; unmodified |
 | meshStep | AGPL-3.0-only | By the ScanRuler author; STEP importer |
 | Electron | MIT | Desktop shell; Chromium licenses in `LICENSES.chromium.html` |
-| Three.js, React, Zustand, three-mesh-bvh, fflate, meshoptimizer, manifold-3d | MIT / permissive | See each package |
+| Three.js, React, React DOM, Scheduler, Zustand, three-mesh-bvh, fflate, meshoptimizer | MIT | Notices in `public/licenses/runtime-components.txt` |
+| manifold-3d, Comlink | Apache-2.0 | License texts in `public/licenses/runtime-components.txt` |
+| occt-wasm TypeScript wrappers | MIT OR Apache-2.0 | Both wrapper versions are attributed with the runtime notices. The compiled OCCT kernels use LGPL-2.1-only. |
 | Bundled fonts | SIL OFL 1.1 | License files in `public/fonts/` |
 | viridisLite colour maps | MIT, © 2015 Simon Garnier | Notice in `src/core/field/colormapData.ts` |
 | Instant Meshes (field-aligned quad layout) | BSD-3-Clause, © 2015 Wenzel Jakob, Daniele Panozzo, Marco Tarini, Olga Sorkine-Hornung | Ported to TypeScript in `plugins/reverse/core/freeform/instant/` for Auto Freeform; licence below and beside the port |

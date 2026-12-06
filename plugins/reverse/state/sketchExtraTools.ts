@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Vec2 } from '../../../src/core/flat/types'
-import { directedArcSketch, duplicateSelected, middleLineSelected, mirrorSelected, offsetSelected, slotSketch, tangentArcSketch, trimAt, trimStroke, type SketchEditResult } from '../core/sketchEdits'
+import { directedArcSketch, duplicateSelected, middleLineSelected, mirrorSelected, panelOffset, slotFromSide, slotSketch, tangentArcSketch, trimAt, trimStroke, type SketchEditResult } from '../core/sketchEdits'
 import { useReverse } from './reStore'
 
 function apply(result: SketchEditResult, preserveSatisfied = false): boolean {
@@ -26,9 +26,9 @@ export function duplicateSketchSelection(delta: Vec2 = [10, 0]): boolean {
   const d = useReverse.getState().sketchDraft
   return d ? apply(duplicateSelected(d.sketch, d.selection, delta)) : false
 }
-export function offsetSketchSelection(distance: number): boolean {
+export function offsetSketchSelection(distance: number, twoSided = false): boolean {
   const d = useReverse.getState().sketchDraft
-  return d ? apply(offsetSelected(d.sketch, d.selection, distance)) : false
+  return d ? apply(panelOffset(d.sketch, d.selection, distance, twoSided)) : false
 }
 export function middleLineSketchSelection(): boolean {
   const d = useReverse.getState().sketchDraft
@@ -42,6 +42,11 @@ export function trimSketchStroke(path: readonly Vec2[], reach: number): boolean 
   const d = useReverse.getState().sketchDraft
   return d ? apply(trimStroke(d.sketch, path, reach), true) : false
 }
+export function addSketchSlotFromSide(a: Vec2, b: Vec2, opposite: Vec2): boolean {
+  const draft = useReverse.getState().sketchDraft
+  return draft ? apply(slotFromSide(draft.sketch, a, b, opposite)) : false
+}
+
 export function addSketchSlot(from: Vec2, to: Vec2, width: number): boolean {
   const d = useReverse.getState().sketchDraft
   return d ? apply(slotSketch(d.sketch, from, to, width)) : false

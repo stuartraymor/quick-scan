@@ -24,11 +24,11 @@ import { dimPlaceAt, dimShape, distanceAxisAt, withDistanceAxis } from '../core/
 import { angleForSector } from '../core/angleSector'
 import { FAIL_COLOR, gradientPieces, PASS_COLOR, sketchDeviation } from '../core/sketchDeviation'
 import { useSketchAnalysis } from '../state/sketchAnalysisStore'
-import { arcAbout, circleFrom, DEFAULT_DRAW_MODES, rectangleCorners, tangentArc, type DrawModes } from '../core/draw'
+import { arcAbout, circleFrom, DEFAULT_DRAW_MODES, polygonPicks, rectangleCorners, tangentArc, type DrawModes } from '../core/draw'
 import { splineCurve } from '../core/sketchSpline'
 import { patternPieces, polygonCorners, sketchBounds, type SketchPatternSpec } from '../core/sketch'
 import { projectableAt, type Projectable } from '../core/project'
-import { lineIntent, snapSketchPoint, type SnapContext, type SnapKind } from '../core/snap'
+import { lineIntent, perpendicularChainPoint, snapSketchPoint, type SnapContext, type SnapKind } from '../core/snap'
 import { usePrefs } from '../../../src/state/prefsStore'
 import { useHeldDimension } from '../state/heldDimensionStore'
 import { fmtLen } from '../../../src/core/units'
@@ -147,7 +147,8 @@ function toolPreview(tool: string, pending: readonly Vec2[], cursor: Vec2, modes
   if (tool === 'polygon') {
     if (p.length !== 1) return []
     // The polygon and the circle it is drawn about.
-    return [...loop(polygonCorners(p[0], cursor, sides, modes.polygon)), ...circle({ c: p[0], r: len2(sub2(cursor, p[0])) })]
+    const { centre, at, fit } = polygonPicks(p[0], cursor, modes.polygon)
+    return [...loop(polygonCorners(centre, at, sides, fit)), ...circle({ c: centre, r: len2(sub2(at, centre)) })]
   }
   if (tool === 'circle') {
     if (modes.circle === 'threePoint') {
@@ -176,7 +177,7 @@ function toolPreview(tool: string, pending: readonly Vec2[], cursor: Vec2, modes
     // round to the first point when the cursor is on it.
     const closing = p.length >= 3 && len2(sub2(cursor, p[0])) < 1e-9
     const pts = closing ? [...p] : [...p, cursor].filter((q, i, all) => i === 0 || len2(sub2(q, all[i - 1])) > 1e-9)
-    return pts.length >= 2 ? [splineCurve({ pts, closed: closing })] : []
+    return pts.length >= 2 ? [splineCurve({ pts, closed: closing, interpolation: 'centripetal' })] : []
   }
   return []
 }
@@ -623,7 +624,10 @@ export function useSketchSceneSync({
       const snap = snapSketchPoint(draft.sketch, at.p, at.radius, snapFor(at.raw))
       // A spline's first point, the cursor back on it, closes the curve.
       const closing = draft.tool === 'spline' && splineClosesAt(draft.pending, at.p, at.radius)
-      fits.push(...toolPreview(draft.tool, draft.pending, closing ? draft.pending[0] : snap.point, useRePrefs.getState().drawModes, useRePrefs.getState().polygonSides))
+      const perpendicular = draft.tool === 'line' && draft.chain && draft.pending.length === 1 && !at.raw
+        ? perpendicularChainPoint(draft.sketch, draft.chain, draft.pending[0], snap, at.radius)
+        : null
+      fits.push(...toolPreview(draft.tool, draft.pending, closing ? draft.pending[0] : perpendicular ?? snap.point, useRePrefs.getState().drawModes, useRePrefs.getState().polygonSides))
       if (snap.kind) fits.push(...snapMark(snap.kind, snap.point, at.radius * 0.6))
       if (draft.tool === 'line' && draft.pending.length === 1) fits.push(...axisIntentMark(draft.pending[0], snap.point, at.radius * 0.55, draft.pendingOnReference || snap.reference))
       // Over the chain's last end the press is the sketch's: held and
@@ -775,7 +779,7 @@ export function useSketchSceneSync({
         }
         for (const env of c.envelopes) {
           const fit = lineFit(env[0], env[1])
-          if (fit) items.push({ fit, polyline: env, color: palette.datum, name: '', value: '', label: false, width: SKETCH_LINE.datum })
+          if (fit) items.push({ fit, polyline: env, color: '#ff0000', name: '', value: '', label: false, width: SKETCH_LINE.datum })
         }
         if (c.offsetLine && c.offsetLine.length > 1) {
           const fit = lineFit(c.offsetLine[0], c.offsetLine[1])

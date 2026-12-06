@@ -22,7 +22,12 @@ type Phase =
 export function useUpdater() {
   const api = bridge()
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
-  useEffect(() => api?.onProgress((p) => setPhase({ kind: 'downloading', pct: Math.round(p * 100) })), [api])
+  useEffect(() => api?.onProgress((p) => {
+    // A queued IPC progress event can arrive after the verified download.
+    setPhase(current => current.kind === 'downloading'
+      ? { kind: 'downloading', pct: Math.round(p * 100) }
+      : current)
+  }), [api])
   if (!api) return null
   const check = async () => {
     setPhase({ kind: 'checking' })

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest'
 import { addConstraint, addEntity, addRectangle, arcPoint, emptySketch, entityOf, type SketchArc, type SketchLine } from '../core/sketch'
-import { duplicateSelected, middleLineSelected, mirrorSelected, offsetSelected, slotSketch, tangentArcSketch, trimAt } from '../core/sketchEdits'
+import { duplicateSelected, middleLineSelected, mirrorSelected, offsetSelected, panelOffset, slotFromSide, slotSketch, tangentArcSketch, trimAt } from '../core/sketchEdits'
 import { findRegions } from '../core/regions'
 import { solveSketch } from '../core/solver'
 
@@ -77,10 +77,19 @@ describe('independent sketch edits', () => {
     expect(offsetSelected(s, ids, 4).ok).toBe(false)
     expect(offsetSelected(s, ids, 5).ok).toBe(false)
   })
-  it('pairs reversed line endpoints when making a middle line', () => {
+  it('offsets both ways at full distance and rejects an impossible inner circle atomically', () => {
+    const s = emptySketch()
+    const id = addEntity(s, { kind: 'circle', c: [0, 0], r: 3 })
+    const result = panelOffset(s, [id], 2, true)
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.sketch.entities.map(e => e.kind === 'circle' && e.r)).toEqual([3, 5, 1])
+    expect(panelOffset(s, [id], 4, true).ok).toBe(false)
+    expect(s.entities).toHaveLength(1)
+  })
+  it('extends the middle line by ten percent at each end for reversed parallel carriers', () => {
     const s = emptySketch(), a = addEntity(s, { kind: 'line', a: [0, 0], b: [10, 0] }), b = addEntity(s, { kind: 'line', a: [10, 4], b: [0, 4] })
     const r = middleLineSelected(s, [a, b]); expect(r.ok).toBe(true); if (!r.ok) return
-    expect(entityOf(r.sketch, r.ids[0])).toMatchObject({ a: [0, 2], b: [10, 2] })
+    expect(entityOf(r.sketch, r.ids[0])).toMatchObject({ a: [-1, 2], b: [11, 2] })
   })
   it('trims only an internal line span at bounded intersections and removes stale constraints', () => {
     const s = emptySketch(), line = addEntity(s, { kind: 'line', a: [0, 0], b: [10, 0] })
@@ -111,6 +120,17 @@ describe('independent sketch edits', () => {
     expect(findRegions(r.sketch)).toHaveLength(1)
     expect(slotSketch(s, [0, 0], [0, 0], 2).ok).toBe(false)
     expect(slotSketch(s, [0, 0], [2, 0], 0).ok).toBe(false)
+  })
+  it('places a slot between the drawn side and the width pick', () => {
+    for (const y of [-4, 4]) {
+      const result = slotFromSide(emptySketch(), [1, 0], [7, 0], [3, y])
+      expect(result.ok).toBe(true)
+      if (!result.ok) continue
+      const arcs = result.sketch.entities.filter((e): e is SketchArc => e.kind === 'arc')
+      expect(arcs.map(a => [a.c, a.r])).toEqual([[[7, y / 2], 2], [[1, y / 2], 2]])
+      expect(result.sketch.entities.filter(e => e.construction)).toHaveLength(1)
+      expect(findRegions(result.sketch)).toHaveLength(1)
+    }
   })
   it('creates a tangent arc with real endpoint coincidence and a tangent solver equation', () => {
     const s = emptySketch(), line = addEntity(s, { kind: 'line', a: [0, 0], b: [5, 0] })

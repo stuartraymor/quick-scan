@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import type { FlatScene } from '../../../src/viewer/FlatScene'
 import { entityPolyline } from '../core/sketch'
-import { duplicateSelected, offsetSelected } from '../core/sketchEdits'
+import { duplicateSelected, panelOffset } from '../core/sketchEdits'
 import { useReverse } from '../state/reStore'
 import { useSketchPresentation } from '../state/sketchPresentation'
 import { drawOnChange, sheetViewKey } from './sheetFollow'
@@ -10,11 +10,11 @@ import { drawOnChange, sheetViewKey } from './sheetFollow'
 /** Render proposed copies without touching the document, constraints or undo history. */
 export function SketchEditPreview({ scene }: { scene: FlatScene | null }) {
  const draft = useReverse(s => s.sketchDraft)
- const { edit, duplicateDelta, offsetDistance } = useSketchPresentation()
+ const { edit, duplicateDelta, offsetDistance, offsetTwoSided } = useSketchPresentation()
  const result = useMemo(() => !draft || !edit ? null : edit === 'duplicate'
   ? duplicateSelected(draft.sketch, draft.selection, duplicateDelta)
-  : offsetSelected(draft.sketch, draft.selection, offsetDistance),
- [draft?.sketch, draft?.selection, edit, duplicateDelta, offsetDistance])
+  : panelOffset(draft.sketch, draft.selection, offsetDistance, offsetTwoSided),
+ [draft?.sketch, draft?.selection, edit, duplicateDelta, offsetDistance, offsetTwoSided])
  const svg = useRef<SVGSVGElement>(null), path = useRef<SVGPathElement>(null)
  useEffect(() => {
   const el = svg.current, host = el?.parentElement

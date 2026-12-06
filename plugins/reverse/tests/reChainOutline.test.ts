@@ -178,13 +178,14 @@ describe('a sketch fitted with a chain too short to fit', () => {
     s().startSketch({ kind: 'world', axis: 'z', offset: 0 }, XY)
   })
 
-  it('skips it and names it, the rest fitted', () => {
-    const fitted = fitDraft({ chains: [rectangle([0, 0], [20, 10]), [[30, 0], [30.5, 0], [31, 0.1]]], fit: {}, options: DEFAULT_FIT_OPTIONS })
-    expect(fitted).toHaveLength(2)
+  it('preserves short section edges and reports an isolated point', () => {
+    const fitted = fitDraft({ chains: [rectangle([0, 0], [20, 10]), [[30, 0], [30.5, 0], [31, 0.1]], [[40, 0]]], fit: {}, options: DEFAULT_FIT_OPTIONS })
+    expect(fitted).toHaveLength(3)
     expect(fitted[0]).toMatchObject({ chain: 0, closed: true })
     expect(fitted[0].pieces).toHaveLength(4)
-    expect(fitted[1]).toMatchObject({ chain: 1, points: 3 })
-    expect(fitted[1].skipped).toMatch(/too few points/)
+    expect(fitted[1]).toMatchObject({ chain: 1, closed: false })
+    expect(fitted[1].pieces).toHaveLength(2)
+    expect(fitted[2].skipped).toMatch(/too few points/)
     expect(s().sketchDraft!.found.length).toBe(1)
   })
 

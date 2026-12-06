@@ -39,7 +39,7 @@ try{
  const before=await read();const ids=before.sketch.entities.map(e=>e.id);
  const rect=ids.slice(0,4),hub=ids[4],dot=ids[5],bar=ids[6],guide=ids[7],seed=ids[8];
  // ---- Linear, opened from Duplicate.
- await select(rect);await click('sketch-duplicate');await click('sketch-duplicate-pattern');
+ await select(rect);await click('sketch-duplicate');
  assert.ok(await page.$('[data-test=sketch-pattern-panel]'),'pattern panel open from Duplicate');
  assert.match(await text('[data-test=pattern-pieces]'),/4 pieces selected · instances include the original/);
  await type('pattern-d1-count',3);await type('pattern-d1-spacing',10);

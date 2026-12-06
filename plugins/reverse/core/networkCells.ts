@@ -599,11 +599,40 @@ export function readCells(scan: ScanPaths, nodes: readonly GraphNode[], curves: 
     const r = read(piece, [0, 0, 0])
     if (r.status === 'ok') candidates.push({ id, size: piece.triangles.length, sides: r.corners.length, seeded: seeded.has(id) })
   })
-  // On a closed scan the outside of the network is closed too; it is the
-  // largest region, unless a seed was put in it.
-  if (scanIsClosed(scan, inc) && candidates.length > 0) {
-    const largest = candidates.reduce((a, b) => (b.size > a.size ? b : a))
-    candidates.splice(candidates.indexOf(largest), 1)
+  // On a closed scan the largest region is the outside. The bounded floods
+  // above may already have rejected it. Compare the largest eligible cell
+  // against those regions before excluding it from Fill All.
+  if (candidates.length && scanIsClosed(scan, inc)) {
+    const largest = candidates.reduce((a, b) => b.size > a.size ? b : a)
+    if (!largest.seeded && !hasLargerRegion(largest.size)) candidates.splice(candidates.indexOf(largest), 1)
+  }
+
+  function hasLargerRegion(limit: number): boolean {
+    if (pieces.some(piece => piece.triangles.length > limit)) return true
+    // Revisit only truncated regions. Stop as soon as one is larger than
+    // the candidate, even if it covers most of a multi-million-face scan.
+    const seen = new Set<number>()
+    for (const piece of pieces) {
+      const start = piece.triangles[0]
+      if (!piece.leaked || start === undefined || seen.has(start)) continue
+      const queue = [start]
+      seen.add(start)
+      for (let i = 0; i < queue.length; i++) {
+        const t = queue[i]
+        for (let e = 0; e < 3; e++) {
+          const a = idx[3 * t + e], b = idx[3 * t + (e + 1) % 3]
+          if (marks.byEdge.has(edgeKey(a, b))) continue
+          across(scan, inc, t, a, b, nb)
+          for (const other of nb) {
+            if (seen.has(other)) continue
+            seen.add(other)
+            queue.push(other)
+            if (queue.length > limit) return true
+          }
+        }
+      }
+    }
+    return false
   }
   const unfilled = candidates.filter((c) => !c.seeded).map((c) => ({ seed: insidePoint(scan, pieces[c.id].triangles), sides: c.sides }))
   return { faces, cells, unfilled }

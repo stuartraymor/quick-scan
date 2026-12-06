@@ -200,6 +200,10 @@ function arcsTangentPoint(a: SketchArc, b: SketchArc, tol: number): Vec2 | null 
  * tangency was added.
  */
 export function joinEnds(sketch: Sketch, p: Anchor, q: Anchor, gap: number, exactCarrier = false): boolean {
+  return joinCarriers(sketch, p, q, gap, exactCarrier ? 'exact' : 'near')
+}
+
+function joinCarriers(sketch: Sketch, p: Anchor, q: Anchor, gap: number, tangency: 'near' | 'exact' | 'none'): boolean {
   const ea = entityOf(sketch, p.entity)
   const eb = entityOf(sketch, q.entity)
   if (!ea || !eb) return false
@@ -210,7 +214,7 @@ export function joinEnds(sketch: Sketch, p: Anchor, q: Anchor, gap: number, exac
   const within = (x: Vec2 | null) => x && len2(sub2(x, pa)) <= reach && len2(sub2(x, pb)) <= reach
   let meet: Vec2 = mid
   let tangent = false
-  const tanTol = exactCarrier ? 1e-9 : gap * TANGENT_SHARE
+  const tanTol = tangency === 'exact' ? 1e-9 : gap * TANGENT_SHARE
 
   if (ea.kind === 'line' && eb.kind === 'line') {
     const x = lineIntersection(ea, eb)
@@ -218,7 +222,7 @@ export function joinEnds(sketch: Sketch, p: Anchor, q: Anchor, gap: number, exac
   } else if ((ea.kind === 'line' && eb.kind === 'arc') || (ea.kind === 'arc' && eb.kind === 'line')) {
     const line = (ea.kind === 'line' ? ea : eb) as SketchLine
     const arc = (ea.kind === 'arc' ? ea : eb) as SketchArc
-    const t = tangentPoint(line, arc, tanTol)
+    const t = tangency === 'none' ? null : tangentPoint(line, arc, tanTol)
     if (t && within(t)) {
       meet = t
       tangent = true
@@ -227,7 +231,7 @@ export function joinEnds(sketch: Sketch, p: Anchor, q: Anchor, gap: number, exac
       if (within(x)) meet = x!
     }
   } else if (ea.kind === 'arc' && eb.kind === 'arc') {
-    const t = arcsTangentPoint(ea, eb, tanTol)
+    const t = tangency === 'none' ? null : arcsTangentPoint(ea, eb, tanTol)
     if (t && within(t)) {
       meet = t
       tangent = true
@@ -388,7 +392,10 @@ export function inferCorners(
     if (alreadyJoined(sketch, p, q)) continue
     const apart = gapOf(sketch, p, q)
     if (apart <= gap || (corner && Number.isFinite(apart))) {
-      if (joinEnds(sketch, p, q, Math.max(gap, apart))) report.tangent++
+      // Two pieces enclosing an area must meet at two distinct ends. A
+      // tangent between their carriers would merge those ends into one.
+      const tangency = closed && order.length === 2 ? 'none' : 'near'
+      if (joinCarriers(sketch, p, q, Math.max(gap, apart), tangency)) report.tangent++
       report.joined++
     } else report.open++
   }

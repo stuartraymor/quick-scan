@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Saving the session as a project and opening one, outside React: the data
-// half is in ./project, the archive in core/project, the document identity
+// half is in ../project, the archive in core/project, the document identity
 // in state/documentStore. What is here is the order things have to happen in
 // on load — scan, its alignment, reference, image, then the stores, then
 // everything measured rather than stored — and it is the one copy of it: the
@@ -10,33 +10,33 @@
 // code as the Save and Open buttons.
 
 import type { RefObject } from 'react'
-import { meshUnitsOf } from '../core/meshUnits'
-import type { ElementKind } from '../core/types'
-import type { MeshWorkerClient } from '../core/workerClient'
-import type { SceneManager } from '../viewer/SceneManager'
-import { captureProjectView, readProjectView } from '../viewer/projectView'
-import { useStore } from '../state/store'
-import { creaseSetting } from '../core/geometry/crease'
-import { unpackHidden } from '../core/hiddenTriangles'
-import { useDeviation } from '../state/deviationStore'
-import { useThickness } from '../state/thicknessStore'
-import { useFlat } from '../state/flatStore'
-import { saveTarget, useDocument, type DocumentOrigin } from '../state/documentStore'
-import { forgetKeptParts, keepUnownedParts, projectSections } from './projectSections'
-import type { ArchiveMember, UnpackedProject } from '../core/project/archive'
-import { PROJECT_EXTENSION, projectStem, rigidFromJson, type ProjectManifest } from '../core/project/manifest'
-import { recentProjectTargets, type ProjectWriter } from './projectWriter'
-import { saveFile } from './exports'
-import { blankManifest, prepareProjectState, collectProject, projectHasContent, projectUnsaved, readAs, sessionIsDirty, workAtRisk, type SourceFiles } from './project'
-import { APP_VERSION } from '../version'
-import type { PackedProject } from '../commands/host'
-import type { ImportQueue } from './importQueue'
-import { prepareScan, prepareNominal, prepareImage, runImport, type PreparedScan, type PreparedNominal, type PreparedImage } from './imports'
-import { bundleFiles } from './scanFiles'
-import type { ProjectSnapshot } from './projectSnapshot'
-import { projectReaderFor } from './projectReaders'
-import { openWorkQuestion } from './openWork'
-import type { OpenWork } from './projectSections'
+import { meshUnitsOf } from '../../core/meshUnits'
+import type { ElementKind } from '../../core/types'
+import type { MeshWorkerClient } from '../../core/workerClient'
+import type { SceneManager } from '../../viewer/SceneManager'
+import { captureProjectView, readProjectView } from '../../viewer/projectView'
+import { useStore } from '../../state/store'
+import { creaseSetting } from '../../core/geometry/crease'
+import { unpackHidden } from '../../core/hiddenTriangles'
+import { useDeviation } from '../../state/deviationStore'
+import { useThickness } from '../../state/thicknessStore'
+import { useFlat } from '../../state/flatStore'
+import { saveTarget, useDocument, type DocumentOrigin } from '../../state/documentStore'
+import { forgetKeptParts, keepUnownedParts, projectSections } from '../projectSections'
+import type { ArchiveMember, UnpackedProject } from '../../core/project/archive'
+import { PROJECT_EXTENSION, projectStem, rigidFromJson, type ProjectManifest } from '../../core/project/manifest'
+import { recentProjectTargets, type ProjectWriter } from './writer'
+import { saveFile } from '../exports'
+import { blankManifest, prepareProjectState, collectProject, projectHasContent, projectUnsaved, readAs, sessionIsDirty, workAtRisk, type SourceFiles } from '../project'
+import { APP_VERSION } from '../../version'
+import type { PackedProject } from '../../commands/host'
+import type { ImportQueue } from '../importQueue'
+import { prepareScan, prepareNominal, prepareImage, runImport, type PreparedScan, type PreparedNominal, type PreparedImage } from '../imports'
+import { bundleFiles } from '../scanFiles'
+import type { ProjectSnapshot } from './snapshot'
+import { projectReaderFor } from '../projectReaders'
+import { openWorkQuestion } from '../openWork'
+import type { OpenWork } from '../projectSections'
 
 /** Packing and reading the archive — the worker in the app, the functions headless. */
 export interface ProjectArchive {

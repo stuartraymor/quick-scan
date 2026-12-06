@@ -5,8 +5,8 @@
 // their bytes, not their names: a scan replaced by another under the same
 // file name is still a change.
 
-import type { collectProject } from './project'
-import { keptParts, projectSections } from './projectSections'
+import type { collectProject } from '../project'
+import { keptParts, projectSections } from '../projectSections'
 
 export type ProjectSnapshot = ReturnType<typeof collectProject>
 

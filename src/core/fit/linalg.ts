@@ -23,17 +23,27 @@ export { cross, dot } from '../vec'
  */
 export function choleskySolve(n: number, a: Float64Array, b: Float64Array, tiny = 1e-12): Float64Array | null {
   const L = new Float64Array(n * n)
+  // Cholesky fill can extend right of a row's first nonzero, never left
+  // of it. Independent sketch chains leave long leading runs of zeros.
+  const first = new Int32Array(n)
+  for (let i = 0; i < n; i++) {
+    const ri = i * n
+    let k = 0
+    while (k < i && a[ri + k] === 0) k++
+    first[i] = k
+  }
   for (let j = 0; j < n; j++) {
     const rj = j * n
     let d = a[rj + j]
-    for (let k = 0; k < j; k++) d -= L[rj + k] * L[rj + k]
+    for (let k = first[j]; k < j; k++) d -= L[rj + k] * L[rj + k]
     if (!(d > tiny)) return null
     const ljj = Math.sqrt(d)
     L[rj + j] = ljj
     for (let i = j + 1; i < n; i++) {
+      if (first[i] > j) continue
       const ri = i * n
       let s = a[ri + j]
-      for (let k = 0; k < j; k++) s -= L[ri + k] * L[rj + k]
+      for (let k = Math.max(first[i], first[j]); k < j; k++) s -= L[ri + k] * L[rj + k]
       L[ri + j] = s / ljj
     }
   }
@@ -41,7 +51,7 @@ export function choleskySolve(n: number, a: Float64Array, b: Float64Array, tiny 
   for (let i = 0; i < n; i++) {
     const ri = i * n
     let s = b[i]
-    for (let k = 0; k < i; k++) s -= L[ri + k] * y[k]
+    for (let k = first[i]; k < i; k++) s -= L[ri + k] * y[k]
     y[i] = s / L[ri + i]
   }
   const x = new Float64Array(n)

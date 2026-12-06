@@ -169,6 +169,7 @@ export function detached(e: SketchEntity): SketchEntity {
   if (!('points' in e)) return e
   const { points: _points, scatter: _scatter, ...rest } = e
   if ('pointWeights' in rest) delete rest.pointWeights
+  if ('axisFitOffset' in rest) delete rest.axisFitOffset
   return rest as SketchEntity
 }
 
@@ -183,7 +184,7 @@ export function rotateEntity(e: SketchEntity, angle: number): SketchEntity {
   const points = 'points' in e && e.points ? e.points.map((q) => rotate(q, c, s)) : undefined
   switch (e.kind) {
     case 'line':
-      return { ...e, a: rotate(e.a, c, s), b: rotate(e.b, c, s), ...(points ? { points } : {}) }
+      return { ...e, a: rotate(e.a, c, s), b: rotate(e.b, c, s), ...(e.axisFitOffset ? { axisFitOffset: rotate(e.axisFitOffset, c, s) } : {}), ...(points ? { points } : {}) }
     case 'arc':
       return { ...e, c: rotate(e.c, c, s), start: e.start + angle, ...(points ? { points } : {}) }
     case 'circle':

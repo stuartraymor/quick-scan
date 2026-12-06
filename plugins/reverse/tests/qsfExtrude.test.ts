@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { decodeQsfExtrude } from '../core/qsfExtrude';
+import { decodeQsfExtrude } from '../core/exchange/qsf/extrude';
 function sample() {
  const record = new Uint8Array(222), metadata = new Uint8Array(220), cache = new Uint8Array(28);
  const v=new DataView(record.buffer), m=new DataView(metadata.buffer), c=new DataView(cache.buffer);
@@ -30,6 +30,12 @@ describe('verified QSF extrusion whitelist',()=>{
   const x=sample();expect(()=>decodeQsfExtrude(x.record,x.metadata,{...x.sketch,links:[]})).toThrow('dependency');
   x.cache[12]=255;expect(()=>decodeQsfExtrude(x.record,x.metadata,x.sketch,x.cache)).toThrow('cache dependency');
   x.metadata[144]=1;expect(()=>decodeQsfExtrude(x.record,x.metadata,x.sketch)).toThrow('metadata flags');
+ });
+ it('accepts the second verified native metadata word and retains its bytes',()=>{
+  const x=sample();new DataView(x.metadata.buffer).setUint32(144,0x31005000,true);
+  const imported=decodeQsfExtrude(x.record,x.metadata,x.sketch,x.cache);
+  expect(imported.depth).toBe(12);expect(imported.metadata).toEqual(x.metadata);
+  x.metadata[146]=1;expect(()=>decodeQsfExtrude(x.record,x.metadata,x.sketch,x.cache)).toThrow('metadata flags');
  });
  it('rejects invalid depth and malformed names',()=>{
   const x=sample();new DataView(x.record.buffer).setFloat64(190,NaN,true);expect(()=>decodeQsfExtrude(x.record,x.metadata,x.sketch)).toThrow('depth');

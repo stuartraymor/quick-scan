@@ -64,6 +64,8 @@ export interface SegmentedChain {
 }
 
 export interface SegmentOptions {
+  /** Preserve short mesh section runs as their measured edges in the sketch. */
+  preserveShortRuns?: boolean
   /** Millimetres a piece may miss its points by; the chain's scatter says
    *  otherwise. A typed tolerance is taken as it stands — `detail` scales
    *  only the one read off the chain. */
@@ -633,8 +635,20 @@ export function kindsOfChain(chain: readonly Vec2[], kinds: readonly ('line' | '
 export function segmentChain(chain: readonly Vec2[], opts: SegmentOptions = {}): SegmentedChain {
   const { spacing, scatter, closed, points } = chainStatistics(chain)
   const n = points.length
-  if (n < 4) throw new FitError('The chain has too few points to fit anything to.')
   const tolerance = opts.tolerance ?? Math.max(TOLERANCE_SCATTERS * scatter, TOLERANCE_SPACING * spacing)
+  if (n < 4) {
+    if (!opts.preserveShortRuns || n < 2) throw new FitError('The chain has too few points to fit anything to.')
+    const segments: ChainSegment[] = []
+    for (let lo = 0; lo < n - (closed ? 0 : 1); lo++) {
+      const hi = (lo + 1) % n, edge = [points[lo], points[hi]]
+      if (Math.hypot(edge[0][0] - edge[1][0], edge[0][1] - edge[1][1]) <= 1e-8) continue
+      const fit = lineOf(edge)
+      if (!fit) throw new FitError('The short section has an invalid edge.')
+      segments.push({ kind: 'line', lo, hi, points: edge, fit })
+    }
+    if (!segments.length) throw new FitError('The short section has no measurable edge.')
+    return { segments, points, closed, scatter, spacing, tolerance }
+  }
   const levels = detailLevels(tolerance, opts.detail)
   const tol: Tolerances = { line: levels.wave, arc: levels.arc }
   const minPoints = Math.max(3, opts.minPoints ?? 4)

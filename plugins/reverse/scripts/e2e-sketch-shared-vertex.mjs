@@ -8,7 +8,7 @@ const { re } = reverseHelpers(page)
 const at = p => re(p=>window.__re.sheet().sheetScreenPoint(p),p)
 const read = () => re(()=> {
   const d=window.__re.store.getState().sketchDraft
-  return {sketch:d.sketch, selection:d.selection, ok:d.report.ok, error:d.error}
+  return {sketch:d.sketch, selection:d.selection, selectedPoint:d.selectedPoint, ok:d.report.ok, error:d.error}
 })
 const near=(p,q,tol=0.035)=> Math.hypot(p[0]-q[0],p[1]-q[1]) < tol
 try {
@@ -36,7 +36,10 @@ try {
     await click(page,'[data-test=sketch-tool-select]')
     const start=await at([-2,3])
     await page.mouse.click(start.x,start.y)
-    assert((await read()).selection.length===1)
+    const picked=await read()
+    assert.deepEqual(picked.selection,[])
+    assert(picked.selectedPoint && ((picked.selectedPoint.entity===1 && picked.selectedPoint.at==='b') ||
+      (picked.selectedPoint.entity===2 && picked.selectedPoint.at==='a')), 'click selects the shared endpoint')
     await page.mouse.move(start.x,start.y); await page.mouse.down()
     for(const point of [[1,1],[5,-4]]) {
       const p=await at(point)

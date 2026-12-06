@@ -216,21 +216,18 @@ export function sketchDeviation(sketch: Sketch, chains: readonly (readonly Vec2[
   return { runs, stats, reach: look }
 }
 
-/** Gradient colour for a deviation over tolerance ratio: green at 0, amber
- *  at the tolerance, red at twice it and beyond. */
-export function gradientColor(ratio: number): string {
-  const r = Math.max(0, Math.min(2, ratio)) / 2
-  const stops: [number, [number, number, number]][] = [[0, [47, 191, 113]], [0.5, [240, 190, 50]], [1, [229, 72, 77]]]
-  let k = 0
-  while (k < stops.length - 2 && r > stops[k + 1][0]) k++
-  const [t0, c0] = stops[k], [t1, c1] = stops[k + 1]
-  const f = (r - t0) / (t1 - t0 || 1)
-  const hex = (v: number) => Math.round(v).toString(16).padStart(2, '0')
-  return `#${hex(c0[0] + f * (c1[0] - c0[0]))}${hex(c0[1] + f * (c1[1] - c0[1]))}${hex(c0[2] + f * (c1[2] - c0[2]))}`
-}
+export const PASS_COLOR = '#009900'
+export const FAIL_COLOR = '#4f0000'
+export const GRADIENT_LIMIT = 5
 
-export const PASS_COLOR = '#2fbf71'
-export const FAIL_COLOR = '#e5484d'
+/** The native gradient keeps every passing sample green. The failing range
+ * runs from yellow to red, then turns gray beyond five times tolerance. */
+export function gradientColor(ratio: number): string {
+  if (ratio <= 1) return PASS_COLOR
+  if (ratio > GRADIENT_LIMIT) return '#323232'
+  const green = Math.round(153 * (GRADIENT_LIMIT - ratio) / (GRADIENT_LIMIT - 1))
+  return '#99' + green.toString(16).padStart(2, '0') + '00'
+}
 
 /** A run cut into pieces of one gradient colour each: the deviation over
  *  the tolerance quantised to `levels` steps per tolerance. */
@@ -239,7 +236,8 @@ export function gradientPieces(run: DeviationRun, tolerance: number, levels = 8)
   for (let i = 1; i < run.pts.length; i++) {
     const a = run.d[i - 1], b = run.d[i]
     if (a === null || b === null) continue
-    const level = Math.round(((a + b) / 2 / tolerance) * levels) / levels
+    const ratio = (a + b) / 2 / tolerance
+    const level = ratio > 1 && ratio <= GRADIENT_LIMIT ? Math.min(GRADIENT_LIMIT, Math.ceil(ratio * levels) / levels) : ratio
     const color = gradientColor(level)
     const last = out.at(-1)
     if (last && last.color === color && last.pts.at(-1) === run.pts[i - 1]) last.pts.push(run.pts[i])

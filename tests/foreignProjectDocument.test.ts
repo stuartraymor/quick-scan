@@ -7,7 +7,7 @@ import { registerProjectReader } from '../src/app/projectReaders'
 import { unpackProject } from '../src/core/project/archive'
 import { useDocument } from '../src/state/documentStore'
 import { useStore } from '../src/state/store'
-import type { ProjectWriter } from '../src/app/projectWriter'
+import type { ProjectWriter } from '../src/app/persistence/writer'
 
 vi.setConfig({ testTimeout: 60_000 })
 it('foreign conversion never gives Save the original file as a write-back target', async () => {

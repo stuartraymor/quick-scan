@@ -1,7 +1,7 @@
 {
   "name": "quick-scan",
   "private": true,
-  "version": "1.4.3",
+  "version": "1.4.11",
   "type": "module",
   "license": "AGPL-3.0-only",
   "author": "Stefan Hermann (CNC Kitchen) <stefan@cnckitchen.com>",
@@ -98,7 +98,7 @@
     "puppeteer-core": "^25.6.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.0",
-    "vitest": "^3.0.0"
+    "vitest": "4.1.12"
   },
   "productName": "Quick Scan"
 }

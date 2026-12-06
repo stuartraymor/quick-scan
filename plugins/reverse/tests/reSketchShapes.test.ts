@@ -4,6 +4,7 @@
 // pieces with the relations they hold among themselves, and the relations
 // a sketch handed in as coordinates is given where its ends meet.
 
+import { polygonPicks } from '../core/draw'
 import { describe, expect, it } from 'vitest'
 import type { Vec2 } from '../../../src/core/flat/types'
 import { datumTraces } from '../core/datums'
@@ -210,4 +211,14 @@ describe('relations inferred on a sketch handed in as coordinates', () => {
     expect(inferRelations(s, new Set([loose]))).toBe(2)
     expect(s.constraints.length - before).toBe(2)
   })
+})
+
+it('fits the Hexagon command circle across the two picked corners', () => {
+  const { centre, at, fit } = polygonPicks([1, 3], [9, 7], 'diameter')
+  expect(centre).toEqual([5, 5])
+  const corners = polygonCorners(centre, at, 6, fit)!
+  expect(corners[0][0]).toBeCloseTo(1, 12)
+  expect(corners[0][1]).toBeCloseTo(3, 12)
+  expect(corners[3][0]).toBeCloseTo(9, 12)
+  expect(corners[3][1]).toBeCloseTo(7, 12)
 })

@@ -9,11 +9,23 @@ test('remembers newest first and moves repeats to the top', () => {
 });
 test('refuses unsupported or relative paths', () => { const n = r.load(list).length; r.remember(list, path.join(dir, 'x.exe')); r.remember(list, 'rel.stl'); assert.equal(r.load(list).length, n); });
 test('caps the list', () => { for (let i = 0; i < 20; i++) r.remember(list, mk(`f${i}.obj`)); assert.equal(r.load(list).length, r.MAX); });
-test('reads only listed files and flags missing ones', () => {
+test('reads only listed files and flags missing ones', async () => {
   const p = mk('listed.ply'); r.remember(list, p);
-  assert.equal(r.read(list, p).data.toString(), 'x');
-  assert.throws(() => r.read(list, mk('unlisted.ply')), /not in the recent list/);
+  assert.equal((await r.read(list, p)).data.toString(), 'x');
+  await assert.rejects(r.read(list, mk('unlisted.ply')), /not in the recent list/);
   fs.unlinkSync(p); assert.equal(r.describe(list).find(e => e.path === p).exists, false);
+});
+test('recent reads preserve an entire multi-chunk file and reject a directory', async () => {
+  const p = mk('chunked.ply');
+  const bytes = Buffer.alloc(4 * 1024 * 1024 + 17, 33);
+  bytes[bytes.length - 1] = 115;
+  fs.writeFileSync(p, bytes);
+  r.remember(list, p);
+  assert.deepEqual((await r.read(list, p)).data, bytes);
+  const folder = path.join(dir, 'folder.stl');
+  fs.mkdirSync(folder);
+  r.remember(list, folder);
+  await assert.rejects(r.read(list, folder));
 });
 test('corrupt file is an empty list; clear empties', () => { fs.writeFileSync(list, '{nope'); assert.deepEqual(r.load(list), []); r.remember(list, mk('z.stl')); assert.deepEqual(r.clear(list), []); });
 
@@ -47,11 +59,21 @@ test('project save refuses an archive that does not read back, and leaves the fi
   const target = path.join(dir, 'readback.scanruler');
   const good = Uint8Array.from([0x50, 0x4b, 5, 5]);
   await r.writeProject(target, good);
-  const readFile = fs.promises.readFile;
-  fs.promises.readFile = async (...args) => { const b = await readFile(...args); b[b.length - 1] ^= 0xff; return b; };
+  // Damage the very last byte of the staged archive, past the first read chunk.
+  const open = fs.promises.open;
+  const bytes = Buffer.alloc(1024 * 1024 + 17, 6);
+  bytes.write('PK');
+  fs.promises.open = async (file, flags, ...rest) => {
+    if (flags === 'r' && file.endsWith('.tmp')) {
+      const damaged = await open(file, 'r+');
+      try { await damaged.write(Buffer.from([0]), 0, 1, bytes.length - 1); }
+      finally { await damaged.close(); }
+    }
+    return open(file, flags, ...rest);
+  };
   try {
-    await assert.rejects(r.writeProject(target, Uint8Array.from([0x50, 0x4b, 6, 6])), /did not read back/);
-  } finally { fs.promises.readFile = readFile; }
+    await assert.rejects(r.writeProject(target, bytes), /did not read back/);
+  } finally { fs.promises.open = open; }
   assert.deepEqual(fs.readFileSync(target), Buffer.from(good));
   assert.equal(fs.readdirSync(dir).filter(name => name.endsWith('.tmp')).length, 0);
 });

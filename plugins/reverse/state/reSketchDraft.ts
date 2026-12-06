@@ -241,7 +241,7 @@ export function splineDraft(d: SketchDraft, closed: boolean): SketchDraft {
   const pts = d.pending.map((p): Vec2 => [p[0], p[1]])
   if (pts.length < 2 || (closed && pts.length < 3)) return { ...d, ...toolIdle(), error: null }
   const before = cloneSketch(d.sketch)
-  const id = addEntity(d.sketch, { kind: 'spline', pts, ...(closed ? { closed: true } : {}) })
+  const id = addEntity(d.sketch, { kind: 'spline', pts, ...(closed ? { closed: true } : { interpolation: 'centripetal' }) })
   const e = entityOf(d.sketch, id)
   if (e?.kind === 'spline') (d.snaps ?? []).forEach((hold, i) => hold && i < pts.length && holdAt(d.sketch, { entity: id, at: splineAnchor(e, i) }, hold))
   return { ...settle({ ...d, ...toolIdle(), tool: 'select' }, before), selection: [id] }
@@ -296,7 +296,7 @@ export function fitChain(
     return null
   }
   try {
-    const cut = options.arcs ? arcsOfChain(chain, options.arcs, tolerance !== null ? { tolerance } : {}) : segmentChain(chain, { detail: options.detail, ...(tolerance !== null ? { tolerance } : {}) })
+    const cut = options.arcs ? arcsOfChain(chain, options.arcs, tolerance !== null ? { tolerance } : {}) : segmentChain(chain, { preserveShortRuns: true, detail: options.detail, ...(tolerance !== null ? { tolerance } : {}) })
     let order = placeSegments(sketch, cut)
     // Lines are laid along the axes before the corners are made, so the
     // corners are where the level lines cross — and the pieces of one wall,

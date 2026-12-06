@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest'
-import { decodeQsfSurface } from '../core/qsfSurface'
+import { decodeQsfSurface } from '../core/exchange/qsf/surface'
 
 function fixture(withLink = false) {
   const name = 'Freeform', nameEnd = 124 + name.length * 2

@@ -16,6 +16,38 @@ export interface SectionSource {
 }
 export class ReferenceCancelled extends Error { constructor() { super('Reference collection cancelled.'); this.name = 'ReferenceCancelled' } }
 
+/** The auxiliary radial sections in a revolved sketch. Native measurements
+ * with counts two, three and four omit the starting ray and keep only existing
+ * vertices on the positive radial half of each remaining cutting plane. */
+export async function collectRadialReference(source: SectionSource, frame: SectionFrame, count: number, current: () => boolean): Promise<Vec2[][]> {
+  if (!Number.isInteger(count) || count < 2 || count > 200) throw new Error('Sections must be a whole number from 2 to 200.')
+  const output: Vec2[][] = []
+  let points = 0
+  for (let i = 1; i < count; i++) {
+    if (!current()) throw new ReferenceCancelled()
+    const angle = 2 * Math.PI * i / count, c = Math.cos(angle), s = Math.sin(angle)
+    const basisU = frame.basisU.map((v, k) => v * c - frame.normal[k] * s) as Vec3
+    const normal = frame.normal.map((v, k) => v * c + frame.basisU[k] * s) as Vec3
+    const cut = await source.section(frame.origin, normal, 0)
+    if (!current()) throw new ReferenceCancelled()
+    for (const chain of chainsOfEdges(projectCut(cut, { ...frame, normal, basisU }))) {
+      const first = chain[0], last = chain[chain.length - 1]
+      if (!first) continue
+      const outside = chain.findIndex(p => p[0] < 0)
+      const closed = first[0] === last[0] && first[1] === last[1]
+      const ordered = closed && outside >= 0 ? [...chain.slice(outside, -1), ...chain.slice(0, outside)] : chain
+      let run: Vec2[] = []
+      for (const p of ordered) {
+        if (p[0] >= 0) { run.push(p); points++ }
+        else if (run.length) { if (run.length > 1) output.push(run); run = [] }
+      }
+      if (run.length > 1) output.push(run)
+      if (points > REFERENCE_POINT_LIMIT) throw new Error('The radial stack exceeds the reference point limit. Reduce the section count.')
+    }
+  }
+  return output
+}
+
 /** Distances along the selected plane normal, measured from its origin,
  *  bounded by the worker's actual scan box rather than a guessed sphere. */
 export function stackExtentOf(bounds: { min: Vec3; max: Vec3 }, frame: SectionFrame): StackExtent {

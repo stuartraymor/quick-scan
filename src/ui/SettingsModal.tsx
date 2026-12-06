@@ -9,6 +9,7 @@
 
 import { useEffect, useState, useSyncExternalStore, type InputHTMLAttributes } from 'react'
 import { useAgentConnectionHint } from '../commands/agentSetup'
+import { UnitChoices } from './UnitChoices'
 import { COLORMAPS, colormapById, cssRgb, legendGradient } from '../core/field/colormap'
 import { CREASE_ANGLE_DEG, CREASE_ANGLE_MAX, CREASE_ANGLE_MIN, CREASE_ANGLE_STEP, type CreaseMode } from '../core/geometry/crease'
 import { MESH_UNITS, type MeshUnits } from '../core/meshUnits'
@@ -226,21 +227,8 @@ export function SettingsModal() {
         <div className="settings-page" data-page="workspace" hidden={page !== 'workspace'}>
         <h3>Units</h3>
         <div className="setting">
-          <span id="units-label">Lengths in</span>
-          <div className="keys" role="radiogroup" aria-labelledby="units-label">
-            {DISPLAY_UNITS.map((u) => (
-              <button
-                key={u.id}
-                role="radio"
-                aria-checked={units === u.id}
-                className={units === u.id ? 'on' : undefined}
-                data-test={`units-${u.id}`}
-                onClick={() => setUnits(u.id)}
-              >
-                {u.label}
-              </button>
-            ))}
-          </div>
+          <span id="display-units-label">Lengths in</span>
+          <UnitChoices labelId="display-units-label" choices={DISPLAY_UNITS} value={units} onChange={setUnits} />
           <small>
             What is shown and typed. Files, projects and agent answers stay in millimetres.
           </small>

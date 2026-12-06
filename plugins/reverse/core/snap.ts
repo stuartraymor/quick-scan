@@ -15,7 +15,7 @@
 
 import type { Vec2 } from '../../../src/core/flat/types'
 import { len2, sub2 } from '../../../src/core/flat/vec2'
-import { anchorPoint, anchorsOf, axisRelationOf, nearestOnEntity, quadrantsOf, type Anchor, type Sketch, type SketchLine } from './sketch'
+import { anchorPoint, anchorsOf, axisRelationOf, entityOf, nearestOnEntity, quadrantsOf, type Anchor, type Sketch, type SketchLine } from './sketch'
 import { lineIntersection } from './corners'
 import { traceFoot, traceNear, traceOffset, type DatumPlane, type DatumTrace } from './datums'
 import type { DimPick } from './draw'
@@ -78,6 +78,24 @@ export function lineIntent(from: Vec2, to: Vec2, referenceSnapped = false): 'hor
   return axisRelationOf(from, to, referenceSnapped ? 0 : undefined)
 }
 
+/** Project a free polyline endpoint onto the normal through the preceding
+ * segment's end when the pointer is within reach and within one degree.
+ * Explicit point snaps and absolute axis inference retain priority. */
+export function perpendicularChainPoint(sketch: Sketch, from: Anchor | null, start: Vec2, snap: SnapResult, radius: number): Vec2 | null {
+  if (!from || snap.kind || snap.reference || radius <= 0 || lineIntent(start, snap.point)) return null
+  const prior = entityOf(sketch, from.entity)
+  if (prior?.kind !== 'line') return null
+  const direction = sub2(prior.b, prior.a)
+  const length = len2(direction)
+  const delta = sub2(snap.point, start)
+  const span = len2(delta)
+  if (length < 1e-9 || span <= radius) return null
+  const ux = direction[0] / length, uy = direction[1] / length
+  const error = delta[0] * ux + delta[1] * uy
+  if (Math.abs(error) > Math.min(radius, span * Math.sin(Math.PI / 180))) return null
+  return [snap.point[0] - error * ux, snap.point[1] - error * uy]
+}
+
 /** The original line is a temporary drawing aid, not a self-referencing
  *  constraint. Its endpoint can return to its original position or extend
  *  along its original infinite carrier. Radius is the caller's screen-pixel
@@ -100,6 +118,26 @@ export function snapLineDrag(original: SketchLine, at: 'a' | 'b', spot: Vec2, ra
   const t = ((spot[0] - original.a[0]) * dx + (spot[1] - original.a[1]) * dy) / (length * length)
   const foot: Vec2 = [original.a[0] + t * dx, original.a[1] + t * dy]
   return len2(sub2(spot, foot)) <= radius * 0.65 ? { point: foot, kind: 'carrier' } : { point: spot, kind: null }
+}
+
+/** A drag extends or shortens the line by the distance travelled in
+ * sheet coordinates. Acquire a nearby crossing on the original carrier. */
+export function extrapolateLineEnd(line: SketchLine, end: 'a' | 'b', press: Vec2, release: Vec2, reach: number, crossings: readonly Vec2[]): Vec2 {
+  const start = line[end], fixed = end === 'a' ? line.b : line.a
+  const axis = sub2(start, fixed), length = len2(axis)
+  const motion = sub2(release, press), travel = len2(motion)
+  if (!(length > 1e-9 && travel > 1e-9)) return start
+  let along = length + Math.sign(axis[0] * motion[0] + axis[1] * motion[1]) * travel
+  let best = reach
+  for (const point of crossings) {
+    const distance = len2(sub2(point, release))
+    if (distance <= best) {
+      const v = sub2(point, fixed)
+      const projected = (v[0] * axis[0] + v[1] * axis[1]) / length
+      if (projected > 1e-7) { along = projected; best = distance }
+    }
+  }
+  return along <= 1e-7 ? start : [fixed[0] + axis[0] * along / length, fixed[1] + axis[1] * along / length]
 }
 
 /** How near, in pick radii, a line's end in the hand comes to an alignment

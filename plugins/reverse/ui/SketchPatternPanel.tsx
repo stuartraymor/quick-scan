@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLength } from '../../../src/app/useUnits'
 import { useSketchPattern, type PatternPick } from '../state/sketchPatternStore'
+import { openSketchEditPanel } from '../state/sketchToolActions'
 import { useReverse } from '../state/reStore'
 import { curveOf } from '../core/curveEval'
 import { entityOf } from '../core/sketch'
@@ -100,7 +101,8 @@ export function SketchPatternPanel() {
   const copies = st.preview?.ok && st.ids.length ? Math.round(count / st.ids.length) : 0
   const sketch = useReverse.getState().sketchDraft?.sketch
   return <section className="draftbox" data-test="sketch-pattern-panel" aria-label="Duplicate / Pattern">
-    <div className="sec-head">Duplicate / Pattern</div>
+    <div className="sec-head">Duplicate selected</div>
+    <button type="button" data-test="sketch-duplicate-xy" onClick={()=>openSketchEditPanel('duplicate')}>Copy by X and Y</button>
     <p className="hint" data-test="pattern-pieces">{st.ids.length} {st.ids.length === 1 ? 'piece' : 'pieces'} selected · instances include the original</p>
     <div className="moderow" role="radiogroup" aria-label="Pattern mode">
       {MODES.map((m) => <button key={m.mode} role="radio" title={m.hint} aria-checked={spec.mode === m.mode} className={spec.mode === m.mode ? 'on' : undefined} data-test={`pattern-mode-${m.mode}`} onClick={() => st.setMode(m.mode)}>{m.label}</button>)}

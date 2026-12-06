@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Whether there is unsaved work, and a checkpoint of it kept in this browser
-// (recoveryStorage.ts) for a page closed or crashed before Save Project.
+// (persistence/recoveryStorage.ts) for a page closed or crashed before Save Project.
 // Only the fields a project saves are watched: picking, progress and
 // pointer motion must not serialise a large measurement set. A draft with
 // work in it is not in a project, but it still earns the leave-page
@@ -22,8 +22,8 @@ import { elementDraftHolds } from './openWork'
 import { watchUnsaved } from './project'
 import { useShell } from '../state/shellStore'
 import { ProjectClient } from '../core/project/projectClient'
-import { RecoveryStorage, type CheckpointInfo } from './recoveryStorage'
-import { ProjectSnapshotCache, type ProjectSnapshot } from './projectSnapshot'
+import { RecoveryStorage, type CheckpointInfo } from './persistence/recoveryStorage'
+import { ProjectSnapshotCache, type ProjectSnapshot } from './persistence/snapshot'
 
 type Snapshot = ProjectSnapshot
 export interface RecoveryStatus {
@@ -207,6 +207,9 @@ export function useRecovery(capture: () => Snapshot, blocked: () => boolean, ope
 
   const markSaved = (snapshot: Snapshot) => {
     saved.current = cache.key(snapshot)
+    // A confirmed write supersedes the previous browser download. Returning
+    // to its contents is now an edit relative to the file on disk.
+    downloaded.current = null
     // Nothing changed while it was written: the file holds what the slot does.
     if (cache.inspect().signature === saved.current) clearSlot.current()
     refresh.current()

@@ -17,6 +17,8 @@
   <a href="CHANGELOG.md">Changelog</a>
   &nbsp;·&nbsp;
   <a href="docs/manual.md">Manual</a>
+  &nbsp;·&nbsp;
+  <a href="docs/development.md#find-a-feature">Developer guide</a>
 </p>
 
 > **Young software (1.x).** Quick Scan is under active development. It is useful for

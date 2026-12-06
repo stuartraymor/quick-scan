@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // 2D Sketch overhaul 4 acceptance: live tolerance analysis on a scanned
 // plate. A line drawn along the bottom edge climbs 0.4 mm off it over 20 mm,
-// so with ±0.1 mm it passes along its first quarter and fails after; the
+// so with ±0.05 mm it passes along its first eighth and fails after; the
 // colours split on the sheet, the stats read it, and changing the tolerance
 // (in inches too) or moving the line's end updates it at once. Gradient
 // mode shades it.
@@ -27,13 +27,13 @@ try{
  await page.evaluate(async entities=>{const r=window.__re.store;r.setState({sketchDraft:null});r.getState().startSketch({kind:'world',axis:'z',offset:0},{origin:[0,0,0],normal:[0,0,1],basisU:[1,0,0],basisV:[0,1,0]},entities);},entities);await sleep(900);
  await page.evaluate(()=>window.__re.sheet().zoomTo?.([-12,-17,12,-12]));await sleep(300);
  await page.$eval('[data-test=sketch-analysis]',e=>e.click());await sleep(300);
- const legend=await text('[data-test=sketch-analysis-legend]');assert.match(legend,/within ±0\.1000? mm/);
+ const legend=await text('[data-test=sketch-analysis-legend]');assert.match(legend,/within ±0\.0500? mm/);
  const stats=await text('[data-test=sketch-analysis-stats]');const pass=await text('[data-test=sketch-analysis-pass]');
  console.log('stats',stats,'|',pass);
  assert.match(stats,/max 0\.4000 mm/);
- const share=Number(pass.match(/([\d.]+) %/)[1]);assert.ok(Math.abs(share-25)<1.5,'25 % of the line passes: '+share);
+ const share=Number(pass.match(/([\d.]+) %/)[1]);assert.ok(Math.abs(share-12.5)<1.5,'12.5 % of the line passes: '+share);
  let c=await colours();console.log('colours',JSON.stringify(c));
- assert.ok(c['#2fbf71']>=1&&c['#e5484d']>=1,'green and red portions drawn');
+ assert.ok(c['#009900']>=1&&c['#4f0000']>=1,'green and red portions drawn');
  await page.screenshot({path:out+'/01-pass-fail.png'});
  // Tolerance 0.3 mm: 75 % passes, immediately.
  await page.$eval('[data-test=sketch-analysis-options]',e=>e.click());await sleep(150);
@@ -44,13 +44,13 @@ try{
  // Moving the line's far end onto the edge: all of it passes.
  await page.evaluate(()=>{const s=window.__re.store.getState();const sk=structuredClone(s.sketchDraft.sketch);sk.entities[0].b=[10,-15];s.setSketch(sk)});await sleep(300);
  const shareAll=Number((await text('[data-test=sketch-analysis-pass]')).match(/([\d.]+) %/)[1]);assert.equal(shareAll,100);
- c=await colours();assert.ok(!c['#e5484d'],'no red once on the edge');
+ c=await colours();assert.ok(!c['#4f0000'],'no red once on the edge');
  await page.evaluate(()=>window.__re.store.getState().undoSketch());await sleep(300);
  // Gradient: several shades along the climbing line.
  await page.$eval('[data-test=sketch-analysis-mode-gradient]',e=>e.click());await sleep(300);
  c=await colours();const shades=Object.keys(c).filter(h=>h!=='#000000'&&h!=='#3d8fd6');console.log('gradient',JSON.stringify(c));
  assert.ok(shades.length>=4,'gradient shades: '+shades.length);
- assert.match(await text('[data-test=sketch-analysis-legend]'),/≥ 0\.6000? mm/);
+ assert.match(await text('[data-test=sketch-analysis-legend]'),/1\.5000? mm/);
  await page.screenshot({path:out+'/02-gradient.png'});
  // Inches: the tolerance reads 0.0118 in and the geometry is unchanged.
  const before=await page.evaluate(()=>JSON.stringify(window.__re.store.getState().sketchDraft.sketch.entities));
@@ -64,6 +64,6 @@ try{
  fs.writeFileSync(out+'/result.json',JSON.stringify({passed:true,stats,share,share3,shades:shades.length,inches},null,2));
  // Off: no colours.
  await page.$eval('[data-test=sketch-analysis]',e=>e.click());await sleep(300);c=await colours();
- assert.ok(!c['#2fbf71']&&!c['#e5484d'],'analysis off clears the colours');
- assert.deepEqual(consoleErrors,[]);console.log('PASS tolerance analysis: 25 % → 75 % → 100 %, gradient',shades.length,'shades, inches field',inches);
+ assert.ok(!c['#009900']&&!c['#4f0000'],'analysis off clears the colours');
+ assert.deepEqual(consoleErrors,[]);console.log('PASS tolerance analysis: 12.5 % → 75 % → 100 %, gradient',shades.length,'shades, inches field',inches);
 }catch(e){await page.screenshot({path:out+'/failure.png'});console.log(await page.evaluate(()=>document.body.innerText.slice(-1500)));throw e;}finally{await browser.close()}

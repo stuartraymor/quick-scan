@@ -31,7 +31,7 @@ await test('collinear-through-end-picks',async()=>{
 await test('duplicate-active-units',async()=>{
  await seed();const [a,b]=await safe();await seed([{kind:'line',a,b}])
  await re(async()=>{(await import('/src/state/prefsStore.ts')).usePrefs.getState().setUnits('in')})
- await pick([(a[0]+b[0])/2,a[1]]);await click(page,'[data-test=sketch-duplicate]')
+ await pick([(a[0]+b[0])/2,a[1]]);await click(page,'[data-test=sketch-duplicate]');await click(page,'[data-test=sketch-duplicate-xy]')
  const fill=async(id,v)=>{await click(page,'[data-test='+id+']');await page.keyboard.down('Control');await page.keyboard.press('a');await page.keyboard.up('Control');await page.keyboard.type(v);await page.keyboard.press('Tab')}
  await fill('sketch-duplicate-x','1');await fill('sketch-duplicate-y','0');await click(page,'[data-test=sketch-edit-apply]')
  const d=await state(),made=d.sketch.entities.at(-1)

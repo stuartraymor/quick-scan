@@ -6,7 +6,7 @@ import { hiddenMaskOf, packHidden, shownTriangles, unpackHidden } from '../src/c
 import { packProject, unpackProject } from '../src/core/project/archive'
 import { validateManifest } from '../src/core/project/manifest'
 import { applyDeviationPart, applyScanPart, collectProject, prepareProjectState } from '../src/app/project'
-import { snapshotKey } from '../src/app/projectSnapshot'
+import { snapshotKey } from '../src/app/persistence/snapshot'
 import { useStore } from '../src/state/store'
 import { useDeviation } from '../src/state/deviationStore'
 import { fresh, sources } from './projectKit'

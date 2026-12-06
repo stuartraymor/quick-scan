@@ -25,7 +25,7 @@ import { useDocument } from '../state/documentStore'
 import { isProjectFile } from '../app/useProject'
 import { foreignProjectAccept } from '../app/projectReaders'
 import { APP_VERSION } from '../version'
-import { AppMenu, OPEN_FILE_EVENT } from './AppMenu'
+import { AppMenu, filesBridge, OPEN_FILE_EVENT, readDesktopFile } from './AppMenu'
 import { SaveWarning } from './SaveWarning'
 import type { MeshFormat } from '../core/exportMesh'
 import type { StepStyle } from '../core/exportStep'
@@ -219,14 +219,24 @@ export function TopBar({
   useEffect(() => {
     const open = (e: Event) => onLoadRef.current((e as CustomEvent<File>).detail, true)
     window.addEventListener(OPEN_FILE_EVENT, open)
-    return () => window.removeEventListener(OPEN_FILE_EVENT, open)
+    const files = filesBridge()
+    let opening = Promise.resolve()
+    const unsubscribe = files?.onAssociatedProject?.(path => {
+      opening = opening.then(async () => {
+        const file = await readDesktopFile(files, path)
+        await onLoadRef.current(file, true)
+      }).catch(error => useStore.getState().setError(error instanceof Error ? error.message : String(error)))
+    })
+    return () => { unsubscribe?.(); window.removeEventListener(OPEN_FILE_EVENT, open) }
   }, [])
   const onLoad = (file: File | undefined, fromRecent = false) => {
+    // Allow re-picking the same file.
+    for (const ref of [openRef, scanRef, cadRef]) if (ref.current) ref.current.value = ''
     if (file) {
       // The desktop app keeps the list of recent documents; a file opened from
       // that list is already on it.
       if (!fromRecent) void (window as unknown as { quickScanFiles?: { remember(f: File): Promise<unknown> } }).quickScanFiles?.remember(file)
-      if (isProjectFile(file.name)) onOpenProject(file)
+      if (isProjectFile(file.name)) return onOpenProject(file)
       else if (isImageFile(file.name)) {
         onOpenImage(file)
       } else if (isModelFile(file.name)) onOpenScan(file)
@@ -240,8 +250,6 @@ export function TopBar({
               : `Unsupported file type — use a .${PROJECT_EXTENSION} project, STL, PLY, OBJ, 3MF, STEP, IGES, ASC, XYZ, PNG or JPEG.`,
           )
     }
-    // Allow re-picking the same file.
-    for (const ref of [openRef, scanRef, cadRef]) if (ref.current) ref.current.value = ''
   }
   const onLoadRef = useRef(onLoad)
   onLoadRef.current = onLoad

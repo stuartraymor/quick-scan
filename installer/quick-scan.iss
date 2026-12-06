@@ -60,9 +60,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 DisableProgramGroupPage=yes
-; Quick Scan is closed by PrepareToInstall below (gently, then forced); the
-; Restart Manager alone does not close an Electron app in a silent install.
-CloseApplications=force
+; Leave open projects under user control during setup and removal.
+CloseApplications=no
 RestartApplications=no
 MinVersion=10.0
 #ifdef Sign
@@ -75,7 +74,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
 WelcomeLabel1=Welcome to Quick Scan
-WelcomeLabel2=This will install Quick Scan {#AppVersion} on your computer.%n%nQuick Scan turns 3D scans into measured, editable CAD: fit primitives, align, compare against CAD and rebuild the part as STEP. Everything runs locally on your PC.%n%nIt is recommended that you close other applications before continuing.
+WelcomeLabel2=This will install Quick Scan {#AppVersion} on your computer.%n%nUse Quick Scan to fit primitives, align a scan, compare it with CAD and rebuild the part for STEP export. Geometry processing runs on your PC.
 FinishedHeadingLabel=Quick Scan is ready
 FinishedLabelNoIcons=Quick Scan {#AppVersion} has been installed on your computer.
 FinishedLabel=Quick Scan {#AppVersion} has been installed. Open it from the Start menu or the shortcuts you selected.
@@ -89,6 +88,8 @@ Name: "associate"; Description: "Open .scanruler project files with {#AppName}";
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "debug.log,chrome_debug.log"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\ATTRIBUTION.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE-AGPL-3.0.txt"; Flags: ignoreversion
+Source: "..\public\licenses\*.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\public\fonts\OFL-*.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [INI]
 Filename: "{app}\Quick Scan source code.url"; Section: "InternetShortcut"; Key: "URL"; String: "{#RepoUrl}"
@@ -119,55 +120,48 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#StringChange(AppN
 Filename: "{app}\{#AppExe}"; Flags: nowait; Check: IsRelaunch
 
 [Code]
-function QuickScanRunning(): Boolean;
-var
-  Code: Integer;
-begin
-  Exec(ExpandConstant('{cmd}'), '/C tasklist /FI "IMAGENAME eq {#AppExe}" /NH | find /I "{#AppExe}" >nul', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  Result := Code = 0;
-end;
+// Windows denies write access to an executable while its image is running.
+// Check the chosen installation only. Opening an existing handle writes no bytes.
+function OpenExistingForWrite(FileName: String; Access, Share, Security,
+  Disposition, Flags: LongWord; Template: THandle): THandle;
+  external 'CreateFileW@kernel32.dll stdcall';
+function CloseFileHandle(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
 
-// Close every running Quick Scan: first as a window close would (it keeps its
-// recovery checkpoint), then, after 8 s, forced. Never /T: Setup itself may have
-// been started by Quick Scan (in-app update) and must not be closed with it.
-procedure CloseQuickScan();
+function InstalledImageInUse(): Boolean;
 var
-  Code, I: Integer;
+  FileName: String;
+  Handle: THandle;
 begin
-  if not QuickScanRunning() then exit;
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM "{#AppExe}"', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  for I := 1 to 16 do
-  begin
-    if not QuickScanRunning() then exit;
-    Sleep(500);
-  end;
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "{#AppExe}"', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  for I := 1 to 10 do
-  begin
-    if not QuickScanRunning() then exit;
-    Sleep(500);
-  end;
+  FileName := ExpandConstant('{app}\{#AppExe}');
+  Result := False;
+  if not FileExists(FileName) then exit;
+  Handle := OpenExistingForWrite(FileName, $40000000, 7, 0, 3, 0, 0);
+  Result := Handle = THandle(-1);
+  if not Result then CloseFileHandle(Handle);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Attempt: Integer;
 begin
   Result := '';
-  if not QuickScanRunning() then exit;
-  if not WizardSilent() then
-    if MsgBox('Quick Scan is open. Setup will close it before installing (work since your last save is kept in its recovery checkpoint).' + #13#10#13#10 + 'Close Quick Scan and continue?', mbConfirmation, MB_OKCANCEL) <> IDOK then
+  // An in-app update starts Setup as the previous process is exiting.
+  if Pos('/RELAUNCH', Uppercase(GetCmdTail)) > 0 then
+    for Attempt := 1 to 16 do
     begin
-      Result := 'Quick Scan is still open. Close it, then run Setup again.';
-      exit;
+      if not InstalledImageInUse() then exit;
+      Sleep(250);
     end;
-  CloseQuickScan();
-  if QuickScanRunning() then
-    Result := 'Quick Scan could not be closed. Close it, then run Setup again.';
+  if InstalledImageInUse() then
+    Result := 'Setup cannot replace Quick Scan.exe. Save and close Quick Scan, check write access to the installation folder, then retry.';
 end;
 
 function InitializeUninstall(): Boolean;
 begin
-  CloseQuickScan();
-  Result := True;
+  Result := not InstalledImageInUse();
+  if not Result then
+    SuppressibleMsgBox('Save and close Quick Scan before uninstalling. The installation must be writable.', mbInformation, MB_OK, IDOK);
 end;
 
 function IsRelaunch(): Boolean;

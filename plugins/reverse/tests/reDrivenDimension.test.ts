@@ -91,10 +91,10 @@ describe('arc length', () => {
 
   it('is written with ⌒, and in brackets when driven', () => {
     const c = { id: 1, kind: 'arcLength', entity: 2, value: 15.70796 } as const
-    expect(dimensionText(c)).toBe('⌒ 15.708')
-    expect(dimensionText({ ...c, driven: true })).toBe('(⌒ 15.708)')
-    expect(dimensionText({ id: 3, kind: 'radius', entity: 2, value: 5, driven: true })).toBe('(R 5)')
-    expect(dimensionText({ id: 4, kind: 'angle', a: 1, b: 2, value: 30, driven: true })).toBe('(30°)')
+    expect(dimensionText(c)).toBe('⌒ 15.708 mm')
+    expect(dimensionText({ ...c, driven: true })).toBe('(⌒ 15.708 mm)')
+    expect(dimensionText({ id: 3, kind: 'radius', entity: 2, value: 5, driven: true })).toBe('(R: 5 mm)')
+    expect(dimensionText({ id: 4, kind: 'angle', a: 1, b: 2, value: 30, driven: true })).toBe('(30 deg)')
   })
 
   it('is drawn as an arc about the arc\'s centre, outside it, from end to end', () => {

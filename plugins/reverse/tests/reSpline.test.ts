@@ -25,6 +25,24 @@ const kernelPromise = ReKernel.load()
 
 const near = (a: Vec2, b: Vec2) => Math.hypot(a[0] - b[0], a[1] - b[1])
 
+it('reproduces the measured span midpoints of open freeform drawings', () => {
+  const trials: { pts: Vec2[]; midpoints: Vec2[] }[] = [
+    {"pts": [[-2.592070286, 2.735312423], [4.047055676, 6.677293315], [7.712406467, 3.288572899]], "midpoints": [[0.874721392, 6.100705474], [5.941268361, 5.565751987]]},
+    {"pts": [[-2.038807694, 2.735314266], [1.349912659, 5.639930432], [4.047057522, 3.288571075], [7.608670629, 6.08945383]], "midpoints": [[-0.349944225, 4.865771726], [2.693270488, 4.471365315], [5.827577257, 4.011071266]]},
+    {"pts": [[-5.009501004, 3.259227967], [-2.822553294, 8.657205311], [2.117339038, 4.907813104], [7.611672325, 6.522497329], [12.170651284, 1.291668499]], "midpoints": [[-4.132257818, 7.055994639], [-0.650742191, 6.917359673], [5.004830161, 5.574752745], [10.123032173, 4.816795341]]},
+    {"pts": [[-3.201957102, 3.200405417], [-2.192048301, 7.653185362], [1.859559026, 5.294299227], [3.132925373, 11.646915829], [7.998849593, 9.764812965], [10.340001812, 3.567645], [12.222104576, 5.174318176]], "midpoints": [[-3.08083222, 6.310791448], [0.025676417, 6.259121729], [2.480316095, 8.070778739], [5.441376105, 11.977992895], [9.348075385, 6.14413083], [11.008019995, 3.833055122]]}
+  ]
+  for (const trial of trials) {
+    const fit = splineCurve({ pts: trial.pts, interpolation: 'centripetal' })
+    trial.midpoints.forEach((p, i) => expect(near(splineAt(fit, i + 0.5), p)).toBeLessThan(0.000004))
+    const at = (p: Vec2): Vec2 => [1000 - p[1], 2000 + p[0]]
+    const moved = splineCurve({ pts: trial.pts.map(at), interpolation: 'centripetal' })
+    for (let t = 0; t <= splineEnd(fit); t += 0.125) {
+      expect(near(splineAt(moved, t), at(splineAt(fit, t)))).toBeLessThan(1e-9)
+    }
+  }
+})
+
 /** The area a closed curve encloses, by the shoelace over fine samples. */
 function areaOf(points: readonly Vec2[]): number {
   let s = 0

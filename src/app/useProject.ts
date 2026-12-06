@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The app's project verbs: projectIo (the one copy of open, save and new,
+// The app's project verbs: persistence/projectIo (the one copy of open, save and new,
 // shared with headless sessions) on the project worker, with the recovery
 // checkpoint watching for unsaved work and the desktop's native writer when
 // there is one.
@@ -11,12 +11,12 @@ import type { SceneManager } from '../viewer/SceneManager'
 import { ProjectClient } from '../core/project/projectClient'
 import { useStore } from '../state/store'
 import { PROJECT_EXTENSION } from '../core/project/manifest'
-import { desktopProjectWriter } from './projectWriter'
+import { desktopProjectWriter } from './persistence/writer'
 import { type SourceFiles } from './project'
 import { useRecovery } from './useRecovery'
 import type { ImportQueue } from './importQueue'
 import type { PreparedScan, PreparedNominal, PreparedImage } from './imports'
-import { createProjectIo, type ProjectIo, type SavedWatch } from './projectIo'
+import { createProjectIo, type ProjectIo, type SavedWatch } from './persistence/projectIo'
 import { projectReaderFor } from './projectReaders'
 import type { OpenWork } from './projectSections'
 

@@ -144,3 +144,31 @@ test('recovery checkpoints come over with the preferences; a failed checkpoint c
     assert.equal(fsys.existsSync(pth.join(dir, 'QuickScan-v1.3.75', 'IndexedDB')), false);
   } finally { fsys.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('desktop display units survive replacement failures and invalid input', () => {
+  const { displayUnitsFile } = require('../desktop-startup.cjs');
+  const dir = profiles({});
+  try {
+    const units = displayUnitsFile(dir, fsys, pth);
+    assert.equal(units.read(), null);
+    assert.equal(units.write('in'), true);
+    assert.equal(units.write('yards'), false);
+    const locked = displayUnitsFile(dir, { ...fsys, renameSync() { throw new Error('file busy'); } }, pth);
+    assert.equal(locked.write('m'), false);
+    assert.equal(units.read(), 'in');
+    assert.equal(units.write('mm'), true);
+    assert.equal(units.read(), 'mm');
+  } finally { fsys.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('upgrading a profile carries the committed display units even before Chromium has saved Local Storage', () => {
+  const { displayUnitsFile } = require('../desktop-startup.cjs');
+  const dir = profiles({});
+  try {
+    const previous = pth.join(dir, 'QuickScan-v1.4.8');
+    fsys.mkdirSync(previous);
+    assert.equal(displayUnitsFile(previous, fsys, pth).write('m'), true);
+    assert.equal(seedProfile({ appData: dir, version: '1.4.9', fs: fsys, path: pth }), 'QuickScan-v1.4.8');
+    assert.equal(displayUnitsFile(pth.join(dir, 'QuickScan-v1.4.9'), fsys, pth).read(), 'm');
+  } finally { fsys.rmSync(dir, { recursive: true, force: true }); }
+});

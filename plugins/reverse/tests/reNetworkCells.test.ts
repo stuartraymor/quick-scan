@@ -12,7 +12,7 @@ import type { Vec3 } from '../../../src/core/types'
 import { traceNetwork } from '../core/network'
 import { readCells } from '../core/networkCells'
 import { cellMesh, mapCell } from '../core/networkMap'
-import { gridNetwork, gridScan, network } from './networkMeshes'
+import { gridNetwork, gridScan, network, sphereScan } from './networkMeshes'
 
 function cellsOf(scan: ScanPaths, f: ReturnType<typeof gridNetwork>) {
   const t = traceNetwork(scan, f.nodes, f.curves)
@@ -30,6 +30,47 @@ function mapped(scan: ScanPaths, traced: ReturnType<typeof traceNetwork>, cell: 
 describe('patch network cells', () => {
   const sheet = (u: number, v: number): Vec3 => [100 * u, 80 * v, 3 * Math.sin(2 * u) * Math.cos(v)]
   const scanOf = (m: { positions: Float32Array; indices: Uint32Array }) => new ScanPaths(m.positions, m.indices)
+
+  it('offers all six unfilled cells on a closed scan with an exterior outside the search box', () => {
+    const n = 60
+    const surface = (u: number, v: number): Vec3 => [100 * u, 100 * v, 0]
+    const top = gridScan(n, n, surface)
+    // Close the gridded top with a pyramid underneath. The whole scan is
+    // watertight, while the six small rectangular cells occupy only its top.
+    const indices = [...top.indices]
+    const apex = top.positions.length / 3
+    const vertex = (i: number, j: number) => j * (n + 1) + i
+    const ring = [
+      ...Array.from({ length: n }, (_, i) => vertex(i, 0)),
+      ...Array.from({ length: n }, (_, j) => vertex(n, j)),
+      ...Array.from({ length: n }, (_, i) => vertex(n - i, n)),
+      ...Array.from({ length: n }, (_, j) => vertex(0, n - j)),
+    ]
+    for (let i = 0; i < ring.length; i++) indices.push(ring[(i + 1) % ring.length], ring[i], apex)
+    const scan = new ScanPaths(Float32Array.from([...top.positions, 50, 50, -30]), Uint32Array.from(indices))
+    const grid = gridNetwork(1, 2, 3, surface, 1, [0.3, 0.7, 0.3, 0.7])
+    const { cells } = cellsOf(scan, { ...grid, cells: [] })
+    expect(cellsOf(scan, grid).cells.cells.filter(cell => cell.status === 'ok')).toHaveLength(6)
+    expect(cells.unfilled).toHaveLength(6)
+    expect(cells.unfilled.every(cell => cell.sides === 4)).toBe(true)
+  })
+
+  it('omits the larger exterior when both sides of the same closed loop are eligible', () => {
+    const radius = 40, height = 4
+    const scan = scanOf(sphereScan(radius, 0, 3))
+    const onRing = (turn: number): Vec3 => {
+      const angle = turn * 2 * Math.PI, r = Math.sqrt(radius * radius - height * height)
+      return [r * Math.cos(angle), r * Math.sin(angle), height]
+    }
+    const ids = [0, 1, 2, 3]
+    const f = network(1, Object.fromEntries(ids.map(i => [i, onRing(i / 4)])),
+      ids.map(i => ({ from: i, to: (i + 1) % 4, via: [onRing((i + 0.5) / 4)] })), [])
+    const traced = traceNetwork(scan, f.nodes.map(node => ({ ...node, corner: true })), f.curves)
+    const { cells, unfilled } = readCells(scan, traced.nodes, traced.curves, [])
+    expect(cells).toHaveLength(0)
+    expect(unfilled).toHaveLength(1)
+    expect(unfilled[0].seed[2]).toBeGreaterThan(height)
+  })
 
   it('reads a 2 × 2 network on a sheet into four four-sided cells', () => {
     const scan = scanOf(gridScan(120, 96, sheet))

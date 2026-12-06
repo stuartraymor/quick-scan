@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { decodeQsfPlane } from '../core/qsfPlane';
+import { decodeQsfPlane } from '../core/exchange/qsf/plane';
 function sample() {
  const b=new Uint8Array(356),v=new DataView(b.buffer);v.setUint32(0,0x1a2b3c08,true);v.setUint32(32,0x10001,true);v.setUint32(120,8,true);
  [...'Plane(1)'].forEach((c,i)=>v.setUint16(124+2*i,c.charCodeAt(0),true));

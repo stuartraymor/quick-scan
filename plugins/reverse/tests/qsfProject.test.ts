@@ -7,14 +7,14 @@ import { scanLoaded } from '../../../src/app/scanEvents'
 import { useReverse } from '../state/reStore'
 import { useStore } from '../../../src/state/store'
 import { readFileSync } from 'node:fs'
-import { readQsfContainer } from '../core/qsfContainer'
-import { decodeQsfSketch } from '../core/qsfSketch'
+import { readQsfContainer } from '../core/exchange/qsf/container'
+import { decodeQsfSketch } from '../core/exchange/qsf/sketch'
 import { ReKernel } from '../core/kernel'
 import { Builder } from '../core/build'
 import { resolveFeatures } from '../core/resolve'
 import { findRegions } from '../core/regions'
 import { solveSketch } from '../core/solver'
-import { snapshotKey } from '../../../src/app/projectSnapshot'
+import { snapshotKey } from '../../../src/app/persistence/snapshot'
 import type { Feature, SketchFeature } from '../core/features'
 import type { ReversePart } from '../app/projectSection'
 
@@ -111,6 +111,19 @@ describe('atomic supported QSF project conversion', () => {
 
 const nativeRoot = new URL('./fixtures/qsf/', import.meta.url)
 describe('independent native cylinder project evidence', () => {
+  it('reopens a fixed native center and driving diameter, retaining a closed, fully defined circle', async () => {
+    const bytes = readFileSync(new URL('fixed-center-diameter.sketch', nativeRoot))
+    const native = decodeQsfSketch(bytes)
+    expect(native.constraints.map(c => c.semantic).sort()).toEqual(['fixedCenter', 'radius'])
+    let question = ''
+    const result = await readQsfProject(file([{ type: 4, bytes: mesh() }, { type: 16, bytes }]), 'circle.qsf', message => { question = message; return true })
+    expect(question).toContain('the extrusion built on it')
+    expect(question).not.toContain('sketch relation')
+    const feature = (result.manifest.reverse as ReversePart).features[0] as SketchFeature
+    expect(feature.sketch.entities).toEqual([expect.objectContaining({ kind: 'circle' }), expect.objectContaining({ kind: 'point', fixed: true })])
+    expect(feature.sketch.constraints.map(c => c.kind).sort()).toEqual(['coincident', 'diameter'])
+    expect(solveSketch(feature.sketch)).toMatchObject({ ok: true, redundant: 0, underConstrained: [], unmet: [] })
+  })
   it.each([false, true])('preserves measured sketch visibility (%s)', async visible => {
     const bytes = readFileSync(new URL('cylinder-solid.qsf', nativeRoot))
     const r = readQsfContainer(bytes).records.find(r => r.type === 16)!
@@ -135,7 +148,7 @@ describe('independent native cylinder project evidence', () => {
     await expect(readQsfProject(bytes, 'unsupported-coincidence.qsf', () => false)).rejects.toThrow('The current project was not changed')
     expect(useReverse.getState()).toBe(before)
     const { manifest } = await readQsfProject(bytes, 'unsupported-coincidence.qsf', (q) => { asked = q; return true })
-    expect(asked).toContain('1 sketch relation (the sketch comes across as drawn)')
+    expect(asked).toContain('Sketch(1): a coincident relation')
     const sketch = (manifest.reverse as { features: { kind: string; sketch?: { constraints: unknown[]; entities: { kind: string; r?: number }[] } }[] }).features.find(f => f.kind === 'sketch')!
     expect(sketch.sketch!.constraints).toEqual([])
     expect(sketch.sketch!.entities[0]).toMatchObject({ kind: 'circle', r: 10 })

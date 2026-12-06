@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it, vi } from 'vitest'
 import { collectProject, emptySources } from '../src/app/project'
-import { ProjectSnapshotCache, snapshotKey } from '../src/app/projectSnapshot'
+import { ProjectSnapshotCache, snapshotKey } from '../src/app/persistence/snapshot'
 
 const project = () => collectProject(emptySources(), null, 'test')
 

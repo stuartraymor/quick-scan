@@ -1,4 +1,4 @@
-# Quick Scan 1.1.62 â€” native refinement and contextual editing
+# Quick Scan 1.1.62 — native refinement and contextual editing
 
 Scope: manual New Freeform only. Installed behavioral reference: QUICKSURFACE Pro 8.0.128. Full reconstruction remains incomplete. Source, packaged and installed checks pass. Installed EXE and ASAR hashes match the release manifest; the original five-surface project is restored clean in inches with Freeform 4 and Tolerance selected.
 
@@ -18,7 +18,7 @@ The packaged Windows application passes selected Smooth, Q, empty contextual Smo
 
 ## Prior passing cycles included in this publication group
 
-- 1.1.59: selected Snap to Mesh uses five evaluated-limit corrections independent of Control Net and neighbour settings; native point/chain pole errors below 6e-11 mm. Paired deformation Gradient median 2â€“3 RGB; Pass/Fail agreement 98.4% for a point and 100% for a chain on comparable pixels. Increase Resolution has exact mapped connectivity.
+- 1.1.59: selected Snap to Mesh uses five evaluated-limit corrections independent of Control Net and neighbour settings; native point/chain pole errors below 6e-11 mm. Paired deformation Gradient median 2–3 RGB; Pass/Fail agreement 98.4% for a point and 100% for a chain on comparable pixels. Increase Resolution has exact mapped connectivity.
 - 1.1.60: native-observed isolated three/four-face irregular boundary repairs, warning button, atomic unsupported refusal, Undo/Redo and persistence. Saved native repair poles agree within 1.50e-7 mm.
 - 1.1.61: whole Boundary perimeters, additive right-click, empty five-tool toolbar, and native single-chain Bridge refusal dialog. Valid open-chain bridges retain exact native connectivity. Native closed-loop experiments produced zero-area or disconnected faces, which Quick Scan deliberately rejects.
 

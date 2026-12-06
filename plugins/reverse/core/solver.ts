@@ -548,6 +548,8 @@ function solveHeld(sketch: Sketch, options: SolveOptions, inspectOnly = false): 
   // the original samples for Analyze, refit, and removal of the relation.
   const placedAxisLines = new Set(sketch.constraints.flatMap(c =>
     (c.kind === 'horizontal' || c.kind === 'vertical') && !c.inferred ? [c.entity] : []))
+  const inferredAxisLines = new Set(sketch.constraints.flatMap(c =>
+    (c.kind === 'horizontal' || c.kind === 'vertical') && c.inferred ? [c.entity] : []))
   const rimSized = new Set(
     sketch.constraints.flatMap((c) => (c.kind === 'distance' && c.edge ? [c.p, ...('entity' in c.q ? [c.q] : [])].filter((a) => a.at === 'center').map((a) => a.entity) : [])),
   )
@@ -817,6 +819,10 @@ function solveHeld(sketch: Sketch, options: SolveOptions, inspectOnly = false): 
           const u = px[i] - mx, v = py[i] - my, w = weights[i] / totalWeight
           xx += w * u * u; xy += w * u * v; yy += w * v * v
         }
+      }
+      if (weights && e.axisFitOffset?.length === 2 && e.axisFitOffset.every(Number.isFinite) && inferredAxisLines.has(e.id)) {
+        mx += e.axisFitOffset[0]
+        my += e.axisFitOffset[1]
       }
       const sx = Math.sqrt(xx), cross = sx > 0 ? xy / sx : 0
       const sy = Math.sqrt(Math.max(0, yy - cross * cross)), rootCount = Math.sqrt(count)

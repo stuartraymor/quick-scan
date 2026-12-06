@@ -9,10 +9,11 @@
 // short of the corner and far from it, which 1.2.5 left sharp or refused.
 // Usage: node e2e-sketch-autofillet-realscan.mjs [basic_part.stl] [gui-cases.json]
 import fs from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {launchApp,loadScan,sleep,shotPath} from '../../../scripts/e2e-lib.mjs';
 import {openReverse} from './lib.mjs';
-const mesh=process.argv[2]??'C:/Users/stuar/Code/QUICKSCAN/test-models/basic_part/basic_part.stl';
+const mesh=process.argv[2]??fileURLToPath(new URL('../../../../../test-models/basic_part/basic_part.stl',import.meta.url));
 const casesFile=process.argv[3]??'analysis/autofillet/basic_part-gui-cases.json';
 if(!fs.existsSync(mesh)||!fs.existsSync(casesFile)){console.log('SKIP autofillet realscan: scan or cases missing (run tests/reAutoFilletStress.test.ts first)');process.exit(0)}
 const cases=JSON.parse(fs.readFileSync(casesFile,'utf8'));

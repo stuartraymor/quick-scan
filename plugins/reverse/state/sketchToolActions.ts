@@ -57,14 +57,18 @@ export function mirrorSelectedSketchEntities(): void {
 
 /** Duplicate / Pattern: the selected pieces copied in one of four modes,
  *  previewed until Accept. */
-export function openSketchPatternPanel(): void {
+export function openSketchPatternPanel(duplicate = false): void {
   const draft = useReverse.getState().sketchDraft
   if (!draft?.selection.length) return
   const ids = [...draft.selection]
   closeSketchToolOverlays()
   activateSketchTool('select')
   useSketchPresentation.getState().setEdit(null)
-  useSketchPattern.getState().start(ids)
+  useSketchPattern.getState().start(ids, duplicate ? {
+    mode: 'linear',
+    d1: { on: true, ref: { kind: 'x' }, count: 2, spacing: 10, flip: false },
+    d2: { on: false, ref: { kind: 'y' }, count: 2, spacing: 10, flip: false },
+  } : 'linear')
 }
 
 export function openSketchEditPanel(edit: SketchEditPanel): void {

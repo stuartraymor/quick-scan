@@ -46,7 +46,7 @@ interface Shared {
 export type CornerProfile =
   | ({ kind: 'sharp' } & Shared)
   | ({ kind: 'arc'; radius: number; rms: number } & Shared)
-  | { kind: 'none'; reason: string }
+  | { kind: 'none'; reason: string; noNearbySection?: boolean }
 
 const dot = (a: Vec2, b: Vec2) => a[0] * b[0] + a[1] * b[1]
 const sub = (a: Vec2, b: Vec2): Vec2 => [a[0] - b[0], a[1] - b[1]]
@@ -151,7 +151,7 @@ export function analyseCornerProfile(f: CornerFrame, chains: readonly (readonly 
   const step = Math.max(reach / 400, outer / 4000)
   const original = new WeakSet<Vec2>()
   const runs = runsNear(chains, x, outer, step, original)
-  if (!runs.length) return { kind: 'none', reason: 'No scan section passes near this corner. Use Fixed Size Fillet, or fit the lines to the section first.' }
+  if (!runs.length) return { kind: 'none', noNearbySection: true, reason: 'No scan section passes near this corner. Use Fixed Size Fillet, or fit the lines to the section first.' }
 
   // The scan's own noise, read where each line lies on the section (between
   // its ends): a line fitted to a short stretch far from the corner may

@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import { launchApp, check, fail, finish, sleep } from '../../../scripts/e2e-lib.mjs'
 import { openReverse } from './lib.mjs'
 
-const out = resolve(process.env.VERIFY_OUT ?? 'C:/Users/stuar/Code/QUICKSCAN/analysis/quick-scan-v0.0.44/corner-project-browser')
+const out = resolve(process.env.VERIFY_OUT ?? process.env.OUT_DIR ?? 'e2e-out/corner-project-browser')
 mkdirSync(out, { recursive: true })
 const { browser, page, consoleErrors } = await launchApp({ width: 1600, height: 1000, protocolTimeout: 180000 })
 const results = []

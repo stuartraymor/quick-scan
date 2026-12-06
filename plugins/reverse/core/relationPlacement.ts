@@ -77,6 +77,34 @@ function freePair(kind: 'parallel' | 'perpendicular' | 'angle', lines: readonly 
   return null
 }
 
+/** Placement of two unconstrained lines under Make Collinear. At each
+ * step, remove both the cross product and the signed distance of the
+ * first endpoint to the second carrier by minimum endpoint displacement. */
+export function placeFreeCollinear(first: SketchLine, second: SketchLine): SketchLine[] | undefined {
+  const p = [...first.a, ...first.b, ...second.a, ...second.b]
+  for (let iter = 0; iter < 32; iter++) {
+    const ux = p[2] - p[0], uy = p[3] - p[1], vx = p[6] - p[4], vy = p[7] - p[5]
+    const wx = p[0] - p[4], wy = p[1] - p[5]
+    const length = Math.hypot(vx, vy), firstLength = Math.hypot(ux, uy)
+    if (length <= 1e-10 || firstLength <= 1e-10) return
+    const cross = ux * vy - uy * vx, distance = (vx * wy - vy * wx) / length
+    if (Math.abs(cross) <= 1e-12 * firstLength * length && Math.abs(distance) <= 1e-10) {
+      return [{ ...first, a: [p[0], p[1]], b: [p[2], p[3]] }, { ...second, a: [p[4], p[5]], b: [p[6], p[7]] }]
+    }
+    const nx = -vy / length, ny = vx / length
+    const dx = (wy - distance * vx / length) / length, dy = (-wx - distance * vy / length) / length
+    const g = [-vy, vx, vy, -vx, uy, -ux, -uy, ux]
+    const h = [nx, ny, 0, 0, -nx - dx, -ny - dy, dx, dy]
+    const dot = (a: number[], b: number[]) => a.reduce((sum, x, i) => sum + x * b[i], 0)
+    const gg = dot(g, g), gh = dot(g, h), hh = dot(h, h)
+    const determinant = gg * hh - gh * gh
+    if (!(determinant > 1e-12 * gg * hh)) return
+    const alongG = (hh * cross - gh * distance) / determinant
+    const alongH = (gg * distance - gh * cross) / determinant
+    for (let i = 0; i < p.length; i++) p[i] -= alongG * g[i] + alongH * h[i]
+  }
+}
+
 /**
  * The lines as the relation puts them, keyed by id; lines that do not move
  * are left out. Null when nothing can be placed (a degenerate or non-finite

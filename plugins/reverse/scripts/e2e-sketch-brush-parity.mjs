@@ -154,6 +154,28 @@ try {
     return buttons.length === 11 && buttons.every((b) => { const r = b.getBoundingClientRect(); return r.left >= panel.left && r.right <= panel.right })
   }), 'all 11 Create icons fit inside the inspector at 1000×720')
   await page.screenshot({ path: shotPath('sketch-layout-1000.png') })
+  // Two independently brushed chains with a 2 mm setback should acquire
+  // one tangent round when Instant Join is active. Undo restores the first line.
+  await re(() => window.__re.store.getState().setSketch({ nextId: 1, entities: [], constraints: [] }))
+  await click(page, '[data-test=sketch-extract]')
+  await click(page, '[data-test=sketch-fit-instant-join]')
+  await re(() => window.__brush.getState().setInstant(false))
+  for (const vertical of [false, true]) {
+    await page.evaluate(vertical => {
+      const selected = Array.from({ length: 30 }, (_, index) => ({
+        key: '0:' + index, chain: 0, index,
+        p: vertical ? [0, 7 + 5 * index / 29] : [-7 + 5 * index / 29, 5],
+      }))
+      window.__brush.getState().setSelected(selected)
+    }, vertical)
+    await click(page, '[data-test=sketch-fit-line]')
+  }
+  const joined = await re(() => window.__re.store.getState().sketchDraft.sketch)
+  check(joined.entities.length === 3 && joined.entities.some(e => e.kind === 'arc' && Math.abs(e.r - 2) < 1e-7), 'consecutive brushed lines acquire the measured 2 mm tangent round')
+  check(joined.constraints.filter(c => c.kind === 'tangent').length === 2, 'both ends of the round stay tangent')
+  await re(() => window.__re.store.getState().undoSketch())
+  check(await entities() === 1, 'undo removes the second fit and its instant join together')
+
 } catch (error) {
   check(false, error.stack ?? error.message)
 }

@@ -68,7 +68,7 @@ try {
   check(/overdefined/i.test(await page.$eval('[data-test=sketch-status]', (el) => el.textContent)), 'the status reads "The sketch is overdefined"')
   check(await onScreen('[data-test=sketch-hint]') && /^The sketch is overdefined/.test(await page.$eval('[data-test=sketch-hint]', (el) => el.textContent.trim())), 'and the panel says so on screen, in the line above the status')
   const marks = await yellow()
-  check(marks.length === 1 && marks[0].text === '9' && marks[0].bg === 'rgb(255, 230, 0)', `the 9 alone is yellow on the sheet (${JSON.stringify(marks)})`)
+  check(marks.length === 1 && marks[0].text === '9 mm' && marks[0].bg === 'rgb(255, 230, 0)', `the 9 mm dimension alone is yellow on the sheet (${JSON.stringify(marks)})`)
   await page.screenshot({ path: shotPath('01-overdefined.png') })
   check(!(await page.$eval('[data-test=sketch-overdefined]', (el) => el.disabled)), 'Select overdefining constraints is offered')
 

@@ -18,15 +18,15 @@ export function SketchExtractPanel({ chainsOf }: { chainsOf: () => SketchChains 
       {supported('rectangle', 'Rectangle')}{supported('slot', 'Slot')}{supported('hexagon', 'Hexagon')}
     </div>
     <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 48px 1fr', gap: 4, alignItems: 'center' }}>
-      {supported('curve', 'Fit Curve')}<label htmlFor="sketch-fit-curve-points">Points</label><input id="sketch-fit-curve-points" type="number" min={4} max={64} value={s.curvePoints} disabled={s.primitive !== 'curve'} onChange={(e) => s.setCurvePoints(Number(e.target.value))} />
+      {supported('curve', 'Fit Curve')}<label htmlFor="sketch-fit-curve-points">Points</label><input id="sketch-fit-curve-points" type="number" min={4} max={62} value={s.curvePoints} disabled={s.primitive !== 'curve'} onChange={(e) => s.setCurvePoints(Number(e.target.value))} />
       <button type="button" data-test="sketch-fit-apply" disabled={!s.selected.length || !s.preview?.ok} onClick={() => s.apply()}>Apply</button>
     </div>
-    <label className="field"><span>Target tolerance</span><input type="number" data-test="sketch-fit-tolerance" disabled={s.primitive !== 'curve'} title="Used by Fit Curve" min={len.toDisplay(0.0001)} step={len.step(0.01)} value={len.toDisplay(s.tolerance)} onChange={(e) => s.setTolerance(len.fromDisplay(Number(e.target.value)))} /><span>{len.word()}</span></label>
+    <label className="field"><span>Target tolerance</span><input type="number" data-test="sketch-fit-tolerance" disabled={s.primitive !== 'curve'} title="Zero accepts the measured fit. A positive tolerance limits the maximum deviation." min={0} step={len.step(0.01)} value={len.toDisplay(s.tolerance)} onChange={(e) => s.setTolerance(len.fromDisplay(Number(e.target.value)))} /><span>{len.word()}</span></label>
     <hr />
     <label className="field" style={{ flexWrap: 'wrap' }}><span>Make line horizontal/vertical if less than</span><input aria-label="Horizontal/vertical threshold" type="number" min={0} max={45} step={0.1} value={s.axisDegrees} onChange={(e) => s.setAxisDegrees(Number(e.target.value))} /><span>degrees</span></label>
     <hr />
-    <label className="checkrow" title="Automatic joins between separately fitted primitives are not available in this review build."><input type="checkbox" disabled checked={false} readOnly />Instant join</label>
-    <label className="field"><span>Minimum fillet radius</span><input type="number" disabled value={len.toDisplay(1)} readOnly /><span>{len.word()}</span></label>
+    <label className="checkrow" title="Join consecutive fitted lines, rounding their corner when the endpoints support the minimum radius."><input type="checkbox" data-test="sketch-fit-instant-join" checked={s.instantJoin} onChange={e => s.setInstantJoin(e.target.checked)} />Instant join</label>
+    <label className="field"><span>Minimum fillet radius</span><input type="number" data-test="sketch-fit-minimum-radius" min={0} step={len.step(0.1)} disabled={!s.instantJoin} value={len.toDisplay(s.minimumRadius)} onChange={e => { if (e.target.value !== '') s.setMinimumRadius(len.fromDisplay(Number(e.target.value))) }} /><span>{len.word()}</span></label>
     <hr />
     <label htmlFor="sketch-fit-brush-size">Brush size (Ctrl + Mouse Wheel)</label>
     <input id="sketch-fit-brush-size" data-test="sketch-fit-brush-size" type="range" min={8} max={200} value={s.brushPx} onChange={(e) => s.setBrushPx(Number(e.target.value))} />

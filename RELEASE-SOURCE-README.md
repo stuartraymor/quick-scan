@@ -1,5 +1,9 @@
-# Quick Scan 1.4.3 corresponding source
+# Quick Scan 1.4.11 source
 
-This archive contains the application and worker source, test suite, agent server, and build and installer scripts. Use Node.js 22 or newer and run `npm ci`, `npm --prefix mcp ci`, `npm test`, and `npm run build`. Run `node package-desktop.mjs` to package Electron. On Windows, build the installer with `installer/build-installer.ps1`.
+From the extracted root, use Node.js 22.18 or newer, npm and Windows x64. Run `npm ci` and `npm --prefix mcp ci`. Run `node scripts/build-release.mjs` to type-check, build, package and run the isolated desktop smoke test. Outputs are written under `release-output` and `build-evidence`. To make the installer with Inno Setup 6, run the following from PowerShell.
 
-The release preserves the upstream attribution and AGPL-3.0-only license. SOURCE-HASHES.json records the SHA-256 of each other archived file.
+```powershell
+./installer/build-installer.ps1 -AppDir 'release-output/1.4.11/Quick Scan-win32-x64' -OutDir 'release-output/installer'
+```
+
+Run `npm test`, `npm --prefix mcp test` and `npm run e2e:ci` for regression checks. The browser suite needs Chrome. Some comparison tests require separately supplied scans. Source hashes cover the exact bytes in this archive. Upstream attribution and component notices are included.

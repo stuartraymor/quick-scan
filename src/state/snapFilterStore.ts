@@ -49,7 +49,7 @@ export const SNAP_KEYS: Record<SnapContextName, { key: SnapKey; label: string; t
 }
 
 export const DEFAULT_SNAP_FLAGS: Record<SnapContextName, SnapFlags> = {
-  draw: { endpoint: true, midpoint: true, center: true, quadrant: true, curve: true, scan: true },
+  draw: { endpoint: true, midpoint: true, center: true, quadrant: true, curve: true, scan: false },
   // Every point starts on, each with its square on the sheet: a middle or a
   // quadrant point is taken by clicking its square, and the line or the
   // circle by clicking anywhere else along it.
@@ -57,11 +57,8 @@ export const DEFAULT_SNAP_FLAGS: Record<SnapContextName, SnapFlags> = {
   measure: { endpoint: false, midpoint: false, center: false, quadrant: false, curve: true, scan: true },
 }
 
-/** Whether All starts on. Drawing: yes — every snap live and the closest
- *  taken is what a hand expects of a sketcher. Picking: no — with it on a
- *  line clicked at its middle is its midpoint, not the line whose length
- *  was wanted; one press switches it on. */
-export const DEFAULT_SNAP_ALL: Record<SnapContextName, boolean> = { draw: true, pick: false, measure: false }
+/** Sketch entities are active by default. Scan vertices are opt-in. */
+export const DEFAULT_SNAP_ALL: Record<SnapContextName, boolean> = { draw: false, pick: false, measure: false }
 
 const KEY = 'scanruler.snapfilter'
 const CONTEXTS: SnapContextName[] = ['draw', 'pick', 'measure']

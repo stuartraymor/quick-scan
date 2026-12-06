@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { Buffer } from 'node:buffer';
 import { describe, expect, it } from 'vitest';
-import { decodeQsfSketch, isVerifiedQsfDrivingDiameter, isVerifiedQsfCoincidentEndpoints, type QsfSketchConstraint } from '../core/qsfSketch';
+import { decodeQsfSketch, isVerifiedQsfDrivingDiameter, isVerifiedQsfCoincidentEndpoints, type QsfSketchConstraint } from '../core/exchange/qsf/sketch';
 const I = [1,0,0,0,0,1,0,0,0,0,1,0];
 function fixture(type?: number) {
  const a:number[]=[]; const raw=(b:number[])=>a.push(...b); const z=(n:number)=>raw(Array(n).fill(0));

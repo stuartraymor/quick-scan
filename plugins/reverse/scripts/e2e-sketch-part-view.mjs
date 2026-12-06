@@ -110,7 +110,7 @@ await sleep(300)
 await page.keyboard.press('Escape')
 await sleep(200)
 const label = await page.$eval(`[data-test=flat-dimension-${circle.id}]`, (el) => el.textContent.trim()).catch(() => null)
-check(/^Ø\s*6$/.test(label ?? ''), `the sheet writes it Ø 6 (${label})`)
+check(label === 'Ø: 6 mm', `the sheet writes it Ø: 6 mm (${label})`)
 await page.screenshot({ path: shotPath('sketch-diameter.png') })
 // Typed with its letter, R4 over the Ø: the circle by its radius, 4 mm.
 await page.click(`[data-test=flat-dimension-${circle.id}]`, { count: 2 })

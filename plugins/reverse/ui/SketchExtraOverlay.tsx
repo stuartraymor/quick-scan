@@ -3,18 +3,19 @@ import { useEffect, useRef } from 'react'
 import type { Vec2 } from '../../../src/core/flat/types'
 import type { FlatScene } from '../../../src/viewer/FlatScene'
 import { normalize2, sub2 } from '../../../src/core/flat/vec2'
+import { extrapolateLineEnd, lineDragCrossings } from '../core/snap'
+import type { SketchArc, SketchLine } from '../core/sketch'
 import { outwardTangent, tangentArc } from '../core/draw'
-import { entityOf, entityPolyline, nearestOnEntity, emptySketch, type SketchEntity } from '../core/sketch'
-import { slotSketch, trimAt } from '../core/sketchEdits'
+import { anchorPoint, entityOf, entityPolyline, nearestOnEntity, emptySketch, type SketchEntity } from '../core/sketch'
+import { middleLineEnds, slotFromSide, trimAt } from '../core/sketchEdits'
 import { useReverse } from '../state/reStore'
-import { addDirectedSketchArc, addSketchSlot, addSketchTangentArc, middleLineSketchSelection, trimSketchStroke } from '../state/sketchExtraTools'
+import { addDirectedSketchArc, addSketchSlotFromSide, addSketchTangentArc, middleLineSketchSelection, trimSketchStroke } from '../state/sketchExtraTools'
 import { useBrushingPage } from './useBrushingPage'
 import { drawOnChange, sheetViewKey } from './sheetFollow'
 import { useSketchPresentation } from '../state/sketchPresentation'
 
 type End = { entity: number; at: 'a' | 'b'; point: Vec2 }
 const distance = (a: Vec2, b: Vec2) => Math.hypot(a[0] - b[0], a[1] - b[1])
-const slotWidth = (a: Vec2, b: Vec2, p: Vec2) => 2 * Math.abs((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / distance(a, b)
 
 /** Tool-owned SVG ghost, with native capture on its parent for left input only.
  * Wheel and middle/right navigation are left with the existing sheet. */
@@ -30,6 +31,7 @@ export function SketchExtraOverlay({ scene }: { scene: FlatScene | null }) {
     let cursor: Vec2 | null = null, points: Vec2[] = [], firstLine: number | null = null, start: End | null = null
     // Bumped by every pointer handler: what they change is what is drawn.
     let down = false, version = 0, pointer: number | null = null
+    let extension: { line: SketchLine | SketchArc; end: 'a' | 'b'; press: Vec2; crossings: Vec2[] } | null = null
     let stroke: Vec2[] = []
     const previousCursor = host.style.cursor
     host.style.cursor = 'crosshair'
@@ -48,10 +50,10 @@ export function SketchExtraOverlay({ scene }: { scene: FlatScene | null }) {
     const pickEnd = (p: Vec2): End | null => {
       let best: End | null = null, miss = radius()
       for (const e of useReverse.getState().sketchDraft?.sketch.entities ?? []) {
-        if (e.kind !== 'line') continue
+        if (e.kind !== 'line' && !(tool === 'extrapolate' && e.kind === 'arc')) continue
         for (const at of ['a', 'b'] as const) {
-          const d = distance(e[at], p)
-          if (d < miss) { best = { entity: e.id, at, point: e[at] }; miss = d }
+          const point = anchorPoint(e, at), d = distance(point, p)
+          if (d < miss) { best = { entity: e.id, at, point }; miss = d }
         }
       }
       return best
@@ -65,12 +67,20 @@ export function SketchExtraOverlay({ scene }: { scene: FlatScene | null }) {
       }
     }
     const clickAt = (p: Vec2) => {
+      if (tool === 'extrapolate') {
+        const grip = pickEnd(p), draft = useReverse.getState().sketchDraft
+        const line = grip && draft ? entityOf(draft.sketch, grip.entity) : null
+        if ((line?.kind === 'line' || line?.kind === 'arc') && !line.fixed && !line.projected && grip && draft) {
+          extension = { line, end: grip.at, press: p, crossings: line.kind === 'line' ? lineDragCrossings(line, draft.sketch) : [] }
+        }
+        return
+      }
       if (tool === 'slot') {
         if (points.length === 0) points = [p]
         else if (points.length === 1) {
           if (distance(points[0], p) < radius() * .1) { error('Pick a different second slot centre.'); return }
           points.push(p)
-        } else if (addSketchSlot(points[0], points[1], slotWidth(points[0], points[1], p))) points = []
+        } else if (addSketchSlotFromSide(points[0], points[1], p)) points = []
         return
       }
       if (tool === 'middle') {
@@ -104,6 +114,17 @@ export function SketchExtraOverlay({ scene }: { scene: FlatScene | null }) {
         if (made) { start = null; points = [] }
       }
     }
+    const extended = (drag: NonNullable<typeof extension>, p: Vec2): SketchLine | SketchArc => {
+      const { line, end, press, crossings } = drag
+      if (line.kind === 'line') return { ...line, [end]: extrapolateLineEnd(line, end, press, p, radius(), crossings) }
+      const angle = end === 'a' ? line.start : line.start + line.sweep
+      const motion = sub2(p, press)
+      const signedTravel = Math.sign(-Math.sin(angle) * motion[0] + Math.cos(angle) * motion[1]) * Math.hypot(...motion)
+      const delta = signedTravel / line.r
+      const sweep = line.sweep + (end === 'a' ? -delta : delta)
+      if (sweep * line.sweep <= 0 || Math.abs(sweep) >= 2 * Math.PI) return line
+      return { ...line, start: line.start + (end === 'a' ? delta : 0), sweep }
+    }
     const onDown = (e: PointerEvent) => {
       version++
       if (e.button !== 0 || down || editable(e.target)) return
@@ -127,10 +148,24 @@ export function SketchExtraOverlay({ scene }: { scene: FlatScene | null }) {
       version++
       if (!down || e.button !== 0 || e.pointerId !== pointer) return
       e.preventDefault(); e.stopImmediatePropagation(); down = false; pointer = null
+      if (extension) {
+        const drag = extension
+        const { line, end, press } = drag
+        extension = null
+        const release = scene.sheetPoint(e.clientX, e.clientY)
+        const re = useReverse.getState()
+        if (release && distance(press, release) > scene.unitsPerScreenPx()) {
+          const origin = anchorPoint(line, end), target = anchorPoint(extended(drag, release), end)
+          if (distance(origin, target) > 1e-7 && re.sketchDragStart(origin, 1e-7)) {
+            re.sketchDrag(target, radius(), { off: true })
+            re.sketchDragEnd()
+          }
+        }
+      }
       if (tool === 'trim') { appendStroke(e); trimSketchStroke(stroke, radius()); stroke = []; ghost.current?.setAttribute('d','') }
       if (host.hasPointerCapture(e.pointerId)) host.releasePointerCapture(e.pointerId)
     }
-    const onCancel = (e: PointerEvent) => { version++; if (e.pointerId === pointer) { down = false; pointer = null; cursor = null; stroke = [] } }
+    const onCancel = (e: PointerEvent) => { version++; if (e.pointerId === pointer) { down = false; pointer = null; cursor = null; stroke = []; extension = null } }
     const onLeave = () => { version++; if (!down) cursor = null }
     const onClick = (e: MouseEvent) => { if (e.button === 0 && !editable(e.target)) { e.preventDefault(); e.stopImmediatePropagation() } }
     const onKey = (e: KeyboardEvent) => {
@@ -148,12 +183,17 @@ export function SketchExtraOverlay({ scene }: { scene: FlatScene | null }) {
       const path = (ps: Vec2[]) => ps.map((p, i) => { const q = scene.sheetScreenPoint(p); return q ? `${i ? 'L' : 'M'}${q.x - rect.left},${q.y - rect.top}` : '' }).join(' ')
       const curves = (es: SketchEntity[]) => es.map(e => path(entityPolyline(e, 96))).join(' ')
       let green = '', red = '', dashed = '', hint = ''
-      if (tool === 'slot') {
-        hint = points.length === 0 ? 'Slot: click first centre' : points.length === 1 ? 'Slot: click second centre' : 'Slot: click width'
+      if (tool === 'extrapolate') {
+        hint = 'Drag a line or arc endpoint to extrapolate'
+        if (extension && cursor) {
+          green = curves([extended(extension, cursor)])
+        }
+      } else if (tool === 'slot') {
+        hint = points.length === 0 ? 'Slot: click the start of the first side' : points.length === 1 ? 'Slot: click the end of the first side' : 'Slot: click the opposite side'
         if (cursor && points.length === 1) dashed = path([points[0], cursor])
         if (cursor && points.length === 2) {
           dashed = path(points)
-          const preview = slotSketch(emptySketch(), points[0], points[1], slotWidth(points[0], points[1], cursor))
+          const preview = slotFromSide(emptySketch(), points[0], points[1], cursor)
           if (preview.ok) green = curves(preview.sketch.entities)
         }
       } else if (tool === 'middle') {
@@ -162,9 +202,8 @@ export function SketchExtraOverlay({ scene }: { scene: FlatScene | null }) {
         if (first) dashed = curves([first])
         if (second) red = curves([second])
         if (first?.kind === 'line' && second?.kind === 'line' && first.id !== second.id) {
-          const swap = distance(first.a, second.a) + distance(first.b, second.b) > distance(first.a, second.b) + distance(first.b, second.a)
-          const mid = (a: Vec2, b: Vec2): Vec2 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
-          green = path([mid(first.a, swap ? second.b : second.a), mid(first.b, swap ? second.a : second.b)])
+          const ends = middleLineEnds(first, second)
+          if (ends) green = path(ends)
         }
       } else if (tool === 'trim') {
         hint = 'Drag across spans to trim. A curve without a cut is deleted.'

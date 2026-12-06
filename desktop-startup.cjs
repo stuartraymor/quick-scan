@@ -47,7 +47,7 @@ function createUnloadPrompt({ ask, automated = false, onKeep = () => {} }) {
   };
 }
 
-// "Restart to update": the installer closes any Quick Scan it finds running,
+// "Restart to update": Setup needs the installed executable to be released,
 // so it starts only once the app is really quitting. If the user keeps
 // working at the unsaved-changes prompt, nothing is installed and the button
 // goes back to "Restart to update".
@@ -84,6 +84,30 @@ function createInstallOnQuit({ spawn, quit, delayMs = 300, schedule = setTimeout
 // (IndexedDB) come too, so work left unsaved when the update closed the old
 // version is offered in the new one; a failed checkpoint copy leaves the
 // preferences copied.
+// Chromium batches Local Storage writes. Commit a desktop unit change before
+// acknowledging its selection so an immediate process termination preserves it.
+const unitFile = 'display-units.txt';
+function displayUnitsFile(profile, fs, path) {
+  const file = path.join(profile, unitFile);
+  const valid = units => ['mm', 'in', 'm'].includes(units);
+  return {
+    read() {
+      try {
+        const units = fs.readFileSync(file, 'utf8');
+        return valid(units) ? units : null;
+      } catch { return null; }
+    },
+    write(units) {
+      if (!valid(units)) return false;
+      const pending = file + '.tmp';
+      try {
+        fs.writeFileSync(pending, units, { flush: true });
+        fs.renameSync(pending, file);
+        return true;
+      } catch { return false; }
+    },
+  };
+}
 const PROFILE = /^QuickScan-v(\d+)\.(\d+)\.(\d+)$/;
 const versionKey = name => { const m = PROFILE.exec(name); return m ? m.slice(1).map(Number) : null; };
 const older = (a, b) => { for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
@@ -95,7 +119,7 @@ function seedProfile({ appData, version, fs, path }) {
     for (const entry of fs.readdirSync(appData, { withFileTypes: true })) {
       const key = entry.isDirectory() && versionKey(entry.name);
       if (!key || !older(key, own) || (best && !older(best.key, key))) continue;
-      if (fs.existsSync(path.join(appData, entry.name, 'Local Storage'))) best = { name: entry.name, key };
+      if (fs.existsSync(path.join(appData, entry.name, 'Local Storage')) || fs.existsSync(path.join(appData, entry.name, unitFile))) best = { name: entry.name, key };
     }
   } catch { return null; }
   if (!best) return null;
@@ -103,7 +127,11 @@ function seedProfile({ appData, version, fs, path }) {
   const unlocked = { recursive: true, filter: src => !/(^|[\\/])LOCK$/.test(src) };
   try {
     fs.mkdirSync(target, { recursive: true });
-    fs.cpSync(path.join(appData, best.name, 'Local Storage'), to, unlocked);
+    const previous = path.join(appData, best.name);
+    const units = displayUnitsFile(previous, fs, path).read();
+    if (units !== null) displayUnitsFile(target, fs, path).write(units);
+    const storage = path.join(previous, 'Local Storage');
+    if (fs.existsSync(storage)) fs.cpSync(storage, to, unlocked);
   } catch {
     try { fs.rmSync(to, { recursive: true, force: true }); } catch { /* fall back to defaults */ }
     return null;
@@ -115,4 +143,4 @@ function seedProfile({ appData, version, fs, path }) {
   }
   return best.name;
 }
-module.exports = { createStartupGuard, createUnloadPrompt, createInstallOnQuit, seedProfile };
+module.exports = { createStartupGuard, createUnloadPrompt, createInstallOnQuit, seedProfile, displayUnitsFile };

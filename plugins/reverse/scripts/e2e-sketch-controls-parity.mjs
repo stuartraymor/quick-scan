@@ -24,7 +24,7 @@ if(await page.$('[data-test=support-card] .sc-x'))await click(page,'[data-test=s
 await seed()
 const groups={
  'sketch-tools':['sketch-tool-line','sketch-tool-polyline','sketch-tool-circle-three','sketch-tool-circle','sketch-tool-tangent-arc','sketch-tool-arc','sketch-tool-spline','sketch-tool-middle','sketch-tool-rectangle','sketch-tool-slot','sketch-tool-polygon'],
- 'sketch-edit':['sketch-tool-select','sketch-join','sketch-sharpen','sketch-trim','sketch-dimension','sketch-mirror','sketch-duplicate','sketch-offset-entities','sketch-tool-fillet','sketch-tool-project'],
+ 'sketch-edit':['sketch-tool-select','sketch-join','sketch-sharpen','sketch-extrapolate','sketch-trim','sketch-dimension','sketch-mirror','sketch-duplicate','sketch-offset-entities','sketch-tool-fillet','sketch-tool-project'],
  'sketch-relations':['sketch-construction','sketch-fix','sketch-rel-coincident','sketch-rel-concentric','sketch-rel-horizontal','sketch-rel-vertical','sketch-rel-tangent','sketch-rel-collinear','sketch-rel-equal','sketch-rel-parallel','sketch-rel-perpendicular','sketch-rel-symmetric'],
 }
 await test('ordered-command-rows',async()=>{
@@ -45,9 +45,9 @@ await test('graphical-slot',async()=>{
  check(await page.$eval('[data-test=sketch-extra-overlay] path[stroke="#009c42"]',e=>Boolean(e.getAttribute('d'))),'slot has live complete green ghost before commit')
  await page.screenshot({path:shotPath('sketch-slot-ghost.png')})
  await pick(w);const d=await state()
- check(d.sketch.entities.filter(e=>e.kind==='line').length===2&&d.sketch.entities.filter(e=>e.kind==='arc').length===2&&d.found.length===1,'three graphical slot picks commit two sides, two arcs and a closed region')
+ check(d.sketch.entities.filter(e=>e.kind==='line'&&!e.construction).length===2&&d.sketch.entities.filter(e=>e.kind==='line'&&e.construction).length===1&&d.sketch.entities.filter(e=>e.kind==='arc').length===2&&d.found.length===1,'three graphical slot picks commit two sides, two arcs and a closed region')
  await page.keyboard.press('Escape');check(await page.$('[data-test=sketch-extra-overlay]')===null,'Escape puts extra tool down preserving committed slot')
- check((await state()).sketch.entities.length===4,'slot geometry remains after Escape')
+ check((await state()).sketch.entities.length===5,'slot sides, arcs and construction axis remain after Escape')
  await page.screenshot({path:shotPath('sketch-slot-committed.png')})
 })
 await test('line-and-polyline',async()=>{
@@ -103,7 +103,7 @@ await test('mirror-duplicate-offset-undo',async()=>{
  let d=await state();check(d.sketch.entities.length===3,'Mirror command creates a real independent copy about selected construction line')
  const made=d.sketch.entities.at(-1);check(made.kind==='line'&&Math.abs(made.a[0]-(x-span))<1e-5,'mirrored line is geometrically reflected')
  await undo();check((await state()).sketch.entities.length===2,'Undo removes the entire mirror operation')
- await click(page,'[data-test=sketch-tool-select]');await pick([x+span*1.5,y]);await click(page,'[data-test=sketch-duplicate]');await click(page,'[data-test=sketch-edit-apply]')
+ await click(page,'[data-test=sketch-tool-select]');await pick([x+span*1.5,y]);await click(page,'[data-test=sketch-duplicate]');await click(page,'[data-test=pattern-accept]')
  check((await state()).sketch.entities.length===3,'Duplicate Apply creates actual geometry');await undo();check((await state()).sketch.entities.length===2,'Duplicate is undoable')
  await pick([x+span*1.5,y]);await click(page,'[data-test=sketch-offset-entities]');await click(page,'[data-test=sketch-edit-apply]')
  check((await state()).sketch.entities.length===3,'Offset Apply creates actual shifted geometry');await undo();check((await state()).sketch.entities.length===2,'Offset is undoable')

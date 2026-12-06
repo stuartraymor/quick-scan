@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The project verbs for a session without a browser — a test, or the MCP
-// kit's own session: the same open and save as the app's (projectIo), on the
+// kit's own session: the same open and save as the app's (persistence/projectIo), on the
 // archive functions in-thread instead of the project worker, with no
 // recovery checkpoint and nobody to ask before work is lost (a caller passes
 // `discard` instead). An image on the 2D sheet needs the browser's bitmap
@@ -9,7 +9,7 @@
 import { packProject, unpackProject } from '../core/project/archive'
 import type { ProjectHost } from '../commands/host'
 import type { AppSession } from './session'
-import { createProjectIo, noSavedWatch, type ProjectIo, type ProjectIoDeps } from './projectIo'
+import { createProjectIo, noSavedWatch, type ProjectIo, type ProjectIoDeps } from './persistence/projectIo'
 
 export function headlessProjectIo(session: AppSession, overrides: Partial<ProjectIoDeps> = {}): ProjectIo {
   return createProjectIo({

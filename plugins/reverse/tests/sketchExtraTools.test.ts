@@ -32,7 +32,7 @@ describe('sketch edit actions share the draft history', () => {
     store.getState().startSketch({ kind: 'world', axis: 'z', offset: 0 }, XY, s.entities)
     store.setState(state => ({ sketchDraft: { ...state.sketchDraft!, selection: [id] } }))
     const before = JSON.stringify(store.getState().sketchDraft!.sketch)
-    expect(actions.offsetSketchSelection(3)).toBe(false)
+    expect(actions.offsetSketchSelection(-3)).toBe(false)
     expect(store.getState().sketchDraft!.error).toContain('radius')
     expect(store.getState().sketchDraft!.history).toHaveLength(0)
     expect(JSON.stringify(store.getState().sketchDraft!.sketch)).toBe(before)

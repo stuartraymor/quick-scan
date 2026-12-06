@@ -20,7 +20,7 @@ import { SketchAssistDialog } from './SketchAssistDialog'
 import { createPortal } from 'react-dom'
 import { useSketchCurvature } from '../state/sketchCurvatureStore'
 import { useSketchAnalysis } from '../state/sketchAnalysisStore'
-import { FAIL_COLOR, PASS_COLOR, gradientColor, sketchDeviation } from '../core/sketchDeviation'
+import { GRADIENT_LIMIT, FAIL_COLOR, PASS_COLOR, gradientColor, sketchDeviation } from '../core/sketchDeviation'
 
 export function SketchControls({chainsOf}:{chainsOf:()=>SketchChains|null}) {
  const d = useReverse(s=>s.sketchDraft), sliced=useReverse(s=>s.sketchSliced)
@@ -95,25 +95,27 @@ export function SketchControls({chainsOf}:{chainsOf:()=>SketchChains|null}) {
    {key('spline','Freeform Curve','sketch-tool-spline',()=>tool('spline'),active('spline'))}
    {key('middle','Middle Line of two lines','sketch-tool-middle',()=>{if(d.selection.length===2)middleLineSketchSelection();else extra('middle')},presentation.tool==='middle')}
    {key('rectangle','Rectangle','sketch-tool-rectangle',()=>{prefs.setDrawMode('rectangle','corners');tool('rectangle')},active('rectangle'))}
-   {key('slot','Slot — two centres, then width','sketch-tool-slot',()=>extra('slot'),presentation.tool==='slot')}
-   {key('hexagon','Hexagon','sketch-tool-polygon',()=>{prefs.setPolygonSides(6);tool('polygon')},active('polygon'))}
+   {key('slot','Slot — first side endpoints, then opposite side','sketch-tool-slot',()=>extra('slot'),presentation.tool==='slot')}
+   {key('hexagon','Hexagon','sketch-tool-polygon',()=>{prefs.setPolygonSides(6);prefs.setDrawMode('polygon','diameter');tool('polygon')},active('polygon'))}
   </div>
   <div className="sketch-section-label">Modify</div>
   <div className="sketch-command-row modify" data-test="sketch-edit">
    {key('select','Modify — select and drag sketch entities','sketch-tool-select',()=>tool('select'),active('select'))}
    {key('join','Auto Join — join eligible nearby ends','sketch-join',()=>re.joinSelected())}
    {key('corner','Corner Trim','sketch-sharpen',()=>{tool('select');useSketchProject.getState().setOpen(false);useSketchCornerTrim.getState().setOpen(true)})}
+   {key('extrapolate','Extrapolate — drag a line or arc endpoint along its carrier','sketch-extrapolate',()=>extra('extrapolate'),presentation.tool==='extrapolate')}
    {key('trim','Trim (T) — paint unwanted spans between intersections','sketch-trim',()=>extra('trim'),presentation.tool==='trim')}
    {key('dimension','Dimensions (D)','sketch-dimension',dimensionSketchSelection,active('dimension'))}
    {key('mirror','Mirror Entities (M) — the pieces selected with one construction line mirror at once; otherwise pick the pieces and the construction line on the sheet','sketch-mirror',mirrorSelectedSketchEntities)}
-   {key('duplicate','Duplicate selected entities','sketch-duplicate',()=>openSketchEditPanel(edit==='duplicate'?null:'duplicate'),edit==='duplicate',!has)}
+   {key('duplicate','Duplicate selected entities','sketch-duplicate',()=>openSketchPatternPanel(true),edit==='duplicate',!has)}
    {key('offset','Offset selected entities (O)','sketch-offset-entities',()=>openSketchEditPanel(edit==='offset'?null:'offset'),edit==='offset',!has)}
    {key('fillet','Fillet','sketch-tool-fillet',()=>{if(d.selection.length===2)re.filletSelected();else tool('fillet')},active('fillet'))}
    {key('project','Project other visible sketches','sketch-tool-project',()=>{tool('select');useSketchCornerTrim.getState().setOpen(false);useSketchProject.getState().setOpen(true)})}
   </div>
   {edit&&<div className="sketch-edit-values" data-test="sketch-edit-values">
    {edit==='offset'?<label>Offset <input data-test="sketch-offset-distance" type="number" value={len.toDisplay(distance)} step={len.step(0.1)} onChange={e=>setDistance(len.fromDisplay(Number(e.target.value)))}/> {len.word()} <button onClick={()=>setDistance(-distance)}>Flip</button></label>:<><label>X ({len.word()}) <input data-test="sketch-duplicate-x" type="number" value={len.toDisplay(dx)} onChange={e=>setDuplicateDelta([len.fromDisplay(Number(e.target.value)),dy])}/></label><label>Y ({len.word()}) <input data-test="sketch-duplicate-y" type="number" value={len.toDisplay(dy)} onChange={e=>setDuplicateDelta([dx,len.fromDisplay(Number(e.target.value))])}/></label></>}
-   {edit==='duplicate'&&<button data-test="sketch-duplicate-pattern" title="Linear, Circular, Angular or Along-curve copies, previewed" onClick={()=>{setEdit(null);openSketchPatternPanel()}}>Pattern…</button>}<button data-test="sketch-edit-apply" onClick={()=>{if(edit==='offset'?offsetSketchSelection(distance):duplicateSketchSelection([dx,dy]))setEdit(null)}}>Apply</button><button onClick={()=>setEdit(null)}>Cancel</button>
+   {edit==='offset'&&<label><input type="checkbox" data-test="sketch-offset-two-sided" checked={presentation.offsetTwoSided} onChange={e=>presentation.setOffsetTwoSided(e.target.checked)}/> Two sided</label>}
+   {edit==='duplicate'&&<button data-test="sketch-duplicate-pattern" title="Linear, Circular, Angular or Along-curve copies, previewed" onClick={()=>{setEdit(null);openSketchPatternPanel()}}>Pattern…</button>}<button data-test="sketch-edit-apply" onClick={()=>{if(edit==='offset'?offsetSketchSelection(distance,presentation.offsetTwoSided):duplicateSketchSelection([dx,dy]))setEdit(null)}}>Apply</button><button onClick={()=>setEdit(null)}>Cancel</button>
   </div>}
   <div className="sketch-section-label">Constraints</div>
   <div className="sketch-command-row constraints" data-test="sketch-relations">
@@ -131,16 +133,16 @@ export function SketchControls({chainsOf}:{chainsOf:()=>SketchChains|null}) {
    <label className="sketch-lock"><input type="checkbox" checked readOnly title="The sketch sheet remains normal to its plane"/>Lock view</label>
    <div className="sketch-display-grid">
     <label><input data-test="sketch-show-control-points" type="checkbox" checked={prefs.sketchControlPoints} onChange={e=>prefs.setSketchControlPoints(e.target.checked)}/>Control Points</label>
-    <label title="A 3D sketch manipulator is not implemented"><input type="checkbox" disabled/>Manipulator</label>
-    <label title="A comb along each arc, circle and spline: tooth length is the curvature there"><input data-test="sketch-curvature" type="checkbox" checked={comb.on} onChange={e=>comb.setOn(e.target.checked)}/>Curvature</label><span style={{display:'flex',gap:4,alignItems:'center',minWidth:0}}><input data-test="sketch-curvature-scale" style={{flex:1,minWidth:0}} type="range" min={5} max={500} step={5} value={comb.scale} disabled={!comb.on} aria-label="Curvature comb scale" onChange={e=>comb.setScale(Number(e.target.value))}/><button data-test="sketch-curvature-options" aria-expanded={comb.optionsOpen} onClick={()=>comb.set({optionsOpen:!comb.optionsOpen})}>Options …</button></span>
+    <label><input data-test="sketch-manipulator-toggle" type="checkbox" checked={presentation.manipulator} onChange={e=>presentation.setManipulator(e.target.checked)}/>Manipulator</label>
+    <label title="A comb along each arc, circle and spline: tooth length is the curvature there"><input data-test="sketch-curvature" type="checkbox" checked={comb.on} onChange={e=>comb.setOn(e.target.checked)}/>Curvature</label><span style={{display:'flex',gap:4,alignItems:'center',minWidth:0}}><input data-test="sketch-curvature-scale" style={{flex:1,minWidth:0}} type="range" min={0.1} max={500} step={0.1} value={comb.scale} disabled={!comb.on} aria-label="Curvature comb scale" onChange={e=>comb.setScale(Number(e.target.value))}/><button data-test="sketch-curvature-options" aria-expanded={comb.optionsOpen} onClick={()=>comb.set({optionsOpen:!comb.optionsOpen})}>Options …</button></span>
     <label title="Colour each portion of the sketch by its distance from the scan's section"><input data-test="sketch-analysis" type="checkbox" checked={analysis.on} onChange={e=>analysis.setOn(e.target.checked)}/>Analysis</label><button data-test="sketch-analysis-options" aria-expanded={analysis.optionsOpen} onClick={()=>analysis.setOptionsOpen(!analysis.optionsOpen)}>Options …</button>
     <label><input data-test="sketch-show-relations" type="checkbox" checked={prefs.sketchRelations} onChange={e=>prefs.setSketchRelations(e.target.checked)}/>Constraints</label>
     <label><input data-test="sketch-show-dimensions" type="checkbox" checked={prefs.sketchDimensions} onChange={e=>prefs.setSketchDimensions(e.target.checked)}/>Dimensions</label>
    </div>
   </fieldset>
   {comb.optionsOpen&&<fieldset className="sketch-display" data-test="sketch-curvature-options-panel"><legend>Curvature options</legend>
-   <CombField label="Scale" value={comb.scale} kind="plain" testId="sketch-curvature-scale-value" unit="×" onValue={v=>comb.set({scale:v})}/>
-   <CombField label="Density" value={comb.density} kind="count" testId="sketch-curvature-density" unit="teeth" onValue={v=>comb.set({density:v})}/>
+   <CombField label="Scaling" value={comb.scale} kind="plain" testId="sketch-curvature-scale-value" unit="×" onValue={v=>comb.set({scale:v})}/>
+   <CombField label="Sampling (density)" value={comb.density} kind="count" testId="sketch-curvature-density" unit="teeth" onValue={v=>comb.set({density:v})}/>
    <CombField label="Max length (at 50×)" value={comb.maxLength} kind="length" testId="sketch-curvature-max" onValue={v=>comb.set({maxLength:v})}/>
    <CombField label="Noise filter" value={comb.smooth} kind="count0" testId="sketch-curvature-smooth" unit="± samples" onValue={v=>comb.set({smooth:v})}/>
    <div className="sketch-entry-row">
@@ -168,7 +170,7 @@ export function SketchControls({chainsOf}:{chainsOf:()=>SketchChains|null}) {
    return <div className="hint" data-test="sketch-analysis-result">
     <div data-test="sketch-analysis-legend">{analysis.mode==='passFail'
      ?<>{swatch(PASS_COLOR)}within ±{len.fmt(tol,4)} &nbsp; {swatch(FAIL_COLOR)}outside</>
-     :<>{swatch(gradientColor(0))}0 &nbsp; {swatch(gradientColor(1))}±{len.fmt(tol,4)} &nbsp; {swatch(gradientColor(2))}≥ {len.fmt(2*tol,4)}</>}</div>
+     :<>{swatch(gradientColor(0))}within ±{len.fmt(tol,4)} &nbsp; {swatch(gradientColor(1.0001))}above tolerance &nbsp; {swatch(gradientColor(GRADIENT_LIMIT))}{len.fmt(GRADIENT_LIMIT*tol,4)} &nbsp; {swatch(gradientColor(GRADIENT_LIMIT+1))}beyond</>}</div>
     <div data-test="sketch-analysis-stats">Min {len.fmt(st.min,4)} · max {len.fmt(st.max,4)} · mean {len.fmt(st.mean,4)} · RMS {len.fmt(st.rms,4)}</div>
     <div data-test="sketch-analysis-pass">{(st.passShare*100).toFixed(1)} % of the length within tolerance{st.failing.length?` · ${st.failing.length} ${st.failing.length===1?'piece':'pieces'} outside`:''}{st.unread?` · ${st.unread} samples with no section within ${len.fmt(result.reach,3)}`:''}</div>
    </div>

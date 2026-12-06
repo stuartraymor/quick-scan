@@ -53,6 +53,8 @@ export interface SketchLine {
   /** Relative solve weights for brush-fit samples, in the same order as
    * points. Optional so older, point-counted fits keep their meaning. */
   pointWeights?: number[]
+  /** Translation from the sample centroid to the inferred axial carrier. */
+  axisFitOffset?: Vec2
   /** The scatter of those points, millimetres — the weight the soft data
    *  carries against the constraints. */
   scatter?: number
@@ -120,6 +122,7 @@ export interface SketchSpline {
   /** Distinct knots of a clamped cubic or the boundaries of one full periodic cycle.
    * When present, pts are control poles; absent preserves legacy interpolation. */
   controlKnots?: number[]
+  interpolation?: 'centripetal'
   /** Interior knot multiplicities for an exact composite cubic. On a closed
    * chain the clamped terminal pole is the first pole, stored only once. */
   controlMults?: number[]
@@ -954,6 +957,11 @@ export function copyPiecesAt(sketch: Sketch, ids: readonly number[], motions: re
                 ? {
                     kind: 'spline',
                     pts: e.pts.map(place),
+                    ...(e.interpolation && { interpolation: e.interpolation }),
+                    ...(e.controlKnots && { controlKnots: [...e.controlKnots] }),
+                    ...(e.controlMults && { controlMults: [...e.controlMults] }),
+                    ...(e.periodicControl && { periodicControl: true }),
+                    ...(e.points && { points: e.points.map(place), scatter: e.scatter }),
                     ...(e.closed ? { closed: true } : {}),
                     ...(e.startDir !== undefined ? { startDir: e.startDir + at.turn } : {}),
                     ...(e.endDir !== undefined ? { endDir: e.endDir + at.turn } : {}),

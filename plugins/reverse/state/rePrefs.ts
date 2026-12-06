@@ -73,7 +73,7 @@ function storedDrawModes(): DrawModes {
     rectangle: ['corners', 'center', 'threePoint'],
     circle: ['center', 'twoPoint', 'threePoint'],
     arc: ['threePoint', 'center'],
-    polygon: ['inscribed', 'circumscribed'],
+    polygon: ['inscribed', 'circumscribed', 'diameter'],
   }
   let stored: Partial<Record<keyof DrawModes, unknown>> = {}
   try {

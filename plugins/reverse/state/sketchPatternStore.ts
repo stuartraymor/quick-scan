@@ -21,7 +21,7 @@ interface SketchPatternState {
   picking: PatternPick
   preview: Preview
   message: string | null
-  start: (ids: readonly number[], mode?: PatternMode) => void
+  start: (ids: readonly number[], initial?: PatternMode | PatternSpec) => void
   setMode: (mode: PatternMode) => void
   update: (spec: PatternSpec) => void
   arm: (pick: PatternPick) => void
@@ -58,12 +58,12 @@ export const useSketchPattern = create<SketchPatternState>()((set, get) => {
   }
   return {
     open: false, ids: [], spec: defaultPattern('linear', 10), picking: null, preview: null, message: null,
-    start: (ids, mode = 'linear') => {
+    start: (ids, initial = 'linear') => {
       const sketch = sketchNow()
       if (!sketch || !ids.length) { set({ open: false }); return }
-      const spec = defaultPattern(mode, sizeOf(sketch, ids))
-      set({ open: true, ids: [...ids], spec, picking: mode === 'alongCurve' ? 'curve' : null, ...compute(spec, ids) })
-      if (mode === 'alongCurve') set({ message: prompts.curve })
+      const spec = typeof initial === 'string' ? defaultPattern(initial, sizeOf(sketch, ids)) : initial
+      set({ open: true, ids: [...ids], spec, picking: spec.mode === 'alongCurve' ? 'curve' : null, ...compute(spec, ids) })
+      if (spec.mode === 'alongCurve') set({ message: prompts.curve })
     },
     setMode: (mode) => {
       const s = get(), sketch = sketchNow()

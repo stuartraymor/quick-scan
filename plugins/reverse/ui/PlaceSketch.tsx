@@ -22,7 +22,7 @@ import { createPortal } from 'react-dom'
 import { cornerBoxPlace } from '../../../src/ui/cornerBox'
 import { commandHost } from '../../../src/commands/host'
 import { cloneSketch } from '../core/sketch'
-import { clipChainsToRect, collectExtrudedReference, ReferenceCancelled, stackExtentOf, type StackExtent } from '../core/stackedReference'
+import { clipChainsToRect, collectExtrudedReference, collectRadialReference, ReferenceCancelled, stackExtentOf, type StackExtent } from '../core/stackedReference'
 import { useStack } from '../state/stackStore'
 import { chainsOfEdges } from '../core/segment'
 import { longChains } from '../core/selectionCut'
@@ -116,7 +116,7 @@ export function PlaceSketch({ chainsOf }: { chainsOf: () => SketchChains | null 
   const currentFrame = draft?.placing ? frameKey(draft.frame) : null
   useEffect(() => {
     previousFrame.current = currentFrame
-    if (!currentFrame || !stacked || ignoreScan || draft?.plane.kind === 'radial') return
+    if (!currentFrame || !stacked || ignoreScan) return
     run.current++; setWorking(null); appliedStack.current = null
     // Live: the cuts follow either plane and the count, collected again once
     // the drag or the typing settles; no per-slice feature/history revisions.
@@ -136,7 +136,7 @@ export function PlaceSketch({ chainsOf }: { chainsOf: () => SketchChains | null 
     run.current++; setWorking(null); appliedStack.current = null
     const v = Number(typedAngle)
     setTypedAngle(null)
-    if (typedAngle !== null && typedAngle.trim() !== '' && Number.isFinite(v)) re.setSketchAngle(v)
+    if (typedAngle !== null && typedAngle.trim() !== '' && Number.isFinite(v)) re.setSketchAngle(-v)
   }
   const referenceName = draft.plane.kind === 'plane' ? useStore.getState().elements.find((e) => e.id === (draft.plane as { id: number }).id)?.name
     : draft.plane.kind === 'section' ? useStore.getState().sections.find((x) => x.id === (draft.plane as { id: number }).id)?.name : undefined
@@ -162,10 +162,6 @@ export function PlaceSketch({ chainsOf }: { chainsOf: () => SketchChains | null 
   const createStacked = async (): Promise<boolean> => {
     const d = useReverse.getState().sketchDraft
     if (!d?.placing) return false
-    if (d.plane.kind === 'radial') {
-      setReferenceMessage('Revolved stacked-section projection is awaiting reference verification. Use a single revolved section or an extruded stack.')
-      return false
-    }
     let worker
     try { worker = commandHost().session.clientRef.current } catch { worker = null }
     if (!worker || !useStore.getState().fileName) { setReferenceMessage('Load a scan before collecting stacked reference points.'); return false }
@@ -174,6 +170,15 @@ export function PlaceSketch({ chainsOf }: { chainsOf: () => SketchChains | null 
     const count = useStack.getState().count
     setWorking(`Stacked sections: 0 of ${count}`); setReferenceMessage(null)
     try {
+      if (d.plane.kind === 'radial') {
+        const key = stackKey()
+        const chains = await collectRadialReference(worker, d.frame, count, current)
+        if (!current()) return false
+        useReverse.setState({ sketchDraft: { ...d, sketch: { ...cloneSketch(d.sketch), referenceChains: chains } } })
+        appliedStack.current = key
+        setReferenceMessage(`${count} angular divisions · ${chains.length} projected contours.`)
+        return true
+      }
       // The upper plane starts just inside the far side of the scan from the
       // sketch's plane — a cut exactly on the outermost face finds little.
       const at = planeOffset(d.plane)
@@ -326,7 +331,7 @@ export function PlaceSketch({ chainsOf }: { chainsOf: () => SketchChains | null 
       {radial && (
         <label className="field">
           <span>Rotation (deg)</span>
-          <input type="number" step="any" data-test="place-rotation" value={typedAngle ?? radial.angleDeg} onChange={(e) => setTypedAngle(e.target.value)} onBlur={commitAngle} onKeyDown={(e) => e.key === 'Enter' && commitAngle()} />
+          <input type="number" step="any" data-test="place-rotation" value={typedAngle ?? -radial.angleDeg} onChange={(e) => setTypedAngle(e.target.value)} onBlur={commitAngle} onKeyDown={(e) => e.key === 'Enter' && commitAngle()} />
         </label>
       )}
       <div className="field re-place-parallel" title="Parallel to a coordinate plane, or to a plane or section already made">
@@ -387,7 +392,7 @@ export function PlaceSketch({ chainsOf }: { chainsOf: () => SketchChains | null 
         <span>Through selection only</span>
       </label>
       <label className="checkrow">
-        <input type="checkbox" data-test="place-stacked" disabled={!!radial || ignoreScan} checked={stacked && !radial} onChange={(e) => {
+        <input type="checkbox" data-test="place-stacked" disabled={ignoreScan} checked={stacked} onChange={(e) => {
           const on = e.target.checked; setStacked(on); appliedStack.current = null
           // On: the live effect collects once the box settles.
           if (!on) { run.current++; setWorking(null); setReferenceMessage(null); const d = useReverse.getState().sketchDraft; if (d) { const sketch = cloneSketch(d.sketch); delete sketch.referenceChains; useReverse.getState().setSketch(sketch) } }
@@ -397,13 +402,12 @@ export function PlaceSketch({ chainsOf }: { chainsOf: () => SketchChains | null 
       <div className="toolrow re-place-stack">
         <label className="field">
           <span>Sections</span>
-          <input type="number" min={2} max={200} step={1} value={count} disabled={!stacked || !!radial || ignoreScan} data-test="place-stacked-count" onChange={(e) => { appliedStack.current = null; setCount(Number(e.target.value)) }} />
+          <input type="number" min={2} max={200} step={1} value={count} disabled={!stacked || ignoreScan} data-test="place-stacked-count" onChange={(e) => { appliedStack.current = null; setCount(Number(e.target.value)) }} />
         </label>
-        <button data-test="place-stacked-apply" disabled={!stacked || !!working || !!radial || ignoreScan || !useStore.getState().fileName} onClick={() => void createStacked()} title="Project all section points onto this one reference sketch. No primitives are fitted.">
+        <button data-test="place-stacked-apply" disabled={!stacked || !!working || ignoreScan || !useStore.getState().fileName} onClick={() => void createStacked()} title="Project all section points onto this one reference sketch. No primitives are fitted.">
           Apply
         </button>
       </div>
-      {!!radial && <p className="hint" data-test="place-radial-stack-unavailable">Revolved stacked-section projection awaits reference verification. Single revolved sections are available.</p>}
       {stacked && !radial && upper !== null && lower !== null && <div className="toolrow re-place-stack-extent" data-test="place-stack-extent">
         <label className="field" title="The box's upper plane, measured from the sketch's plane along its normal. Drag its blue arrow in the view, or type it."><span>Upper plane</span><input type="number" step="any" aria-label="Upper plane distance" data-test="place-stack-upper" value={upperText ?? String(Number(len.toDisplay(upper - offset).toFixed(4)))} onBlur={() => setUpperText(null)} onChange={(e) => { setUpperText(e.target.value); const v = Number(e.target.value); if (e.target.value.trim() !== '' && Number.isFinite(v)) { appliedStack.current = null; useStack.getState().setUpper(offset + len.fromDisplay(v)) } }} /></label>
         <label className="field" title="The box's lower plane, measured from the sketch's plane along its normal. Drag its yellow arrow in the view, or type it."><span>Lower plane</span><input type="number" step="any" aria-label="Lower plane distance" data-test="place-stack-lower" value={lowerText ?? String(Number(len.toDisplay(lower - offset).toFixed(4)))} onBlur={() => setLowerText(null)} onChange={(e) => { setLowerText(e.target.value); const v = Number(e.target.value); if (e.target.value.trim() !== '' && Number.isFinite(v)) { appliedStack.current = null; useStack.getState().setLower(offset + len.fromDisplay(v)) } }} /></label>

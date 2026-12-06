@@ -74,7 +74,9 @@ describe('sketch tolerance analysis', () => {
     }
   })
   it('gradient colours run green, amber, red', () => {
-    expect(gradientColor(0)).toBe('#2fbf71'); expect(gradientColor(1)).toBe('#f0be32'); expect(gradientColor(5)).toBe('#e5484d')
+    expect(gradientColor(0)).toBe('#009900'); expect(gradientColor(1)).toBe('#009900')
+    expect(gradientColor(1.001)).toBe('#999900'); expect(gradientColor(3)).toBe('#994d00')
+    expect(gradientColor(5)).toBe('#990000'); expect(gradientColor(5.001)).toBe('#323232')
     const s = emptySketch(); addEntity(s, { kind: 'line', a: [0, 0], b: [100, 0.4] })
     const r = sketchDeviation(s, flat(), 0.1)!
     const pieces = r.runs.flatMap((x) => gradientPieces(x, 0.1))

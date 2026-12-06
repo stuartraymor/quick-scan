@@ -25,8 +25,8 @@ export interface SketchCurvatureState {
 
 export const useSketchCurvature = create<SketchCurvatureState>((set) => ({
   on: false,
-  scale: DEFAULT_COMB.scale,
-  density: DEFAULT_COMB.density,
+  scale: 0.1,
+  density: 100,
   maxLength: DEFAULT_COMB.maxLength,
   signed: DEFAULT_COMB.signed,
   smooth: DEFAULT_COMB.smooth,

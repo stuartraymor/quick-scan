@@ -126,7 +126,8 @@ export const useSketchCornerTrim = create<SketchCornerTrimState>()((set, get) =>
     // The fillet is always an arc, as in QUICKSURFACE. When the scan's round
     // is not circular, the best arc is said to miss the tolerance rather
     // than being left to look right.
-    const what = result.unswept ? 'Lines joined: the corner point was outside the painted area. Paint over the corner point to fillet it.'
+    const what = result.noNearbySection ? 'Lines joined. No nearby scan section defines a fillet radius.'
+      : result.unswept ? 'Lines joined: the corner point was outside the painted area. Paint over the corner point to fillet it.'
       : result.shape === 'sharp' ? 'The scan corner is sharp: lines joined.'
       : s.mode === 'trim' ? 'Corner joined.'
       : scanFit?.exceeds ? 'Fillet created. The tangent arc misses the scan by more than the tolerance. Check the fitted sides and radius. Use Fit Curve if the section is not circular.'

@@ -46,6 +46,9 @@ const SHEET_LINES_KEY = 'scanruler.sheetlines'
 const EDGE_LINES_KEY = 'scanruler.edgelines'
 const PINS_BEHIND_KEY = 'scanruler.pinsbehind'
 const UNITS_KEY = 'scanruler.units'
+const desktopDisplayUnits = (globalThis as typeof globalThis & {
+  quickScanDisplayUnits?: { read(): DisplayUnits | null; write(units: DisplayUnits): boolean }
+}).quickScanDisplayUnits
 const STL_UNITS_KEY = 'scanruler.stlunits'
 const ASK_STL_UNITS_KEY = 'scanruler.askstlunits'
 const AGENT_LINK_KEY = 'scanruler.agentlink'
@@ -261,7 +264,7 @@ export const usePrefs = create<PrefsState>()((set) => {
     sheetLines: clampLineWidth(read(SHEET_LINES_KEY), SHEET_LINE_DEFAULT),
     edgeLines: clampLineWidth(read(EDGE_LINES_KEY), EDGE_LINE_DEFAULT),
     hidePinsBehind: read(PINS_BEHIND_KEY) !== '0',
-    units: displayUnitsOf(read(UNITS_KEY)) ?? 'mm',
+    units: displayUnitsOf(desktopDisplayUnits?.read()) ?? displayUnitsOf(read(UNITS_KEY)) ?? 'mm',
     askStlUnits: read(ASK_STL_UNITS_KEY) !== '0',
     stlUnits: meshUnitsOf(read(STL_UNITS_KEY)) ?? 'mm',
     agentLink: agentLinkStored && agentDataOk,
@@ -304,6 +307,10 @@ export const usePrefs = create<PrefsState>()((set) => {
     },
     setUnits: (value) => {
       const units = displayUnitsOf(value) ?? 'mm'
+      if (desktopDisplayUnits && !desktopDisplayUnits.write(units)) {
+        window.alert('Quick Scan could not save the display units. Check that the application profile is writable and try again.')
+        return
+      }
       write(UNITS_KEY, units)
       set({ units })
     },

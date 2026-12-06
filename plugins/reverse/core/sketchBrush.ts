@@ -10,12 +10,17 @@ import { fitControlSpline } from './controlSpline'
 import { fitBrushClosedShape } from './sketchBrushShapes'
 
 export type BrushPrimitive = 'line' | 'arc' | 'circle' | 'curve' | 'rectangle' | 'slot' | 'hexagon'
-export interface BrushPoint { key: string; chain: number; index: number; p: Vec2 }
+export interface BrushPoint { key: string; chain: number; index: number; period?: number; p: Vec2 }
 export interface BrushFitOptions { tolerance: number; axisDegrees: number; curvePoints: number }
 export type BrushFit = { ok: true; entity: EntityInput; maxDeviation: number; axis?: 'horizontal' | 'vertical'; shapeSketch?: Sketch } | { ok: false; error: string }
 
 export function brushPoints(chains: readonly (readonly Vec2[])[]): BrushPoint[] {
-  return chains.flatMap((chain, c) => chain.flatMap((p, i) => p.every(Number.isFinite) ? [{ key: `${c}:${i}`, chain: c, index: i, p: [p[0], p[1]] as Vec2 }] : []))
+  return chains.flatMap((chain, c) => {
+    const first = chain[0], last = chain.at(-1)
+    const period = chain.length > 3 && first[0] === last![0] && first[1] === last![1] ? chain.length - 1 : undefined
+    return chain.flatMap((p, i) => p.every(Number.isFinite)
+      ? [{ key: `${c}:${i}`, chain: c, index: i, period, p: [p[0], p[1]] as Vec2 }] : [])
+  })
 }
 
 /** Distance to a swept brush, so fast pointer motion leaves no holes. */
@@ -44,7 +49,8 @@ function lineByLength(selected: readonly BrushPoint[], unique: readonly BrushPoi
   const halves = selected.map((s) => {
     let sum = 0, sides = 0
     for (const d of [-1, 1]) {
-      const q = at.get(`${s.chain}:${s.index + d}`)
+      const j = s.period ? (s.index + d + s.period) % s.period : s.index + d
+      const q = at.get(`${s.chain}:${j}`)
       if (q) { const g = Math.hypot(q[0] - s.p[0], q[1] - s.p[1]); sum += g / 2; sides++; if (g > 0) gaps.push(g) }
     }
     return sides ? sum : NaN
@@ -172,8 +178,9 @@ export function fitBrushPrimitive(kind: BrushPrimitive, selected: readonly Brush
   // The panel enables Target tolerance for Fit Curve only. A value left there
   // must not block the other fits, whose field is disabled and cannot be fixed.
   const toleranceOk = options.tolerance > 0 && Number.isFinite(options.tolerance)
-  if (kind === 'curve' && !toleranceOk) return { ok: false, error: 'Target tolerance must be greater than zero.' }
-  const identities = [...new Map(selected.map((p) => [`${p.chain}:${p.index}`, p])).values()]
+  if (kind === 'curve' && (!Number.isFinite(options.tolerance) || options.tolerance < 0)) return { ok: false, error: 'Target tolerance must be zero or positive.' }
+  const indexed = kind === 'line' ? selected.map(p => p.period && p.index === p.period ? { ...p, index: 0 } : p) : selected
+  const identities = [...new Map(indexed.map((p) => [`${p.chain}:${p.index}`, p])).values()]
   const unique = [...new Map(identities.map((p) => [`${p.p[0]}:${p.p[1]}`, p])).values()]
   const points = unique.map((p) => p.p)
   const min = kind === 'line' ? 2 : kind === 'curve' ? 4 : 3
@@ -194,18 +201,53 @@ export function fitBrushPrimitive(kind: BrushPrimitive, selected: readonly Brush
       const weighted = lineByLength(identities, unique)
       // An uninterrupted span has a measured absolute-distance fit. For
       // separate strokes keep their existing independent segment weights.
-      const indices = identities.map(p => p.index)
-      const singleSpan = identities.every(p => p.chain === identities[0].chain) &&
-        Math.max(...indices) - Math.min(...indices) + 1 === identities.length
-      const fit = singleSpan ? freeBrushLine(points, weighted) : weighted
+      const ordered = [...identities].sort((a, b) => a.index - b.index)
+      const first = ordered[0], last = ordered[ordered.length - 1]
+      let singleSpan = identities.every(p => p.chain === first.chain) && last.index - first.index + 1 === ordered.length
+      if (!singleSpan && first.period && first.index === 0 && last.index === first.period - 1 &&
+          ordered.every(p => p.chain === first.chain && p.period === first.period)) {
+        const gap = ordered.findIndex((p, i) => i > 0 && p.index !== ordered[i - 1].index + 1)
+        if (gap > 0 && ordered.slice(gap + 1).every((p, i) => p.index === ordered[gap + i].index + 1)) {
+          // The stored seam lies inside the painted span. Traverse the tail
+          // then the head so identical picks retain their physical order.
+          ordered.push(...ordered.splice(0, gap))
+          singleSpan = true
+        }
+      }
+      const visits = ordered.filter(({p}, i) => !i || p[0] !== ordered[i - 1].p[0] || p[1] !== ordered[i - 1].p[1])
+      const coordinateKey = (p: Vec2) => p[0] + ',' + p[1]
+      const multiplicity = new Map<string, number>()
+      for (const {p} of visits) {
+        const key = coordinateKey(p)
+        multiplicity.set(key, (multiplicity.get(key) ?? 0) + 1)
+      }
+      // A brush can catch an isolated vertex just beyond its main stroke.
+      // It contributes a distance observation without defining another wall.
+      const oneChain = ordered.every(p => p.chain === first.chain)
+      const strokes = ordered.filter((p, i) => ordered[i + 1]?.index === p.index + 1 &&
+        (i === 0 || ordered[i - 1].index !== p.index - 1))
+      const useFreeFit = singleSpan || (oneChain && strokes.length === 1)
+      const fit = useFreeFit ? freeBrushLine(visits.map(s => s.p), weighted) : weighted
       const angle = Math.atan2(fit.dir[1], fit.dir[0])
       const limit = Math.max(0, Math.min(45, options.axisDegrees)) * Math.PI / 180
       let dir = fit.dir
       if (limit > 0 && Math.abs(Math.sin(angle)) < Math.sin(limit)) { dir = [1, 0]; axis = 'horizontal' }
       else if (limit > 0 && Math.abs(Math.cos(angle)) < Math.sin(limit)) { dir = [0, 1]; axis = 'vertical' }
-      const center = axis ? weighted.center : fit.center
-      const projections = points.map((p) => (p[0] - center[0]) * dir[0] + (p[1] - center[1]) * dir[1])
-      const lo = Math.min(...projections), hi = Math.max(...projections)
+      // A tilted free line turns about the middle of its projected span.
+      // For an already axis-aligned terrace retain its length-weighted offset.
+      const across = axis === 'vertical' ? 0 : 1
+      const rotate = axis && useFreeFit && Math.abs(fit.dir[across]) > 1e-10
+      const carrier = axis && !rotate ? weighted.center : fit.center
+      const projectionDir = rotate ? fit.dir : dir
+      const projections = points.map(p => (p[0] - carrier[0]) * projectionDir[0] + (p[1] - carrier[1]) * projectionDir[1])
+      const endpoint = (distance: number): Vec2 => [carrier[0] + distance * projectionDir[0], carrier[1] + distance * projectionDir[1]]
+      let a = endpoint(Math.min(...projections)), b = endpoint(Math.max(...projections))
+      const center: Vec2 = [...carrier]
+      if (rotate) {
+        center[across] = (a[across] + b[across]) / 2
+        a[across] = b[across] = center[across]
+        if (a[1 - across] > b[1 - across]) [a, b] = [b, a]
+      }
       // Scatter describes this final carrier, including an inferred H/V hold.
       // Using the free TLS direction understates its residual after snapping.
       const sumSquared = points.reduce((sum, p) => sum + (-(p[0] - center[0]) * dir[1] + (p[1] - center[1]) * dir[0]) ** 2, 0)
@@ -215,9 +257,17 @@ export function fitBrushPrimitive(kind: BrushPrimitive, selected: readonly Brush
       // carrier on the first dimension or constraint edit.
       const pointWeights = axis || fit === weighted ? weighted.weights : points.map(p => {
         const residual = Math.abs((p[1] - center[1]) * dir[0] - (p[0] - center[0]) * dir[1])
-        return 1 / Math.max(1e-10, residual)
+        return (multiplicity.get(coordinateKey(p)) ?? 1) / Math.max(1e-10, residual)
       })
-      entity = { kind: 'line', a: [center[0] + lo * dir[0], center[1] + lo * dir[1]], b: [center[0] + hi * dir[0], center[1] + hi * dir[1]], points: points.map((p) => [...p]), pointWeights, scatter: Math.max(Math.sqrt(sumSquared / points.length), 0.001) }
+      let axisFitOffset: Vec2 | undefined
+      if (rotate) {
+        // The midpoint can even lie outside the sample envelope. Preserve
+        // that transverse offset during constraint edits without moving the
+        // observations used by deviation analysis.
+        axisFitOffset = [0, 0]
+        axisFitOffset[across] = center[across] - weighted.center[across]
+      }
+      entity = { kind: 'line', a, b, ...(axisFitOffset ? { axisFitOffset } : {}), points: points.map((p) => [...p]), pointWeights, scatter: Math.max(Math.sqrt(sumSquared / points.length), 0.001) }
     } else if (kind === 'curve') {
       if (new Set(identities.map((p) => p.chain)).size !== 1) return { ok: false, error: 'Fit Curve needs one connected section chain. Highlight one contour at a time.' }
       const orderedPoints = [...identities].sort((a, b) => a.index - b.index)
@@ -246,7 +296,7 @@ export function fitBrushPrimitive(kind: BrushPrimitive, selected: readonly Brush
     // the panel says by how much.
     if (!Number.isFinite(maxDeviation)) return { ok: false, error: `The highlighted points do not define this ${kind}.` }
     // units-ok: kernel/API diagnostic reports model-space millimetres explicitly.
-  if (kind === 'curve' && maxDeviation > options.tolerance) return { ok: false, error: `The curve misses the highlighted points by ${maxDeviation.toFixed(3)} mm; target tolerance is ${options.tolerance} mm.` }
+  if (kind === 'curve' && toleranceOk && maxDeviation > options.tolerance) return { ok: false, error: `The curve misses the highlighted points by ${maxDeviation.toFixed(3)} mm; target tolerance is ${options.tolerance} mm.` }
     return { ok: true, entity, maxDeviation, ...(axis ? { axis } : {}) }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'The highlighted points do not define this primitive.' }

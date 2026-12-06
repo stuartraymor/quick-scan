@@ -286,14 +286,39 @@ export function offsetSelected(input: Sketch, ids: readonly number[], distance: 
   return good(sketch, made)
 }
 
-/** Endpoint-wise centre line, matching the nearer pairing of the two lines. */
+/** Sketch Offset measures outward on a circle and to the right of a traced
+ * line. A two-sided offset adds both sets of copies as a single edit. */
+export function panelOffset(input: Sketch, ids: readonly number[], distance: number, twoSided: boolean): SketchEditResult {
+  const first = offsetSelected(input, ids, -distance)
+  if (!first.ok || !twoSided) return first
+  const second = offsetSelected(first.sketch, ids, distance)
+  return second.ok ? good(second.sketch, [...first.ids, ...second.ids]) : second
+}
+
+/** Angle bisector over the projected extents of the two finite segments. */
+export function middleLineEnds(a: SketchLine, b: SketchLine): [Vec2, Vec2] | null {
+  const da = sub(a.b, a.a), db = sub(b.b, b.a), la = norm(da), lb = norm(db)
+  if (!(la > EPS && lb > EPS)) return null
+  const sign = dot(da, db) < 0 ? -1 : 1
+  const n1: Vec2 = [-da[1] / la, da[0] / la]
+  const n2: Vec2 = [-sign * db[1] / lb, sign * db[0] / lb]
+  const n: Vec2 = [n1[0] + n2[0], n1[1] + n2[1]], m = norm(n)
+  const dir: Vec2 = [n[1] / m, -n[0] / m]
+  const shift = dot(n2, sub(b.a, a.a)) / (m * m)
+  const base: Vec2 = [a.a[0] + shift * n[0], a.a[1] + shift * n[1]]
+  const t = [a.a, a.b, b.a, b.b].map(p => dot(sub(p, base), dir))
+  const lo = Math.min(...t), hi = Math.max(...t), margin = 0.1 * (hi - lo)
+  const at = (v: number): Vec2 => [base[0] + v * dir[0], base[1] + v * dir[1]]
+  return [at(lo - margin), at(hi + margin)]
+}
+
 export function middleLineSelected(input: Sketch, ids: readonly number[]): SketchEditResult {
   const pieces = selected(input, ids)
   if (pieces.length !== 2 || pieces.some(e => e.kind !== 'line')) return fail('Select exactly two lines to create their middle line.')
   const [a, b] = pieces as SketchLine[]
-  const straight = norm(sub(a.a, b.a)) + norm(sub(a.b, b.b)) <= norm(sub(a.a, b.b)) + norm(sub(a.b, b.a))
-  const p = lerp(a.a, straight ? b.a : b.b, .5), q = lerp(a.b, straight ? b.b : b.a, .5)
-  if (near(p, q)) return fail('The selected lines do not define a nonzero middle line.')
+  const ends = middleLineEnds(a, b)
+  if (!ends) return fail('Both selected lines must have a nonzero length.')
+  const [p, q] = ends
   const sketch = cloneSketch(input)
   return good(sketch, [addEntity(sketch, { kind: 'line', a: p, b: q })])
 }
@@ -563,6 +588,20 @@ function keepTrimRelations(sketch: Sketch, e: Curve, held: readonly Constraint[]
       else add({ kind: 'pointOn', p, on: by.kind === 'line' ? { line: by.id } : { curve: by.id } })
     }
   })
+}
+
+export function slotFromSide(input: Sketch, a: Vec2, b: Vec2, opposite: Vec2): SketchEditResult {
+  const axis = sub(b, a), length = norm(axis)
+  if (!(length > EPS)) return fail('Pick two different endpoints for the first side.')
+  const n: Vec2 = [-axis[1] / length, axis[0] / length]
+  const width = (opposite[0] - a[0]) * n[0] + (opposite[1] - a[1]) * n[1]
+  const centre = (p: Vec2): Vec2 => [p[0] + n[0] * width / 2, p[1] + n[1] * width / 2]
+  const from = centre(a), to = centre(b), result = slotSketch(input, from, to, Math.abs(width))
+  if (!result.ok) return result
+  const axisId = addEntity(result.sketch, { kind: 'line', a: from, b: to, construction: true })
+  addConstraint(result.sketch, { kind: 'coincident', p: { entity: axisId, at: 'a' }, q: { entity: result.ids[3], at: 'center' } })
+  addConstraint(result.sketch, { kind: 'coincident', p: { entity: axisId, at: 'b' }, q: { entity: result.ids[1], at: 'center' } })
+  return result
 }
 
 export function slotSketch(input: Sketch, from: Vec2, to: Vec2, width: number): SketchEditResult {

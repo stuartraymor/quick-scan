@@ -470,10 +470,9 @@
   border-radius: 2px;
   font-size: 12.5px;
   color: var(--ink);
-  text-shadow:
-    0 0 3px rgb(var(--glass)),
-    0 0 3px rgb(var(--glass)),
-    0 0 6px rgb(var(--glass));
+  border: 1px solid currentColor;
+  background: rgb(var(--glass));
+  text-shadow: none;
 }
 
 /* A relation glyph while a drawing tool is in hand: seen, not clicked. */

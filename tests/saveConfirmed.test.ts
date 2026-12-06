@@ -9,9 +9,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startHeadless, stlBytes, type Headless } from './commandKit'
 import { boxMesh } from './helpers'
 import { headlessProjectIo } from '../src/app/headlessProject'
-import { projectDigest, type SavedWatch } from '../src/app/projectIo'
-import type { ProjectWriter } from '../src/app/projectWriter'
-import type { ProjectSnapshot } from '../src/app/projectSnapshot'
+import { projectDigest, type SavedWatch } from '../src/app/persistence/projectIo'
+import type { ProjectWriter } from '../src/app/persistence/writer'
+import type { ProjectSnapshot } from '../src/app/persistence/snapshot'
 import { useStore } from '../src/state/store'
 
 vi.setConfig({ testTimeout: 60_000 })

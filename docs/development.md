@@ -1,7 +1,29 @@
 # Development
 
+## Find a feature
+
+Start at the entry point for the action you want to change. Quick Scan runs a React renderer, a mesh worker, a Windows desktop host, and a separately packaged MCP server. The renderer installs plugins before mounting the application. [Renderer startup](../src/main.tsx) · [Application composition](../src/App.tsx) · [Plugin discovery](../src/plugins/registry.ts).
+
+| If you're changing… | Start here | Follow or test the change |
+|---|---|---|
+| A ribbon command, dialog, or Objects / History action | [Desktop ribbon](../src/ui/DesktopRibbon.tsx), [object explorer](../src/ui/ObjectExplorer.tsx), [core command handlers](../src/commands/core/) | Follow the handler into [application workflows](../src/app/) and [state stores](../src/state/). Plugin tools register their own commands and panels. |
+| Scan loading, fitting, or drawing | [Scan import](../src/app/scanImport.ts), [file parsers](../src/core/parsers/), [primitive fitting](../src/core/fit/) | [Worker protocol](../src/core/workerProtocol.ts) connects the [worker client](../src/core/workerClient.ts) and [mesh worker](../src/core/meshWorker.ts). [SceneManager](../src/viewer/SceneManager.ts) owns the 3D viewport. |
+| Saving, opening, or recovering a project | [Interactive project actions](../src/app/useProject.ts) and [headless actions](../src/app/headlessProject.ts) both use [createProjectIo](../src/app/persistence/projectIo.ts). | [Session state](../src/app/project.ts) maps stores to manifest data. [Archive and manifest](../src/core/project/) define the file format. [Persistence](../src/app/persistence/) holds the writer, snapshot cache and recovery storage. [Project tests](../tests/projectDocument.test.ts) · [Browser recovery](../scripts/e2e-recovery.mjs). |
+| CAD history, sketch constraints, or surfacing | [Reverse plugin entry](../plugins/reverse/plugin.ts), [command registration](../plugins/reverse/app/reCommands.ts), [feature builder](../plugins/reverse/core/build.ts) | The plugin owns its [state](../plugins/reverse/state/), [panels](../plugins/reverse/ui/), [viewer layers](../plugins/reverse/viewer/) and [tests](../plugins/reverse/tests/). Sketch solving, surface networks and kernel operations have their own modules in [core](../plugins/reverse/core/). |
+| QSF, STEP or IGES exchange | [QSF project reader](../plugins/reverse/app/qsfProject.ts) assembles features from [QSF record decoders](../plugins/reverse/core/exchange/qsf/). [CAD exchange](../plugins/reverse/core/exchange/) contains the STEP and IGES file paths. | Start with the [QSF project tests](../plugins/reverse/tests/qsfProject.test.ts) for record-to-project behavior and [import coverage](qsf-import.md) for supported records. |
+| Editing a scan mesh | [Mesh Tools plugin](../plugins/mesh-tools/plugin.ts), [mesh commands](../plugins/mesh-tools/app/meshCommands.ts) | Its [geometry](../plugins/mesh-tools/core/), [UI](../plugins/mesh-tools/ui/) and [regressions](../plugins/mesh-tools/tests/) use the same plugin layout as Reverse. |
+| Units and preferences | [Display units](../src/core/units.ts), [mesh import units](../src/core/meshUnits.ts), [preferences](../src/state/prefsStore.ts) | [Settings](../src/ui/SettingsModal.tsx) applies a display choice immediately. The [STL prompt](../src/ui/UnitsModal.tsx) stages its selection until Open. Both render [UnitChoices](../src/ui/UnitChoices.tsx). |
+| Windows startup, file access, updates, or setup | [Electron main process](../desktop.cjs), [startup and profile handling](../desktop-startup.cjs), [preload bridge](../preload.cjs) | Follow the bridge into the [recent-file handlers](../recents.cjs) or [updater](../updater.cjs). The [installer](../installer/) owns setup. Run `npm run test:cjs` for the desktop helper tests. |
+| An agent command or protocol change | [App command registry](../src/commands/registry.ts), [headless engine](../src/headless/engine.ts), [MCP server](../mcp/src/mcp.js) | [MCP](../mcp/) has its own package, lockfile and [tests](../mcp/tests/). The [catalog check](../tests/mcpCommands.test.ts) compares the offline command list with the live registry. |
+
+Keep domain logic with its owning feature. Follow the neighboring module's naming convention. Use the existing plugin registration points for a plugin-owned tool. When UI and agent commands perform the same operation, both should call its session or application action. [Plugin extension points](../plugins/README.md).
+
+Core unit tests live in [tests](../tests/). Each plugin keeps its own unit tests and browser scripts, and its `ci.json` selects the browser scenarios. To trace the Patch network tool, for example, start at [its commands](../plugins/reverse/app/reNetworkCommands.ts), follow region discovery into [networkCells](../plugins/reverse/core/networkCells.ts), then run `npx vitest run plugins/reverse/tests/reNetworkCells.test.ts`.
+
+## Run locally
+
 ```bash
-npm install
+npm ci
 npm --prefix mcp ci # the agent server's dependencies: its tests and the agent browser checks
 npm run dev       # local dev server
 npm test          # unit tests + ballbar.stl and deviation acceptance tests
@@ -32,8 +54,8 @@ executable path when it is outside the usual Windows, macOS or Linux location.
 CI uses the Chrome installation in GitHub's Ubuntu 24.04 runner image. Logs
 land in `e2e-out/ci/`, with screenshots and page HTML on browser failures.
 Failed CI runs retain that directory as the `browser-diagnostics` artifact
-for seven days. The workflow has a 20-minute limit and cancels superseded
-runs on the same branch. Deployment remains a separate Cloudflare workflow;
+for seven days. The workflow cancels superseded runs on the same branch. See the
+[CI configuration](../.github/workflows/ci.yml) for its timeout and steps. Deployment remains a separate Cloudflare workflow;
 these checks do not configure branch protection or prevent deployment by
 themselves.
 

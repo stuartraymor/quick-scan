@@ -48,7 +48,9 @@ try {
   await click(page, '[data-test=sketch-tool-rectangle]'); await pointClick([-8, -4]); await pointClick([2, 4])
   let b = await bar()
   check(b && b.context === 'draw' && b.fromLeft === 12 && b.fromBottom === 12 && b.onTop && b.clear, `drawing: the snap bar stands in the bottom left-hand corner of the graphics window, clear of the view keys, on top (${JSON.stringify(b)})`)
-  check(b && Object.keys(b.keys)[0] === 'snap-all' && b.keys['snap-all'] && b.keys['snap-quadrant'] && b.keys['snap-midpoint'], `All is the first switch and is on for drawing: every kind in play (${JSON.stringify(b?.keys)})`)
+  check(b && Object.keys(b.keys)[0] === 'snap-all' && Object.entries(b.keys).every(([key, on]) => on === !['snap-all', 'snap-scan'].includes(key)), `drawing defaults to sketch targets with scan snapping opt-in (${JSON.stringify(b?.keys)})`)
+  await click(page, '[data-test=snap-all]')
+  check((await bar()).keys['snap-all'], 'All enables nearest-point snapping for this drawing')
   await click(page, '[data-test=sketch-tool-circle]'); await pointClick([10, 0]); await pointClick([13, 0])
   // ---- All: the closest point is taken, and every point has its square -------
   await page.evaluate(() => { const v = window.__re.sheet(); const orig = v.setFlatDots.bind(v); v.setFlatDots = (dots) => { window.__dots = dots.map((d) => ({ at: d.at, color: d.color })); return orig(dots) } })
@@ -68,7 +70,7 @@ try {
   await click(page, '[data-test=snap-all]'); await sleep(250)
   b = await bar()
   const fewer = await page.evaluate(() => (window.__dots ?? []).filter((d) => d.color === '#62aae4').length)
-  check(!b.keys['snap-all'] && b.keys['snap-quadrant'] && b.keys['snap-midpoint'] && fewer === squares.length, `All off: the single switches stand as they were, every one on, the squares still there (${fewer})`)
+  check(!b.keys['snap-all'] && b.keys['snap-quadrant'] && b.keys['snap-midpoint'] && fewer === squares.length, `All off restores the individual switches and keeps the sketch squares (${fewer})`)
   await click(page, '[data-test=snap-all]'); await sleep(200)
   await click(page, '[data-test=sketch-tool-select]')
   // Round figures, and an Equal on the two long sides: its glyph marks the

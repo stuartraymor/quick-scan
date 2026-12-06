@@ -16,7 +16,7 @@ interface SketchAnalysisState {
   setOptionsOpen: (open: boolean) => void
 }
 
-export const DEFAULT_TOLERANCE_MM = 0.1
+export const DEFAULT_TOLERANCE_MM = 0.05
 
 export const useSketchAnalysis = create<SketchAnalysisState>()((set) => ({
   on: false, toleranceMm: DEFAULT_TOLERANCE_MM, mode: 'passFail', optionsOpen: false,

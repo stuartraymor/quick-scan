@@ -1,3 +1,31 @@
+## Quick Scan 1.4.10
+
+Grouped project persistence and QSF import code by purpose. Settings and STL import now share their unit-choice controls. Added a developer guide to feature ownership and tests.
+
+## Quick Scan 1.4.9
+
+Patch network Fill All now preserves the largest interior patch when the exterior of a closed scan extends beyond the search area.
+
+## Quick Scan 1.4.8
+
+Windows saves a display-unit change before showing the new selection. Existing desktop and browser unit choices carry forward.
+
+## Quick Scan 1.4.7
+
+Restored the unsaved-work warning after returning to an earlier download. Large recent files open without blocking the desktop throughout the read.
+
+## Quick Scan 1.4.6
+
+Setup protects running applications during updates and uninstall. Updated development and AI connection dependencies.
+
+## Quick Scan 1.4.5
+
+Expanded installer and component notices, including how optional AI data sharing works.
+
+## Quick Scan 1.4.4
+
+Open projects from Explorer or the start page and save them back to their original location. Verifying a project save now uses bounded memory.
+
 ## Quick Scan 1.4.3
 
 Extract Primitives gains curvature-based Segments picking, calibrated screen-brush boundaries and repeatable curved fits and plane rectangles. Idle viewports redraw on demand. The release notes document the measured fitting and alignment exceptions across 20 scans. [Release notes](https://github.com/stuartraymor/quick-scan/releases/tag/v1.4.3).

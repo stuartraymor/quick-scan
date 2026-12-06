@@ -91,7 +91,7 @@ export type ScanEditJson =
 
 /** A vertex map's bytes — the same view every time for the same map, since
  *  a member's identity is what says whether the session changed (see
- *  projectSnapshot). */
+ *  persistence/snapshot). */
 const mapViews = new WeakMap<Int32Array, Uint8Array>()
 function mapBytes(map: Int32Array): Uint8Array {
   let bytes = mapViews.get(map)

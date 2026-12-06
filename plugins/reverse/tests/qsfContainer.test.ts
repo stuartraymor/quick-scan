@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest'
-import { readQsfContainer, decodeQsfMesh, validateQsfMeshState, validateQsfEmptyAuxiliary } from '../core/qsfContainer'
+import { readQsfContainer, decodeQsfMesh, validateQsfMeshState, validateQsfEmptyAuxiliary } from '../core/exchange/qsf/container'
 
 function mesh() {
   const b = new Uint8Array(200), d = new DataView(b.buffer)

@@ -7,6 +7,7 @@ import { useLength } from '../../../src/app/useUnits'
 import { Icon } from '../../../src/ui/icons'
 import { InfoDot } from '../../../src/ui/InfoDot'
 import { useViewRedraw } from '../../../src/ui/useViewRedraw'
+import { NumberField } from '../../../src/ui/NumberField'
 import { NameField } from '../../../src/ui/RefSelect'
 import type { FaceRef, PlaneRef, SketchFeature } from '../core/features'
 import { MAX_TAPER_DEG } from '../core/preview'
@@ -228,7 +229,11 @@ export function ExtrudeEditor() {
       )}
       {extent.kind === 'symmetric' && (
         <>
-          <Num label="Total" testId="extrude-total" slot="extent.total" value={extent.total} nominal="length" onCommit={(v) => set({ extent: { ...extent, total: v } })} hint="The whole thickness, half on each side of the sketch plane; either arrow drags it" />
+          <NumberField label="Depth 1" testId="extrude-mirrored-depth" kind="length" min={0} step="any"
+            value={extent.total / 2} disabled={!!draft.exprs?.['extent.total']}
+            hint="Distance from the sketch to either end."
+            onCommit={depth => set({ extent: { ...extent, total: 2 * depth } })} />
+          <Num label="Full depth" testId="extrude-total" slot="extent.total" value={extent.total} nominal="length" onCommit={(v) => set({ extent: { ...extent, total: v } })} hint="The whole thickness, half on each side of the sketch plane; either arrow drags it" />
           <p className="hint" data-test="extrude-pick-hint">
             Or click a point on the part: each half reaches it.
           </p>
