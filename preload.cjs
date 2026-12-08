@@ -7,6 +7,11 @@ contextBridge.exposeInMainWorld('quickScanDisplayUnits', {
 });
 contextBridge.exposeInMainWorld('quickScanAgent', {
   setup: () => ipcRenderer.invoke('agent:setup'),
+  status: () => ipcRenderer.invoke('agent:status'),
+  configureCloud: (id,key,profile) => ipcRenderer.invoke('agent:configureCloud',id,key,profile),
+  retryCloud: () => ipcRenderer.invoke('agent:retryCloud'),
+  forgetCloud: () => ipcRenderer.invoke('agent:forgetCloud'),
+  openAccount: where => ipcRenderer.invoke('agent:openAccount',where),
   remembered: () => ipcRenderer.invoke('agent:remembered'),
   remember: state => ipcRenderer.invoke('agent:remember', state),
 });

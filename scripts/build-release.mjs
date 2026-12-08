@@ -49,7 +49,10 @@ await writeFile(path.join(stage, 'ATTRIBUTION.txt'), `Quick Scan v${version}: lo
 await writeFile(path.join(stage, 'package.json'), JSON.stringify({ name: 'quick-scan', productName: 'Quick Scan', version, main: 'desktop.cjs', license: 'AGPL-3.0-only', author: 'Local derivative; original ScanRuler by CNC Kitchen' }))
 const { packager } = await import(pathToFileURL(path.join(root, 'node_modules/@electron/packager/dist/index.js')).href)
 const electronVersion = JSON.parse(await readFile(path.join(root, 'node_modules/electron/package.json'), 'utf8')).version
+const { stageAI } = await import(pathToFileURL(path.join(root,'scripts/stage-ai.mjs')).href)
+const aiResource = await stageAI(root, evidence)
 await packager({ dir: stage, out: output, name: 'Quick Scan', executableName: 'Quick Scan', platform: 'win32', arch: 'x64', electronVersion, asar: true, overwrite: false, icon: path.join(root, 'public/favicon.ico'), win32metadata: { CompanyName: 'Local desktop build', ProductName: 'Quick Scan', FileDescription: `Quick Scan v${version}` } })
+await cp(aiResource,path.join(path.dirname(executable),'AI',version),{recursive:true})
 await run('desktop-smoke', executable, ['--desktop-smoke'], 90000)
 const smokePath = path.join(process.env.APPDATA, `QuickScan-v${version}-verification`, 'desktop-smoke.json')
 const smoke = JSON.parse(await readFile(smokePath, 'utf8'))

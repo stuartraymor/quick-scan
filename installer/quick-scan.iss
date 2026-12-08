@@ -37,6 +37,8 @@ VersionInfoDescription={#AppName} Setup
 VersionInfoCopyright=AGPL-3.0-only
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
+Uninstallable=not VerificationCopy
+CreateUninstallRegKey=not VerificationCopy
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExe}
 SetupIconFile=..\public\favicon.ico
@@ -95,16 +97,16 @@ Source: "..\public\fonts\OFL-*.txt"; DestDir: "{app}\licenses"; Flags: ignorever
 Filename: "{app}\Quick Scan source code.url"; Section: "InternetShortcut"; Key: "URL"; String: "{#RepoUrl}"
 
 [Icons]
-Name: "{autoprograms}\{#AppName}\{#AppName}"; Filename: "{app}\{#AppExe}"
-Name: "{autoprograms}\{#AppName}\Source code and license"; Filename: "{app}\Quick Scan source code.url"
-Name: "{autoprograms}\{#AppName}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{autoprograms}\{#AppName}\{#AppName}"; Filename: "{app}\{#AppExe}"; Check: not VerificationCopy
+Name: "{autoprograms}\{#AppName}\Source code and license"; Filename: "{app}\Quick Scan source code.url"; Check: not VerificationCopy
+Name: "{autoprograms}\{#AppName}\Uninstall {#AppName}"; Filename: "{uninstallexe}"; Check: not VerificationCopy
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon; Check: not VerificationCopy
 
 [Registry]
-Root: HKA; Subkey: "Software\Classes\.scanruler"; ValueType: string; ValueName: ""; ValueData: "QuickScan.Project"; Flags: uninsdeletevalue; Tasks: associate
-Root: HKA; Subkey: "Software\Classes\QuickScan.Project"; ValueType: string; ValueName: ""; ValueData: "Quick Scan project"; Flags: uninsdeletekey; Tasks: associate
-Root: HKA; Subkey: "Software\Classes\QuickScan.Project\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExe},0"; Tasks: associate
-Root: HKA; Subkey: "Software\Classes\QuickScan.Project\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""; Tasks: associate
+Root: HKA; Subkey: "Software\Classes\.scanruler"; ValueType: string; ValueName: ""; ValueData: "QuickScan.Project"; Flags: uninsdeletevalue; Tasks: associate; Check: not VerificationCopy
+Root: HKA; Subkey: "Software\Classes\QuickScan.Project"; ValueType: string; ValueName: ""; ValueData: "Quick Scan project"; Flags: uninsdeletekey; Tasks: associate; Check: not VerificationCopy
+Root: HKA; Subkey: "Software\Classes\QuickScan.Project\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExe},0"; Tasks: associate; Check: not VerificationCopy
+Root: HKA; Subkey: "Software\Classes\QuickScan.Project\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""; Tasks: associate; Check: not VerificationCopy
 
 [InstallDelete]
 ; Install over the previous version cleanly: the old program files go first.
@@ -115,11 +117,18 @@ Type: filesandordirs; Name: "{app}\locales"
 Type: files; Name: "{app}\Quick Scan source code.url"
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent; Check: not VerificationCopy
 ; An in-app update runs Setup silently with /RELAUNCH: open Quick Scan again afterwards.
-Filename: "{app}\{#AppExe}"; Flags: nowait; Check: IsRelaunch
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: IsRelaunch and not VerificationCopy
 
 [Code]
+// A disposable installation lets release QA exercise the actual Setup payload
+// while the user's registered version remains available for the Update button.
+function VerificationCopy(): Boolean;
+begin
+  Result := ExpandConstant('{param:QuickScanVerify|0}') = '1';
+end;
+
 // Windows denies write access to an executable while its image is running.
 // Check the chosen installation only. Opening an existing handle writes no bytes.
 function OpenExistingForWrite(FileName: String; Access, Share, Security,
@@ -146,6 +155,13 @@ var
   Attempt: Integer;
 begin
   Result := '';
+  if VerificationCopy() then
+  begin
+    if (Pos('quickscan-verify-', Lowercase(ExtractFileName(ExpandConstant('{app}')))) <> 1) or
+       DirExists(ExpandConstant('{app}')) then
+      Result := 'Verification requires a new directory named quickscan-verify-*.'; 
+    exit;
+  end;
   // An in-app update starts Setup as the previous process is exiting.
   if Pos('/RELAUNCH', Uppercase(GetCmdTail)) > 0 then
     for Attempt := 1 to 16 do

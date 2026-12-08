@@ -219,7 +219,21 @@ else {
           await wait(()=>/ready/.test(document.querySelector('[data-test="kernel-status"]')?.textContent??''));
           return {mesh:document.querySelector('.file-info').textContent, kernel:document.querySelector('[data-test="kernel-status"]').textContent};
         })()`);
-        result.errors = errors;
+        result.errors = errors.slice();
+        if (process.env.QUICKSCAN_AGENT_TEST_HOME) {
+          result.ai = await win.webContents.executeJavaScript(`(async()=>{
+            const pause=()=>new Promise(r=>setTimeout(r,200));
+            const wait=async fn=>{for(let i=0;i<125;i++){const value=await fn();if(value)return value;await pause()}throw Error('Desktop connector verification timed out')};
+            const button=id=>document.querySelector('[data-test="'+id+'"]');
+            button('ribbon-tab-ai').click(); await wait(()=>button('ribbon-rebuild-with-ai')); button('ribbon-rebuild-with-ai').click();
+            await wait(()=>button('ai-setup'));button('ai-setup').click();
+            await wait(()=>button('ai-setup-results'));
+            if(button('agent-data-accept'))button('agent-data-accept').click();
+            const state=await wait(async()=>{const s=await window.quickScanAgent.status();return s.desktop==='connected'&&s.tools>100&&s});
+            if(!button('ai-cloud'))throw Error('ChatGPT workspace controls are missing');
+            return {local:state.local,desktop:state.desktop,tools:state.tools,workspace:state.tunnel};
+          })()`);
+        }
         // Render verification frames without activating a user-facing window.
         await win.webContents.executeJavaScript('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
         const image = await win.webContents.capturePage(undefined, { stayHidden: true });
@@ -315,12 +329,55 @@ function wireFiles() {
 }
 
 function wireAgentSetup() {
-  const ours = event => event.senderFrame?.url?.startsWith('scanruler://app/');
+  const ours = event => event.sender === win?.webContents && event.senderFrame === win.webContents.mainFrame && event.senderFrame.url.startsWith('scanruler://app/');
+  const base = app.isPackaged ? path.join(path.dirname(process.execPath), 'AI', app.getVersion()) : __dirname;
+  const script = path.join(base,'mcp/bin/scanruler-mcp.js');
+  const command=app.isPackaged ? path.join(base,'node.exe') : process.execPath;
   const options = () => {
-    if (!smoke) return { home: app.getPath('home'), appData: app.getPath('appData'), documents: app.getPath('documents') };
+    if (!smoke) return { command,script, home: app.getPath('home'), appData: app.getPath('appData'), documents: app.getPath('documents') };
     const home = process.env.QUICKSCAN_AGENT_TEST_HOME || path.join(app.getPath('userData'), 'agent-fixture');
-    return { home, appData: path.join(home, 'roaming'), documents: path.join(home, 'Documents'), env: { APPDATA: path.join(home, 'roaming') } };
+    return { command,script, home, appData: path.join(home, 'roaming'), documents: path.join(home, 'Documents'), env: { APPDATA: path.join(home, 'roaming'), SCANRULER_MCP_PORT:'17319' } };
   };
+  const runtime = require(path.join(base,'ai-connector/runtime.cjs')).createRuntime({
+    sharedDir:path.join(options().appData,'QuickScan-shared'), pair:()=>agentSetup.pairing(options()),
+    safeStorage:require('electron').safeStorage,tunnelExe:path.join(base,'tunnel/tunnel-client.exe')
+  });
+  app.once('before-quit',()=>{void runtime.close()});
+  const guarded=(name,handler)=>ipcMain.handle('agent:'+name,(event,...args)=>{
+    if(!ours(event))throw Error('Refused.');
+    return handler(...args);
+  });
+  guarded('status',()=>runtime.status());
+  guarded('retryCloud',()=>runtime.retry());
+  guarded('forgetCloud',()=>runtime.forget());
+  guarded('openAccount',where=>{
+    const links={tunnels:'https://platform.openai.com/settings/organization/tunnels',plugins:'https://chatgpt.com/#settings/Connectors',help:'https://developers.openai.com/api/docs/guides/secure-mcp-tunnels'};
+    if(!Object.hasOwn(links,where))throw Error('Unknown destination.');
+    return shell.openExternal(links[where]);
+  });
+  guarded('configureCloud',async (id,key,input)=>{
+    let profile;
+    if (input) {
+      if (!['issuer','resource','subject'].every(k=>typeof input[k]==='string'&&input[k].length>0&&input[k].length<2048)) throw Error('Enter the issuer, resource and operator subject.');
+      const issuer=new URL(input.issuer);
+      if(issuer.protocol!=='https:'||issuer.username||issuer.password||issuer.search||issuer.hash)throw Error('Use an HTTPS issuer URL.');
+      const response=await fetch(input.issuer.replace(/\/$/,'')+'/.well-known/openid-configuration',{redirect:'error',signal:AbortSignal.timeout(10000)});
+      if(!response.ok)throw Error('Could not discover the issuer. Import the OAuth profile provided by your administrator.');
+      const metadata=await response.json();
+      if(metadata.issuer!==input.issuer||typeof metadata.jwks_uri!=='string')throw Error('The issuer metadata does not match. Check the issuer URL or import an OAuth profile.');
+      profile={issuer:input.issuer,resource:input.resource,subject:input.subject,jwks:metadata.jwks_uri};
+    } else {
+      const selected=await dialog.showOpenDialog(win,{title:'Choose the OAuth profile from your workspace administrator',properties:['openFile'],filters:[{name:'OAuth JSON profile',extensions:['json']}]});
+      if(selected.canceled)return false;
+      const profileFile=selected.filePaths[0];
+      if(fs.statSync(profileFile).size>16384)throw Error('The OAuth profile must be a small JSON file.');
+      profile=JSON.parse(fs.readFileSync(profileFile,'utf8').replace(/^\uFEFF/,''));
+    }
+    const folder=await dialog.showOpenDialog(win,{title:'Allow ChatGPT to open and save Quick Scan documents in this folder',properties:['openDirectory','createDirectory']});
+    if(folder.canceled)return false;
+    await runtime.saveProfile({id,key,folder:folder.filePaths[0],oauth:profile});
+    return true;
+  });
   ipcMain.handle('agent:setup', event => {
     if (!ours(event)) throw Error('Refused.');
     return agentSetup.setup(options());
@@ -331,6 +388,7 @@ function wireAgentSetup() {
   });
   ipcMain.handle('agent:remember', (event, state) => {
     if (!ours(event)) throw Error('Refused.');
-    return agentSetup.remember(state, options());
+    const saved=agentSetup.remember(state, options());
+    return runtime.setEnabled(state.enabled && state.consent).then(()=>saved);
   });
 }

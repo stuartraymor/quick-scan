@@ -10,6 +10,7 @@ import { AGENT_STATUS, CONNECTOR_STEPS, useAgentLink } from '../commands/agentLi
 import { CopyButton } from './CopyButton'
 import { useDismiss } from './useDismiss'
 import { useState } from 'react'
+import { DesktopAIConnection } from './DesktopAIConnection'
 import { agentSetupBridge, useAgentConnectionHint, type AgentSetupResult } from '../commands/agentSetup'
 
 export const REBUILD_PROMPT =
@@ -42,7 +43,7 @@ export function AiWizard({ open, onClose, onAddNote, noteDisabledReason }: {
       const next=await native.setup()
       const prefs=usePrefs.getState()
       prefs.setAgentPort(next.port);prefs.setAgentToken(next.token)
-      if(next.apps.some(app=>app.status==='added'||app.status==='updated'))prefs.setAgentLink(true)
+      prefs.setAgentLink(true)
       setResult(next)
     } catch (problem) { setError(problem instanceof Error ? problem.message : 'Setup could not finish. Check your configuration files and try again.') }
     finally { setWorking(false) }
@@ -63,16 +64,7 @@ export function AiWizard({ open, onClose, onAddNote, noteDisabledReason }: {
           </li>}
           <li>
             {native ? <>
-              <b>Set up your AI app.</b> Configure installed Claude Code, Claude Desktop and Codex. Existing settings are merged and backed up.
-              <div className="toolrow"><button className="primary" data-test="ai-setup" disabled={working} onClick={()=>void setup()}>{working?'Setting up…':'Set up my AI app'}</button><span data-test="ai-status" role="status">{agentLink?hint:'Connection off'}</span></div>
-              {error&&<p role="alert" data-test="ai-setup-error">{error}</p>}
-              {result&&<div data-test="ai-setup-results" aria-live="polite">
-                {result.apps.map(app=><p key={app.app} data-test={`ai-setup-${app.app.toLowerCase().replaceAll(' ','-')}`}><b>{app.app}</b> {app.status==='error'?'— error':app.status==='not-installed'?'— not installed':'✓'} · {app.detail}</p>)}
-                {result.apps.some(app=>app.status==='added'||app.status==='updated')&&<p><b>Restart your AI app once.</b> Quit it fully, including its Windows tray icon, then open it again.</p>}
-              </div>}
-              <details><summary>Manual setup</summary>
-                <ul className="ai-steps">{CONNECTOR_STEPS.map(step=><li key={step.app}><b>{step.app}</b><code>{step.text}</code><CopyButton label="Copy" className="ghost" onCopy={()=>copy(step.text)}/></li>)}</ul>
-              </details>
+              <DesktopAIConnection native={native} connected={link.status==='connected'} enabled={agentLink} hint={hint} working={working} setup={setup} off={()=>usePrefs.getState().setAgentLink(false)} result={result} error={error}/>
             </> : <><b>Add the connector to your AI app</b> (once). Then quit the app completely and open it again.
             <ul className="ai-steps">
               {CONNECTOR_STEPS.map((step) => (

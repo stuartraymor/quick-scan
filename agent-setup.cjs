@@ -89,14 +89,15 @@ function pairing(options = {}, create = true) {
 }
 function setup(options = {}) {
   const loc = locations(options), pair = pairing(options);
-  const args = ['-y', 'scanruler-mcp@latest', '--port', String(pair.port)];
+  const args = [options.script || path.join(__dirname, 'mcp/bin/scanruler-mcp.js'), '--allow-origin', 'scanruler://app', '--no-update', '--port', String(pair.port)];
   const env = loc.env.SCANRULER_MCP_CONFIG_DIR ? { SCANRULER_MCP_CONFIG_DIR: loc.configDir } : undefined;
-  const entry = { command: 'npx', args, ...(env ? { env } : {}) };
+  const runAsNode = process.versions.electron && (!options.command || options.command === process.execPath);
+  const entry = { command: options.command || process.execPath, args, ...(runAsNode || env ? { env: { ...env, ...(runAsNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}) } } : {}) };
   const desktopOut = path.join(loc.documents, 'Quick Scan');
   const targets = [
     { app: 'Claude Code', folder: path.join(loc.home, '.claude'), file: path.join(loc.home, '.claude.json'), entry },
     { app: 'Claude Desktop', folder: path.join(loc.appData, 'Claude'), file: path.join(loc.appData, 'Claude', 'claude_desktop_config.json'), entry: { ...entry, args: [...args, '--out', desktopOut] } },
-    { app: 'Codex', folder: path.join(loc.home, '.codex'), file: path.join(loc.home, '.codex', 'config.toml'), entry, toml: true },
+    { app: 'Codex', folder: path.join(loc.home, '.codex'), file: path.join(loc.home, '.codex', 'config.toml'), entry: { ...entry, args: [...args,'--tools','compact'] }, toml: true },
   ];
   const apps = targets.map(t => {
     if (!fs.existsSync(t.folder) && !fs.existsSync(t.file)) return { app: t.app, status: 'not-installed', detail: 'No existing app configuration folder was found.' };
@@ -105,7 +106,7 @@ function setup(options = {}) {
       const merged = (t.toml ? mergeToml : mergeJson)(text, t.entry);
       const changed = writeMerged(t.file, merged.text);
       if (t.app === 'Claude Desktop') fs.mkdirSync(desktopOut, { recursive: true });
-      return { app: t.app, status: merged.existed ? 'updated' : 'added', detail: changed ? 'Connector configured. Restart this AI app once.' : 'Connector is already configured. Restart this AI app if it is not connected.' };
+      return { app: t.app, status: merged.existed ? 'updated' : 'added', changed, detail: changed ? 'Configured. Reopen the AI client to load its tools.' : 'Already configured.' };
     } catch (error) { return { app: t.app, status: 'error', detail: error.message }; }
   });
   return { ...pair, apps };
