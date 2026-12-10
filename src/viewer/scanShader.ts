@@ -9,7 +9,7 @@ import { FIELD_GLSL_FRAGMENT, FIELD_GLSL_PREAMBLE, FIELD_GLSL_VERTEX, FIELD_GLSL
 import { DEFLECT_GLSL_VERTEX, DEFLECT_GLSL_VERTEX_BODY, type DeflectionUniform } from './deflection'
 import { PAINT_GLSL_FRAGMENT, PAINT_GLSL_PREAMBLE, PAINT_GLSL_VERTEX, PAINT_GLSL_VERTEX_BODY, type PaintUniform } from './paintTint'
 import { TINT_GLSL_FRAGMENT, TINT_GLSL_PREAMBLE, TINT_GLSL_VERTEX, TINT_GLSL_VERTEX_BODY, type SurfaceOwnUniform, type SurfaceUniform } from './regionTint'
-import { spliceWireframe, type WireUniforms } from './surfaceModes'
+import { spliceScreenCoverage, spliceWireframe, type WireUniforms } from './surfaceModes'
 
 /** The uniform objects the amendments read — the scene's own, held for its
  *  lifetime; their values change, the objects do not. */
@@ -22,6 +22,8 @@ export interface ScanShaderUniforms {
   surfaceOwn: SurfaceOwnUniform
   deflect: DeflectionUniform
   wire: WireUniforms
+  draftAxis?: THREE.IUniform<number>
+  screenCoverage?: THREE.IUniform<number>
   depthOffset: { value: number }
   /** The live map's ramp, read per fragment (see fieldRamp.ts). */
   field: FieldRampUniforms
@@ -55,10 +57,11 @@ export function patchScanShader(material: THREE.Material, u: ScanShaderUniforms)
     shader.uniforms.uSurfaceColor = u.surfaceColor
     shader.uniforms.uSurfaceOwn = u.surfaceOwn
     shader.uniforms.uDeflect = u.deflect
+    shader.uniforms.uScanDraftAxis = u.draftAxis ?? { value: 0 }
     shader.uniforms.uScanDepthOffset = u.depthOffset
     Object.assign(shader.uniforms, u.field, u.contact)
     shader.vertexShader =
-      'uniform float uScanDepthOffset;\n' +
+      '#ifdef SCAN_REFERENCE_DRAFT\nattribute vec3 draftNormal; flat varying vec4 vScanDraft;\n#endif\nuniform float uScanDepthOffset;\n' +
       TINT_GLSL_VERTEX +
       FIELD_GLSL_VERTEX +
       PAINT_GLSL_VERTEX +
@@ -71,7 +74,11 @@ export function patchScanShader(material: THREE.Material, u: ScanShaderUniforms)
         ${FIELD_GLSL_VERTEX_BODY}
         ${PAINT_GLSL_VERTEX_BODY}`,
         )
-        .replace('#include <begin_vertex>', `#include <begin_vertex>\n\t${DEFLECT_GLSL_VERTEX_BODY}`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\n #ifdef SCAN_REFERENCE_DRAFT
+          vec3 viewNormal = normalize(normalMatrix * draftNormal);
+          float light = 0.5132 + dot(viewNormal, vec3(-0.0977, 0.2162, 0.5378));
+          vScanDraft = vec4(draftNormal, clamp(light, 0.0, 1.0));
+        #endif\n\t${DEFLECT_GLSL_VERTEX_BODY}`)
         .replace('#include <project_vertex>', `
           #include <project_vertex>
           if (uScanDepthOffset > 0.0 && gl_Position.w > 0.0 && gl_Position.z < gl_Position.w) {
@@ -81,7 +88,7 @@ export function patchScanShader(material: THREE.Material, u: ScanShaderUniforms)
           }
         `)
     shader.fragmentShader =
-      'uniform sampler2D contactDepth, contactLift; uniform float contactScale; uniform bool extractMarkShaded, fitMarkShaded, contactStipple;\n' +
+      '#ifdef SCAN_REFERENCE_DRAFT\nflat varying vec4 vScanDraft; uniform int uScanDraftAxis;\n#endif\nuniform sampler2D contactDepth, contactLift; uniform float contactScale; uniform bool extractMarkShaded, fitMarkShaded, contactStipple;\n' +
       'uniform float uFieldOverPaint;\n' + BACKFACE_GLSL_PREAMBLE +
       PAINT_GLSL_PREAMBLE +
       TINT_GLSL_PREAMBLE +
@@ -94,6 +101,17 @@ export function patchScanShader(material: THREE.Material, u: ScanShaderUniforms)
         ${BACKFACE_GLSL_FRAGMENT}
         if (uFieldOverPaint < 0.5 || vFieldW < 0.002) { ${PAINT_GLSL_FRAGMENT} }`,
       ).replace('#include <opaque_fragment>', `
+        #if defined(SCAN_REFERENCE_LIGHTING) && !defined(SCAN_REFERENCE_DRAFT)
+          if (gl_FrontFacing && uSurfaceOwn < 0.5 && vTint < 0.998 && vPaint < 0.998 && vFieldW < 0.002) {
+            // The reference scan uses a camera-relative diffuse light and a
+            // narrower white highlight. Coefficients are in display RGB.
+            vec3 facetNormal = normalize(normal);
+            float diffuse = 0.39025 + max(dot(facetNormal, vec3(-0.07364, 0.16705, 0.42254)), 0.0);
+            float highlight = 0.1541 * pow(max(dot(facetNormal, vec3(-0.08536, 0.18154, 0.97967)), 0.0), 48.58);
+            vec3 litScan = vec3(1.0, 0.97463, 0.90678) * diffuse + highlight;
+            outgoingLight = sRGBTransferEOTF(vec4(litScan, 1.0)).rgb;
+          }
+        #endif
         // White identifies a marking before fitting. In the shaded fit, exposed
         // marked scan takes the matte blue-grey finish of the native preview.
         bool shadedMark = extractMarkShaded || fitMarkShaded;
@@ -125,7 +143,14 @@ export function patchScanShader(material: THREE.Material, u: ScanShaderUniforms)
           // Preserve the hue while shading the surface by its facing angle.
           outgoingLight = fieldRampColor(vLastCorner) * (0.65 + 0.35 * abs(normal.z));
         }
+        #ifdef SCAN_REFERENCE_DRAFT
+          // The native flat-shaded facet takes the normal of its last vertex.
+          float slope = uScanDraftAxis == 1 ? vScanDraft.x : uScanDraftAxis == 2 ? vScanDraft.y : vScanDraft.z;
+          vec3 draft = slope >= 0.0 ? vec3(vScanDraft.w, 0.0, 0.0) : vec3(0.0, 0.0, vScanDraft.w);
+          outgoingLight = sRGBTransferEOTF(vec4(draft, 1.0)).rgb;
+        #endif
         #include <opaque_fragment>`)
+    if (u.screenCoverage) spliceScreenCoverage(shader, u.screenCoverage)
     spliceWireframe(shader, u.wire)
   }
 }

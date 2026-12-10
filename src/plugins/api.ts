@@ -107,6 +107,7 @@ export interface ScanMaps {
  *  and the verbs the app's own panels use. Stable for the life of the app —
  *  a plugin may keep it in an effect's closure. */
 export interface PluginHost {
+  showReadout?: (subject: string, label: string, value: string) => void
   clientRef: RefObject<MeshWorkerClient | null>
   sceneRef: RefObject<SceneManager | null>
   /** The bytes of every model as it came in — what a project saves. */

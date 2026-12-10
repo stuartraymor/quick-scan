@@ -58,6 +58,7 @@ import { sceneTheme } from './viewer/viewThemes'
 import { Viewer } from './ui/Viewer'
 import { Panel } from './ui/Panel'
 import { TopBar } from './ui/TopBar'
+import { ExplorerProperties } from './ui/ExplorerMenu'
 import { DesktopRibbon } from './ui/DesktopRibbon'
 import { ObjectExplorer } from './ui/ObjectExplorer'
 import { explorerConfirms, useExplorer } from './state/explorerStore'
@@ -368,7 +369,9 @@ export default function App() {
   // are defined further down and bound there; a plugin calls them only from
   // handlers and effects, after this render has run.
   const hostVerbs = useRef<Pick<PluginHost, 'openScan' | 'openReference' | 'runFit' | 'runDeviation' | 'runThickness' | 'clearPreview' | 'swapScan' | 'remapScan' | 'remeasureScan'> | null>(null)
+  const [readout, setReadout] = useState<{ subject: string; label: string; value: string } | null>(null)
   const host = useRef<PluginHost>({
+    showReadout: (subject, label, value) => setReadout({ subject, label, value }),
     clientRef,
     sceneRef,
     sources,
@@ -1899,8 +1902,6 @@ export default function App() {
   // The instruction of the moment rides above the model (app/stageHints);
   // everything else the tool has to say goes to the status strip.
   const fileName = useStore((s) => s.fileName)
-  // QUICKSURFACE-style empty stage: floor grid and world axes until a scan is in.
-  useEffect(() => { sceneRef.current?.setEmptyFloor(!fileName) }, [fileName])
   const backgroundStyle = useNavigationView((s) => s.background)
   useEffect(() => { sceneRef.current?.setBackgroundStyle(backgroundStyle) }, [backgroundStyle])
   const vertexCountLoaded = useStore((s) => s.vertexCount > 0)
@@ -2075,6 +2076,7 @@ export default function App() {
         onImportCadFile={handleImportCad}
         savable={(fileName !== null && vertexCountLoaded) || elements.length > 0 || flatImageName !== null || runtimes.some((r) => r.canSave)}
       />
+      {readout && <ExplorerProperties heading={readout.label} title={readout.subject} rows={[[readout.label, readout.value]]} onClose={() => setReadout(null)} />}
       <DesktopRibbon
         scanKey={active?.scanKey}
         onExample={id => void openExample(id)}
@@ -2371,7 +2373,7 @@ export default function App() {
           {onFlat && !flatImageName && flatSubject.kind === 'image' && (
             <StartPane
               title="Measuring a flatbed scan"
-              blurb="Scan the part face-down on a flatbed scanner and open the image — then fit points, lines and circles to its edges and measure between them, the way a measuring microscope does. PNG or JPEG, at the highest optical resolution you have. Everything stays in this browser."
+              blurb="Scan the part face-down on a flatbed scanner and open the image — then fit points, lines and circles to its edges and measure between them, the way a measuring microscope does. PNG or JPEG, at the highest optical resolution you have."
               slots={[
                 {
                   role: 'Image',
@@ -2402,11 +2404,11 @@ export default function App() {
                   ? active.startPane.blurb
                   : onDeviation
                   ? source === 'element'
-                    ? 'Load a scan, fit a plane, cylinder or sphere on it in the 3D Measure workspace, then map how far the surface strays from that ideal. No reference model, no alignment. STL, PLY, OBJ, 3MF or STEP, in millimetres — everything stays in this browser.'
-                    : 'Load both, then best-fit the scan onto the reference and read the difference off the part. Scan and reference as STL, PLY, OBJ, 3MF in millimetres or a STEP file straight from CAD — everything stays in this browser.'
+                    ? 'Load a scan, fit a plane, cylinder or sphere on it in the 3D Measure workspace, then map how far the surface strays from that ideal. No reference model, no alignment. STL, PLY, OBJ, 3MF or STEP, in millimetres.'
+                    : 'Load both, then best-fit the scan onto the reference and read the difference off the part. Scan and reference as STL, PLY, OBJ, 3MF in millimetres or a STEP file straight from CAD.'
                   : onThickness
-                    ? 'Load a scan and measure how thick its walls are, everywhere at once. No reference model, no alignment. STL, PLY, OBJ, 3MF or STEP, in millimetres — everything stays in this browser.'
-                      : 'Load a scan, then pick features on it to fit spheres, cylinders and planes and measure between them. STL, PLY, OBJ, 3MF or STEP, in millimetres — everything stays in this browser.'
+                    ? 'Load a scan and measure how thick its walls are, everywhere at once. No reference model, no alignment. STL, PLY, OBJ, 3MF or STEP, in millimetres.'
+                      : 'Load a scan, then pick features on it to fit spheres, cylinders and planes and measure between them. STL, PLY, OBJ, 3MF or STEP, in millimetres.'
               }
               slots={startSlots}
               onOpenSample={openSample}

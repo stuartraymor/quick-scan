@@ -153,9 +153,14 @@ function RecentFiles() {
   const [recent, setRecent] = useState<RecentDocument[]>([])
   useEffect(() => {
     if (!files) return
-    const refresh = () => void files.recent().then(setRecent).catch(() => setRecent([]))
+    let request = 0
+    const refresh = () => {
+      const id = ++request
+      void files.recent().catch(() => []).then(rows => { if (id === request) setRecent(rows) })
+    }
     refresh()
-    return files.onChanged(refresh)
+    const off = files.onChanged(refresh)
+    return () => { request++; off() }
   }, [files])
   const shown = recent.filter((d) => d.exists).slice(0, 6)
   if (!files || shown.length === 0) return null
@@ -168,7 +173,7 @@ function RecentFiles() {
           className="ghost"
           style={{ display: 'block', width: '100%', textAlign: 'left' }}
           title={d.path}
-          onClick={() => void readDesktopFile(files, d.path).then(file => window.dispatchEvent(new CustomEvent(OPEN_FILE_EVENT, { detail: file }))).catch((e) => useStore.getState().setError(e instanceof Error ? e.message : String(e)))}
+          onClick={() => void readDesktopFile(files, d.path).then(opened => window.dispatchEvent(new CustomEvent(OPEN_FILE_EVENT, { detail: opened }))).catch((e) => useStore.getState().setError(e instanceof Error ? e.message : String(e)))}
         >
           {d.name} <small style={{ opacity: 0.6 }}>{d.folder}</small>
         </button>

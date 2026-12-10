@@ -4,6 +4,7 @@
 // the bodies — with the footer the kinds share. Lengths are shown in the
 // display units; what the draft holds is millimetres.
 
+import { objectBodies } from '../state/reFeatureHelpers'
 import { useTrimDisplay, resetTrimDisplay, type TrimView } from '../state/trimDisplay'
 import { useLength } from '../../../src/app/useUnits'
 import { round3 } from '../../../src/core/round'
@@ -1202,7 +1203,7 @@ export function FeatureEditor() {
     case 'trim': {
       if (d.sewOnly) {
         fields = <fieldset><legend>Surfaces to sew</legend>
-          {bodies.filter(b => b.surface && b.id !== d.featureId).map(body => {
+          {objectBodies({ bodies, features, results }, d.featureId).filter(b => b.surface).map(body => {
             const checked = d.tools.some(t => t.kind === 'body' && t.id === body.id)
             return <label className="checkrow" key={body.id}><input type="checkbox"
               data-test={`sew-body-${body.id}`} checked={checked}

@@ -27,7 +27,8 @@ export interface RecentDocument {
 }
 interface FilesBridge {
   recent(): Promise<RecentDocument[]>
-  open(path: string): Promise<{ name: string; data: Uint8Array; token?: string }>
+  remember(file: File, asCad?: boolean): Promise<unknown>
+  open(path: string): Promise<{ name: string; data: Uint8Array; token?: string; asCad?: boolean }>
   clear(): Promise<RecentDocument[]>
   onChanged(cb: () => void): () => void
   onAssociatedProject?(cb: (path: string) => void): () => void
@@ -35,11 +36,13 @@ interface FilesBridge {
 export const OPEN_FILE_EVENT = 'quickscan:open-file'
 export const filesBridge = (): FilesBridge | undefined => (window as unknown as { quickScanFiles?: FilesBridge }).quickScanFiles
 
-export async function readDesktopFile(files: FilesBridge, path: string): Promise<File> {
-  const { name, data, token } = await files.open(path)
+export interface DesktopFile { file: File; asCad: boolean }
+
+export async function readDesktopFile(files: FilesBridge, path: string): Promise<DesktopFile> {
+  const { name, data, token, asCad } = await files.open(path)
   const file = new File([data as BlobPart], name)
   if (token) recentProjectTargets.set(file, token)
-  return file
+  return { file, asCad: asCad === true }
 }
 
 /** "2 h ago", "yesterday", or the date — for the recent list. */
@@ -79,7 +82,7 @@ export function AppMenu({
   onExportElements: (style: StepStyle) => void
   /** The scan as a point cloud, in the format given. */
   onExportCloud: (format: CloudFormat) => void
-  onOpenFile: (file: File) => void
+  onOpenFile: (opened: DesktopFile) => void
   savable: boolean
 }) {
   const open = useShell((s) => s.appMenuOpen)
@@ -97,8 +100,10 @@ export function AppMenu({
   const [recent, setRecent] = useState<RecentDocument[]>([])
   const [problem, setProblem] = useState<string | null>(null)
   const panel = useRef<HTMLDivElement>(null)
+  const refreshId = useRef(0)
   const refresh = useCallback(() => {
-    void files?.recent().then(setRecent).catch(() => setRecent([]))
+    const id = ++refreshId.current
+    void files?.recent().catch(() => []).then(rows => { if (id === refreshId.current) setRecent(rows) })
   }, [files])
   useEffect(() => {
     if (open) {
@@ -106,7 +111,7 @@ export function AppMenu({
       refresh()
     }
   }, [open, refresh])
-  useEffect(() => files?.onChanged(refresh), [files, refresh])
+  useEffect(() => open ? files?.onChanged(refresh) : undefined, [open, files, refresh])
   useDismiss(open, () => setOpen(false), { outside: '[data-app-menu],[data-app-menu-button]' })
   useEffect(() => {
     if (open) panel.current?.querySelector<HTMLElement>('button:not(:disabled)')?.focus()
@@ -135,9 +140,9 @@ export function AppMenu({
   const openRecent = async (doc: RecentDocument) => {
     if (!files) return
     try {
-      const file = await readDesktopFile(files, doc.path)
+      const opened = await readDesktopFile(files, doc.path)
       close()
-      onOpenFile(file)
+      onOpenFile(opened)
     } catch (e) {
       setProblem(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, '') : String(e))
       refresh()

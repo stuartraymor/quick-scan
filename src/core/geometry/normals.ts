@@ -8,10 +8,10 @@ import { extentOf } from './bounds'
 import { tetraVolume6 } from './centroid'
 import { buildAdjacency } from './adjacency'
 
-/** Area-weighted per-vertex normals (unnormalized cross products summed,
- *  then normalized). Orientation follows the triangle winding — see
+/** Averaged vertex normals. Ordinary shading weights by area, while draft
+ *  display gives each incident facet an equal vote. Orientation follows the triangle winding — see
  *  `orientNormalsOutward` for how an inside-out mesh is put right. */
-export function computeVertexNormals(positions: Float32Array, indices: Uint32Array): Float32Array {
+export function computeVertexNormals(positions: Float32Array, indices: Uint32Array, weight: 'area' | 'equal' = 'area'): Float32Array {
   const normals = new Float32Array(positions.length)
   for (let t = 0; t < indices.length; t += 3) {
     const a = indices[t] * 3
@@ -23,9 +23,16 @@ export function computeVertexNormals(positions: Float32Array, indices: Uint32Arr
     const acx = positions[c] - positions[a]
     const acy = positions[c + 1] - positions[a + 1]
     const acz = positions[c + 2] - positions[a + 2]
-    const nx = aby * acz - abz * acy
-    const ny = abz * acx - abx * acz
-    const nz = abx * acy - aby * acx
+    let nx = aby * acz - abz * acy
+    let ny = abz * acx - abx * acz
+    let nz = abx * acy - aby * acx
+    if (weight === 'equal') {
+      const length = Math.sqrt(nx * nx + ny * ny + nz * nz)
+      if (length === 0) continue
+      nx /= length
+      ny /= length
+      nz /= length
+    }
     normals[a] += nx
     normals[a + 1] += ny
     normals[a + 2] += nz

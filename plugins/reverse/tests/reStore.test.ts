@@ -4,12 +4,13 @@
 // Plain zustand, no DOM.
 
 import { beforeEach, describe, expect, it } from 'vitest'
+import { applyReversePart, collectReversePart } from '../app/projectSection'
 import { datumTraces } from '../core/datums'
 import { addEntity, emptySketch, fixedEntityOf, fixedPieces, fixId } from '../core/sketch'
 import type { SectionFrame } from '../../../src/core/section/frame'
 import { coordinatePlaneShown, editingFeatureId, featuresToBuild, gripFieldValue, nameBodies, sketchHoverAt, useReverse, withKeyParameter } from '../state/reStore'
-import { defaultScanTransparency } from '../state/reFeatureHelpers'
-import { islandId } from '../core/features'
+import { defaultScanTransparency, objectBodies } from '../state/reFeatureHelpers'
+import { islandId, type Feature } from '../core/features'
 import { useStore } from '../../../src/state/store'
 import { XY } from './reKit'
 
@@ -1054,5 +1055,81 @@ describe('extrude Snapping', () => {
     s().gripDrag('extrudeTo', 0, 'start')
     s().cancelExtrude()
     expect(s().gripHeld).toBe(false)
+  })
+})
+
+describe('Objects after Sew surfaces', () => {
+  const sibling = islandId(1, 1)
+  const spare = islandId(1, 2)
+  const imported: Feature = { id: 1, kind: 'import', name: 'Sheets', visible: true, file: { key: 'sheets', name: 'sheets.step', size: 1 } }
+  const sew: Extract<Feature, {kind: 'trim'}> = { id: 2, kind: 'trim', sewOnly: true, name: 'Sew', visible: true, tolerance: 0.001, overlap: 0.1, tools: [{kind: 'body', id: 1}, {kind: 'body', id: sibling}] }
+  const later = { ...sew, id: 3, tools: [{kind: 'body' as const, id: 2}, {kind: 'body' as const, id: spare}] }
+  const bodies = [1, sibling, spare, 2, 3].map(id => ({ id, name: String(id), visible: id === 3, surface: true, closed: false, triangles: 2, volume: 0, faces: 1 }))
+  const results = { 2: { id: 2, status: 'ok' as const }, 3: { id: 3, status: 'ok' as const } }
+
+  it('releases only auto-hidden sheets and preserves the original eyes through Save and Open', () => {
+    useReverse.setState({ features: [imported, sew], hiddenBodies: [sibling], sewInputVisibility: {} })
+    s().finishBuild([results[2]], bodies)
+    expect(s().hiddenBodies).toEqual([sibling, 1])
+    expect(s().sewInputVisibility).toEqual({1: true, [sibling]: false})
+    const saved = collectReversePart()!
+    applyReversePart(saved)
+    s().finishBuild([results[2]], bodies)
+    expect(s().sewInputVisibility).toEqual({1: true, [sibling]: false})
+    s().removeFeature(2)
+    expect(collectReversePart()!.hiddenBodies).toEqual([sibling])
+    s().finishBuild([], bodies.slice(0, 3))
+    expect(s().hiddenBodies).toEqual([sibling])
+    expect(s().bodies.map(b => b.visible)).toEqual([true, false, true])
+    s().undoFeatures()
+    s().finishBuild([results[2]], bodies)
+    expect(s().sewInputVisibility).toEqual({1: true, [sibling]: false})
+    expect(s().bodies.filter(b => [1, sibling].includes(b.id)).every(b => !b.visible)).toBe(true)
+  })
+
+  it('honors a manual eye change, a failed Sew and overlapping source selections', () => {
+    useReverse.setState({ features: [imported, sew, {...later, tools: sew.tools.slice(0, 1)}], hiddenBodies: [], sewInputVisibility: {} })
+    s().finishBuild(Object.values(results), bodies)
+    s().setBodiesVisible([sibling], true)
+    s().setBodiesVisible([sibling], false)
+    s().finishBuild([{id: 2, status: 'failed'}, results[3]], bodies)
+    expect(s().sewInputVisibility).toEqual({1: true})
+    expect(s().hiddenBodies).toEqual([1, sibling])
+    s().finishBuild([], bodies)
+    expect(s().hiddenBodies).toEqual([sibling])
+  })
+
+  it('preserves legacy input eyes when parked, then releases them on deletion', () => {
+    useReverse.setState({ features: [imported, sew], hiddenBodies: [1, sibling], sewInputVisibility: {} })
+    const legacy = collectReversePart()!
+    delete legacy.sewInputVisibility
+    applyReversePart(legacy)
+    s().finishBuild([results[2]], bodies)
+    expect(s().bodies.filter(b => [1, sibling].includes(b.id)).every(b => !b.visible)).toBe(true)
+    s().rollTo(1)
+    s().finishBuild([], bodies.slice(0, 3))
+    expect(s().bodies.map(b => b.visible)).toEqual([false, false, true])
+    const parked = collectReversePart()!
+    applyReversePart(parked)
+    s().finishBuild([], bodies.slice(0, 3))
+    expect(s().bodies.map(b => b.visible)).toEqual([false, false, true])
+    s().removeFeature(2)
+    s().finishBuild([], bodies.slice(0, 3))
+    expect(s().bodies.every(b => b.visible)).toBe(true)
+  })
+
+  it('keeps independent hidden sheets and reconstructs choices in feature order', () => {
+    const state = { bodies, results, features: [imported, sew, later] }
+    expect(objectBodies(state).map(b => b.id)).toEqual([3])
+    expect(objectBodies(state, 3).map(b => b.id)).toEqual([spare, 2])
+    expect(objectBodies(state, 2).map(b => b.id)).toEqual([1, sibling, spare])
+  })
+
+  it('leaves the input bodies available after failure, suppression, rollback or an ordinary trim', () => {
+    const state = { bodies: bodies.slice(0, 3), results, features: [imported, sew] }
+    expect(objectBodies({ ...state, results: {2: {id: 2, status: 'failed'}} })).toBe(state.bodies)
+    expect(objectBodies({ ...state, features: [imported, {...sew, suppressed: true}] })).toBe(state.bodies)
+    expect(objectBodies({ ...state, features: [imported] })).toBe(state.bodies)
+    expect(objectBodies({ ...state, features: [imported, {...sew, sewOnly: false}] })).toBe(state.bodies)
   })
 })

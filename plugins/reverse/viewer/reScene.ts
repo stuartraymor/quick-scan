@@ -1035,7 +1035,7 @@ export class ReScene {
             '#include <begin_vertex>', '#include <begin_vertex>\nffSample = scanSample;')
           shader.fragmentShader = 'uniform float ffTolerance; uniform bool ffPassFail; varying vec2 ffSample;\n' +
             freeformAnalysisRamp + '\n' + shader.fragmentShader.replace('#include <opaque_fragment>', `
-              vec3 ramp = ffSample.y < 0.99999 ? vec3(0.58) : analysisRamp(ffSample.x / ffTolerance, ffPassFail);
+              vec3 ramp = ffSample.y < 0.99999 ? vec3(0.58) : analysisRamp(ffSample.x / ffTolerance, ffPassFail, 0.25);
               outgoingLight = sRGBTransferEOTF(vec4(ramp, 1.0)).rgb;
               #include <opaque_fragment>`)
         }

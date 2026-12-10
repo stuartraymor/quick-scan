@@ -111,3 +111,16 @@ function poleWeights(pole: number): [number, number][] {
     : offset === 4 ? [3, -16, 36, -48, 25] : [1, -8, 0, 8, -1]
   return derivative.map((weight, i) => [base + i, (i === offset ? 1 : 0) + sign * weight / 18])
 }
+
+/** Evaluate the same two cubic half-spans as subdivisionNet, directly
+ * against their five limit samples. Endpoints are included exactly. */
+export function subdivisionSampleWeights(t: number): number[] {
+  const half = t < .5 ? 0 : 1
+  const u = t * 2 - half, v = 1 - u
+  const bernstein = [v*v*v, 3*u*v*v, 3*u*u*v, u*u*u]
+  const weights = [0, 0, 0, 0, 0]
+  bernstein.forEach((b, i) => {
+    for (const [sample, weight] of poleWeights(3 * half + i)) weights[sample] += b * weight
+  })
+  return weights
+}

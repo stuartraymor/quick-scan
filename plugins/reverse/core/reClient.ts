@@ -388,8 +388,28 @@ export class ReClient {
     return res.ms
   }
 
-  /** How two bodies stand to each other: the gap between them, or the
-   *  volume they share. */
+  /** Probe the live cache, or supply files to build on an isolated reader. */
+  async inspectionModel(steps: BuildStep[], sketches: Map<number, Sketch>, files?: ReadonlyMap<string, string>) {
+    const requestId = this.nextId++
+    const result = await this.request<Extract<ReWorkerResponse, { type: 'inspection-ok' }>>({
+      type: 'inspection-model', requestId, steps, sketches: [...sketches], buildMissing: files !== undefined,
+      ...(files ? { stepFiles: [...files], crashed: [...this.crashed] } : {}),
+    }, [], HEAVY_MS)
+    if (!result.model) return null
+    return {
+      ...result.model,
+      measure: (id: number, kind: 'area' | 'volume') => this.measureBody(id, kind, requestId),
+      release: () => this.request({ type: 'release-inspection', requestId: this.nextId++, ticket: requestId }).catch(() => undefined),
+    }
+  }
+
+  async measureBody(bodyId: number, kind: 'area' | 'volume', inspection?: number): Promise<number> {
+    const res = await this.request<Extract<ReWorkerResponse, { type: 'measure-body-ok' }>>(
+      { type: 'measure-body', requestId: this.nextId++, bodyId, kind, inspection }, [], READ_MS)
+    return res.value
+  }
+
+  /** The gap between two bodies, or the volume they share. */
   async clearance(a: number, b: number): Promise<{ gap: number; overlap: number }> {
     const requestId = this.nextId++
     const res = await this.request<Extract<ReWorkerResponse, { type: 'clearance-ok' }>>({ type: 'clearance', requestId, a, b }, [], READ_MS)

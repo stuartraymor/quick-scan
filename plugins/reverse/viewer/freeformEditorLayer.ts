@@ -1,3 +1,4 @@
+import { spliceScreenCoverage } from '../../../src/viewer/surfaceModes'
 import { snapRayReach } from '../core/freeform/snap'
 import { updateSurfaceAttribute } from './updateSurfaceBuffers'
 import { preservesRefitOrientation, refitDirection } from '../core/freeform/smoothSnap'
@@ -35,7 +36,7 @@ export interface FreeformDeviationRange {
 /** How near, in screen pixels, a dragged boundary point captures another to
  *  join on release. QUICKSURFACE Pro 8.0.128, held drags on 2026-11-17 at two
  *  zooms (26 and 38 px/mm, 100 % display scale): its ring shows at 10.7 px
- *  and not at 11 — a screen distance, not a model one. Was 5 px. */
+ *  and not at 11 â€” a screen distance, not a model one. Was 5 px. */
 export const MERGE_CAPTURE_PX = 11
 /** A corner of the dragged point's own quad nearer than this refuses the move. */
 const SAME_FACE_REFUSAL_PX = 5
@@ -52,7 +53,6 @@ export interface FreeformEditorOptions {
   hiddenFaces?: number[]
   manipulator?: ManipulatorFrame
   controlNet?: boolean
-  opacity?: number
   showEdges?: boolean
   display?: FreeformDisplayMode
   tolerance?: number
@@ -91,7 +91,15 @@ export interface FreeformEditorOptions {
 export type FreeformDisplayMode = "shaded" | "deviation" | "zebra"
 
 const same = (a: FreeformPick | null, b: FreeformPick | null) => a?.kind === b?.kind && a?.index === b?.index
-const YELLOW = 0xffeb00, HOVER = 0x00d9ff, EDGE = 0x26343d, SURFACE = 0x5598c3
+const SELECTED_EDGE = 0xf5f500, YELLOW = 0xffeb00, HOVER = 0x00d9ff, EDGE = 0x26343d, NET = 0x4a697b, SURFACE = 0x5598c3
+
+// Project a depth allowance in model units. The cage stays at its actual
+// screen position and still tests against geometry farther in front.
+const controlDepth = `
+  vec4 lifted = projectionMatrix * vec4(mvPosition.xyz + vec3(0.0, 0.0, controlGap), 1.0);
+  if (lifted.w > 0.0) gl_Position.z = min(gl_Position.z, lifted.z / lifted.w * gl_Position.w);
+  gl_Position.z -= gl_Position.w * 0.0001;
+`
 
 /** Sample corners, shared edge midpoints, and face centres. The painted
  * triangles interpolate the same measurements as the reported range. */
@@ -146,10 +154,13 @@ export class FreeformEditorLayer {
     result: Promise<DeviationData>
     value?: DeviationData
   } | null = null
-  private liveDeviationCache: { surface: object; reference?: object; measure: NonNullable<FreeformEditorOptions['measureLiveDeviation']>; value: DeviationData } | null = null
+  private liveDeviationCache: { surface: object; manual: boolean; reference?: object; measure: NonNullable<FreeformEditorOptions['measureLiveDeviation']>; value: DeviationData } | null = null
   private paintedDeviation: { data: DeviationData; tolerance: number; geometry: THREE.BufferGeometry } | null = null
   // Hover changes the control overlay, not the analysis shader. Retain its
   // material/program just as we retain the measured vertex buffers.
+  private readonly coverage = { value: 1 }
+  private normalCache?: {cage: Cage; normals: Float64Array}
+  private readonly viewportPixels = { value: new THREE.Vector2(1, 1) }
   private deviationMaterial: THREE.MeshBasicMaterial | null = null
   private deviationColouring: string | null = null
   private deviationTexture: THREE.DataTexture | null = null
@@ -215,6 +226,7 @@ export class FreeformEditorLayer {
   /** Raw cage occlusion only; face selection uses the displayed surface. */
   private controlOccluders: THREE.Mesh[] = []
   private cancelDrag: (() => void) | null = null
+  private handlePointer: { x: number; y: number } | null = null
   private duplicate: HTMLDivElement | null = null
   private dragHint: HTMLDivElement | null = null
   /** The ring round the point a held contact will join on release. */
@@ -225,7 +237,7 @@ export class FreeformEditorLayer {
   private disposed = false
   private drawError = ''
   private evaluationPlans = new Map<string, ReturnType<typeof previewEvaluation>>()
-  private surfaceCache: { cage: Cage; snap: FreeformEditorOptions['snapPoint']; ray: FreeformEditorOptions['rayPoint']; refit: FreeformEditorOptions['refitPoint']; faces: number[][]; owners: number[]; points: Vec3[]; paths: number[][] } | null = null
+  private surfaceCache: { cage: Cage; snap: FreeformEditorOptions['snapPoint']; ray: FreeformEditorOptions['rayPoint']; refit: FreeformEditorOptions['refitPoint']; faces: number[][]; owners: number[]; points: Vec3[]; paths: number[][]; quadCharts: () => number[][] | undefined } | null = null
   private finishedGuides: { geometry: THREE.BufferGeometry; surface: NonNullable<FreeformEditorLayer['surfaceCache']>; tree: MeshBVH; paths: Map<number, Vec3[]> } | null = null
   constructor(private host: SceneLayerHost) {
     this.manipulator = new FreeformManipulator(host)
@@ -234,7 +246,7 @@ export class FreeformEditorLayer {
       this.duplicate = document.createElement('div')
       this.duplicate.textContent = 'D'
       this.duplicate.dataset.test = 'freeform-duplicate-handle'
-      Object.assign(this.duplicate.style, { position: 'absolute', width: '20px', height: '20px', borderRadius: '50%', background: '#fff', color: '#111', border: '1px solid #333', textAlign: 'center', lineHeight: '18px', font: '12px/18px sans-serif', pointerEvents: 'none', display: 'none', zIndex: '5' })
+      Object.assign(this.duplicate.style, { position: 'absolute', width: '20px', height: '20px', boxSizing: 'border-box', borderRadius: '6px', background: '#fff', color: '#111', border: '1px solid #333', textAlign: 'center', font: 'bold 12px/18px Segoe UI, sans-serif', pointerEvents: 'none', display: 'none', zIndex: '5' })
       host.container.append(this.duplicate)
       this.dragHint = document.createElement('div')
       this.dragHint.dataset.test = 'freeform-drag-hint'
@@ -257,6 +269,10 @@ export class FreeformEditorLayer {
     }
     host.canvas.addEventListener('contextmenu', this.contextMenu)
     host.canvas.addEventListener('dblclick', this.doubleClick)
+  }
+  setSurfaceCoverage(fraction: number): void {
+    this.coverage.value = fraction
+    this.host.invalidate()
   }
   set(cage: Cage | null, options: FreeformEditorOptions = {}): void {
     if (options.deviationReference !== this.options.deviationReference) {
@@ -395,7 +411,7 @@ export class FreeformEditorLayer {
           if (this.drawError !== message) { this.drawError = message; this.options.onError?.(new Error(message)) }
         }
       }
-      this.surfaceCache = { cage, snap, ray, refit, faces, owners, points: displayPoints, paths }
+      this.surfaceCache = { cage, snap, ray, refit, faces, owners, points: displayPoints, paths, quadCharts: plan.quadCharts }
       return this.surfaceCache
   }
   private drawPlacement(): void {
@@ -456,10 +472,9 @@ export class FreeformEditorLayer {
       const surfaceGeometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(surfacePositions, 3)).setAttribute('color', new THREE.Float32BufferAttribute(surfaceColors, 3))
       surfaceGeometry.computeVertexNormals()
       const display = this.options.display
-      const opacity = this.options.opacity ?? 1
-      const parameters = { vertexColors: true, side: THREE.DoubleSide, transparent: opacity < 1, opacity, depthWrite: opacity === 1, polygonOffset: true, polygonOffsetFactor: display === 'shaded' ? 0 : 1, polygonOffsetUnits: 1 }
-      const material = this.drawingMaterial('surface', `${display}:${opacity}`, () => new THREE.MeshPhongMaterial({ ...parameters, shininess: 22, specular: 0x222222 }))
-      material.colorWrite = true; material.depthWrite = opacity === 1
+      const parameters = { vertexColors: true, side: THREE.DoubleSide, polygonOffset: false }
+      const material = this.drawingMaterial('surface', display ?? 'default', () => new THREE.MeshPhongMaterial({ ...parameters, shininess: 22, specular: 0x222222 }))
+      material.colorWrite = true; material.depthWrite = true
       // Native visible faces wind clockwise. Keep face selection/hover colors
       // above the reverse-side finish on the interactive cage.
       const reverseFinish = `
@@ -467,14 +482,7 @@ export class FreeformEditorLayer {
         #ifdef USE_COLOR
           plainSurface = distance(vColor, vec3(${new THREE.Color(SURFACE).toArray().join(', ')})) < 0.001;
         #endif
-        // A transparent surface is drawn in two passes, the first with the
-        // front-face sense turned round (FLIP_SIDED): read there as it stood,
-        // gl_FrontFacing gave the side facing the viewer the reverse finish,
-        // so a transparent surface turned orange and lost its zebra stripes.
         bool reverseSide = gl_FrontFacing;
-        #ifdef FLIP_SIDED
-          reverseSide = !reverseSide;
-        #endif
         if (reverseSide && plainSurface) {
           float backLight = max(0.0, 0.5292 + dot(normalize(normal), vec3(-0.1469, 0.2070, 0.5218))) / 1.051;
           gl_FragColor.rgb = clamp(vec3(242.0, 106.0, 48.0) / 255.0 * backLight, 0.0, 1.0);
@@ -486,6 +494,7 @@ export class FreeformEditorLayer {
         // The projection was calibrated against two reference cylinder views
         // and checked from a third camera orientation.
         material.onBeforeCompile = shader => {
+          spliceScreenCoverage(shader, this.coverage)
           shader.uniforms.zebraCentre = { value: new THREE.Vector3(...this.host.modelCenter()) }
           shader.uniforms.zebraRadius = { value: Math.max(this.host.modelRadius(), 1e-6) }
           shader.vertexShader = 'uniform vec3 zebraCentre; uniform float zebraRadius; varying vec3 zebraPoint;\n' +
@@ -509,19 +518,20 @@ export class FreeformEditorLayer {
         material.customProgramCacheKey = () => 'freeform-zebra-studio'
       } else if (display === 'shaded') {
         material.onBeforeCompile = shader => {
+          spliceScreenCoverage(shader, this.coverage)
           // A soft camera fill keeps side-on patches readable. The left
           // side has a slightly stronger fill in the reference studio.
           shader.fragmentShader = shader.fragmentShader.replace('#include <dithering_fragment>', `
             float fill = 0.978 + 0.325 * abs(normal.x) - 0.198 * normal.x;
             gl_FragColor.rgb *= fill;
-            // The opaque studio finish is more neutral than the translucent overlay.
-            float opaqueFinish = clamp((opacity - 0.72) / 0.28, 0.0, 1.0) * 0.38;
-            gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.67, 0.71, 0.692), opaqueFinish);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.67, 0.71, 0.692), 0.38);
             ${reverseFinish}
             #include <dithering_fragment>
           `)
         }
         material.customProgramCacheKey = () => 'freeform-shaded-studio'
+      } else {
+        material.onBeforeCompile = shader => spliceScreenCoverage(shader, this.coverage)
       }
       if (display === 'zebra' || (display === 'shaded' && cage.creases.length === 0)) {
         const normals = surfaceGeometry.getAttribute('normal')
@@ -559,7 +569,7 @@ export class FreeformEditorLayer {
         const { readDeviationMesh, measureDeviation, measureLiveDeviation, refineDeviation: refineAsync, onDeviation, onDeviationError, tolerance = .01 } = this.options
         const source = finished ?? surfaceGeometry
         let analysisGeometry = new THREE.BufferGeometry()
-        // The native analysis colors stay opaque when surface transparency changes.
+        // Covered fragments retain their measured color and their depth.
         const analysisMaterial = this.deviationMaterial ??= new THREE.MeshBasicMaterial({
           ...parameters, vertexColors: false, toneMapped: false, opacity: 1, transparent: false, depthWrite: true,
         })
@@ -627,6 +637,7 @@ export class FreeformEditorLayer {
           if (this.deviationColouring !== colouring) {
             this.deviationColouring = colouring
             analysisMaterial.onBeforeCompile = shader => {
+              spliceScreenCoverage(shader, this.coverage)
               shader.vertexShader = 'attribute float signedDeviation; varying float vSignedDeviation; varying vec3 vAnalysisNormal;\n' + shader.vertexShader.replace(
                 '#include <begin_vertex>', '#include <begin_vertex>\nvSignedDeviation = signedDeviation; vAnalysisNormal = normalMatrix * normal;')
               if (grid) {
@@ -635,7 +646,7 @@ export class FreeformEditorLayer {
                 shader.vertexShader = 'attribute vec3 analysisCoordinates; varying vec3 vAnalysisCoordinates;\n' + shader.vertexShader.replace(
                   '#include <begin_vertex>', '#include <begin_vertex>\nvAnalysisCoordinates = analysisCoordinates;')
               }
-              const rampFunction = freeformAnalysisRamp + '\nvec3 analysisRamp(float d) { return analysisRamp(d, ' + (passFail ? 'true' : 'false') + '); }'
+              const rampFunction = freeformAnalysisRamp + '\nvec3 analysisRamp(float d) { return analysisRamp(d, ' + (passFail ? 'true' : 'false') + ', 0.327); }'
               const gridFunction = grid ? `
                 uniform sampler2D analysisGrid; uniform vec2 analysisGridSize; varying vec3 vAnalysisCoordinates;
                 vec3 gridRamp(vec2 p) {
@@ -664,7 +675,7 @@ export class FreeformEditorLayer {
                   // the tolerance threshold. The reverse side is neutral gray;
                   // it must not suggest a passing or failing analysis color.
                   vec3 analysisNormal = normalize(vAnalysisNormal) * (gl_FrontFacing ? 1.0 : -1.0);
-                  float illumination = max(0.0, 0.5292 + dot(analysisNormal, vec3(-0.1469, 0.2070, 0.5218)));
+                  float illumination = max(0.0, 0.5132 + dot(analysisNormal, vec3(-0.0977, 0.2162, 0.5378)));
                   float highlight = 0.05 * pow(max(0.0, analysisNormal.z), 32.0);
                   vec3 litRamp = clamp(ramp * illumination + vec3(highlight), 0.0, 1.0);
                   if (gl_FrontFacing) litRamp = vec3(clamp(0.4 * illumination / 1.051, 0.0, 1.0));
@@ -694,15 +705,19 @@ export class FreeformEditorLayer {
           const paintLive = () => {
             if (!measureLiveDeviation) return false
             const cached = this.liveDeviationCache
-            if (cached?.surface === smooth && cached.reference === this.options.deviationReference && cached.measure === measureLiveDeviation) {
+            const manual = this.options.fitToScan === false
+            if (cached?.surface === smooth && cached.manual === manual && cached.reference === this.options.deviationReference && cached.measure === measureLiveDeviation) {
               paint(cached.value, true); return true
             }
             // Regular color charts are available in this same pointer event,
             // before release or CAD conversion. Only changed evaluated cells
             // query the scan; stationary cells retain their measured field.
             try {
-              const value = this.liveGrid(smooth.points, smooth.faces.filter((_,i) => visible.face[smooth.owners[i]]), measureLiveDeviation, this.options.deviationReference)
-              this.liveDeviationCache = { surface:smooth, reference:this.options.deviationReference, measure:measureLiveDeviation, value }
+              const charts = manual ? smooth.quadCharts() : undefined
+              const value = charts
+                ? this.liveGrid.smooth(smooth.points, charts.filter((_, i) => visible.face[i]), measureLiveDeviation, this.options.deviationReference)
+                : this.liveGrid(smooth.points, smooth.faces.filter((_, i) => visible.face[smooth.owners[i]]), measureLiveDeviation, this.options.deviationReference)
+              this.liveDeviationCache = { surface:smooth, manual, reference:this.options.deviationReference, measure:measureLiveDeviation, value }
               paint(value, true)
             } catch { fail() }
             return true
@@ -767,7 +782,14 @@ export class FreeformEditorLayer {
         const controlMesh = new THREE.Mesh(controlGeometry, this.drawingMaterial('occlusion', '', () => new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, opacity: 0, depthWrite: false })))
         controlMesh.userData.faceOwners = controlOwners
         this.group.add(controlMesh); this.controlOccluders.push(controlMesh)
+        if (this.normalCache?.cage !== cage) this.normalCache = {cage, normals: vertexNormals(cage.positions, cage.faces)}
+        const normals = this.normalCache.normals
+        const boundaryLines: number[] = [], boundaryNormals: number[] = [], selectedNormals: number[] = []
         const lines: number[] = [], colors: number[] = [], selectedLines: number[] = [], hoverLines: number[] = []
+        const gaps: number[] = []
+        const net = this.options.controlNet !== false
+        const poleGaps = net ? smooth.points.slice(0, cage.positions.length / 3).map((p, i) =>
+          Math.hypot(p[0]-cage.positions[3*i], p[1]-cage.positions[3*i+1], p[2]-cage.positions[3*i+2])) : []
         const dragging = this.preview !== null || !!this.options.rebuilding && !!this.options.refitPoint
         const showCage = dragging || this.options.showEdges !== false || this.options.controlNet !== false
         const selectedFaces = new Set(selection.filter(p => p.kind === 'face').map(p => p.index))
@@ -778,67 +800,147 @@ export class FreeformEditorLayer {
           const hovered = same(this.hovered, edge) ||
             (this.hovered?.kind === 'face' && e.faces.includes(this.hovered.index))
           if (!showCage && !selected && !hovered) return
-          const base = e.crease ? 0xc73737
-            : e.faces.length === 1 && this.options.controlNet === false && display !== 'shaded' ? 0xffffff : EDGE
-          const color = new THREE.Color(selected ? YELLOW : hovered ? HOVER : base)
-          const points = this.edgePath(cage, index)
-          for (let i=1;i<points.length;i++) for (const point of [points[i-1],points[i]]) {
-            lines.push(...point); colors.push(color.r,color.g,color.b)
-            if (selected) selectedLines.push(...point)
-            else if (hovered) hoverLines.push(...point)
+          if (net) {
+            const start = vertexAt(cage, e.a), end = vertexAt(cage, e.b)
+            const tint = new THREE.Color(selected ? SELECTED_EDGE : hovered ? HOVER : e.crease ? 0xc73737 : NET)
+            // The pole chord may pass behind the evaluated edge even when
+            // both ends touch it. Bound the allowance by that edge's gap.
+            const path = smooth.paths[index]
+            let gap = Math.max(poleGaps[e.a], poleGaps[e.b])
+            const first = path[0] === e.a ? start : end
+            const last = path[0] === e.a ? end : start
+            for (let i = 1; i < path.length - 1; i++) {
+              const t = i / (path.length - 1), q = smooth.points[path[i]]
+              gap = Math.max(gap, Math.hypot(
+                first[0] + t * (last[0] - first[0]) - q[0],
+                first[1] + t * (last[1] - first[1]) - q[1],
+                first[2] + t * (last[2] - first[2]) - q[2]))
+            }
+            gaps.push(gap, gap)
+            lines.push(...start, ...end)
+            colors.push(tint.r, tint.g, tint.b, tint.r, tint.g, tint.b)
+            if (selected) {
+              selectedLines.push(...start, ...end)
+              const a = 3 * e.a, b = 3 * e.b
+              selectedNormals.push(normals[a] + normals[b], normals[a+1] + normals[b+1], normals[a+2] + normals[b+2])
+            } else if (hovered) hoverLines.push(...start, ...end)
+            if (this.options.showEdges === false) return
+          }
+          const boundary = !net && e.faces.length === 1 && !e.crease
+          const selectedPath = !net && selected, hoveredPath = !net && hovered
+          const color = new THREE.Color(selectedPath ? SELECTED_EDGE : hoveredPath ? HOVER : e.crease ? 0xc73737 : EDGE)
+          const points = this.edgePath(cage, index, false)
+          for (let i = 1; i < points.length; i++) {
+            const from = points[i-1], to = points[i]
+            if (boundary && !selectedPath && !hoveredPath) {
+              const a = 3 * e.a, b = 3 * e.b
+              boundaryLines.push(...from, ...to)
+              boundaryNormals.push(normals[a] + normals[b], normals[a+1] + normals[b+1], normals[a+2] + normals[b+2])
+            } else {
+              gaps.push(0, 0)
+              lines.push(...from, ...to)
+              colors.push(color.r, color.g, color.b, color.r, color.g, color.b)
+              if (selectedPath) {
+                selectedLines.push(...from, ...to)
+                const a = 3 * e.a, b = 3 * e.b
+                selectedNormals.push(normals[a] + normals[b], normals[a+1] + normals[b+1], normals[a+2] + normals[b+2])
+              } else if (hoveredPath) hoverLines.push(...from, ...to)
+            }
           }
         })
         const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3)).setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
-        const lineMaterial = this.drawingMaterial('outlines', String(this.options.controlNet === false), () => new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }))
-        if (this.options.controlNet === false) {
-          // Give the sampled outline a small depth allowance in every mode.
-          // Keep depth testing against the scan and neighboring surfaces.
-          lineMaterial.onBeforeCompile = shader => {
-            shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `
-              #include <project_vertex>
-              gl_Position.z -= gl_Position.w * 0.0001;
-            `)
-          }
+        const lineMaterial = this.drawingMaterial('outlines', '', () => new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }))
+        geometry.setAttribute('controlGap', new THREE.Float32BufferAttribute(gaps, 1))
+        lineMaterial.onBeforeCompile = shader => {
+          shader.vertexShader = 'attribute float controlGap;\n' + shader.vertexShader.replace(
+            '#include <project_vertex>', '#include <project_vertex>\n' + controlDepth)
         }
         const outlines = new THREE.LineSegments(geometry, lineMaterial)
         outlines.name = 'freeform-cage-outlines'
         outlines.renderOrder = 3
         this.group.add(outlines)
-        // Screen-space selection remains legible against green/yellow analysis
-        // colors. The dark halo separates adjacent selected and unselected edges;
-        // depth testing still hides geometry behind other surfaces.
-        for (const [name, segments, color] of [['selected', selectedLines, YELLOW], ['hover', hoverLines, HOVER]] as const) {
+        // The selected chain uses a continuous yellow stroke at device-pixel width.
+        const rect = this.host.canvas.getBoundingClientRect()
+        const pixelRatio = this.host.canvas.width / rect.width || 1
+        for (const [name, segments, color] of [['boundary', boundaryLines, 0xf0f0f0], ['selected', selectedLines, SELECTED_EDGE], ['hover', hoverLines, HOVER]] as const) {
           if (!segments.length) continue
-          for (const halo of [true, false]) {
+          for (const halo of name === 'hover' ? [true, false] : [false]) {
             const geometry = new LineSegmentsGeometry().setPositions(segments)
             const material = this.drawingMaterial(`${name}-${halo}`, '', () => new LineMaterial({color:halo ? 0x171b20 : color, linewidth:halo ? 5 : 3, depthTest:true, depthWrite:false, toneMapped:false}))
-            const rect = this.host.canvas.getBoundingClientRect()
+            if (name !== 'hover') {
+              material.linewidth = (name === 'boundary' ? 3 : 4) / pixelRatio
+              geometry.setAttribute('boundaryNormal', new THREE.InstancedBufferAttribute(new Float32Array(name === 'boundary' ? boundaryNormals : selectedNormals), 3))
+            }
             material.resolution.set(rect.width, rect.height)
             material.onBeforeCompile = shader => {
+              if (name !== 'hover') {
+                // Widen the rim on the face's tangent plane. Giving both sides
+                // of a wide stroke the centre depth clips its uphill half.
+                shader.vertexShader = 'attribute vec3 boundaryNormal;\n' + shader.vertexShader.replace('gl_Position = clip;', `
+                  vec3 n = normalMatrix * boundaryNormal;
+                  float nz = (n.z < 0.0 ? -1.0 : 1.0) * max(abs(n.z), 0.2 * length(n) + 1e-6);
+                  vec2 centre = (position.y < 0.5 ? clipStart : clipEnd).xy;
+                  clip.z -= projectionMatrix[2][2] * dot(n.xy / nz,
+                    (clip.xy - centre) / vec2(projectionMatrix[0][0], projectionMatrix[1][1]));
+                  // Keep the width of the rim visible across small scan facets.
+                  // The allowance tracks the world length of two screen pixels.
+                  clip.z -= 4.0 * abs(projectionMatrix[2][2] / projectionMatrix[1][1]) / max(1.0, resolution.y);
+                  gl_Position = clip;`)
+              }
               shader.vertexShader = shader.vertexShader.replace('#include <logdepthbuf_vertex>', `
                 gl_Position.z -= gl_Position.w * 0.0001;
                 #include <logdepthbuf_vertex>
               `)
             }
-            material.customProgramCacheKey = () => 'freeform-highlight-depth'
+            material.customProgramCacheKey = () => name !== 'hover' ? 'freeform-rim-depth' : 'freeform-highlight-depth'
             const line = new LineSegments2(geometry, material)
             line.name = `freeform-${name}-${halo ? 'halo' : 'highlight'}`
-            line.renderOrder = halo ? 4 : 5
+            line.renderOrder = name === 'boundary' ? 3 : halo ? 4 : 5
             this.group.add(line)
           }
         }
-        const points: number[] = [], pointColors: number[] = []
+        const points: number[] = [], pointColors: number[] = [], pointNormals: number[] = []
         const mode = this.options.mode ?? 'points-edges'
+        const pointGaps: number[] = []
         const showPoints = mode === 'points-edges' || mode === 'points' || mode === 'all'
         visible.vertices.forEach((on, index) => {
           const vertex = { kind: 'vertex', index } as const
           const highlighted = same(this.hovered, vertex) || selection.some(p => same(p, vertex))
           if (!on || (!highlighted && !showPoints)) return
-          const color = new THREE.Color(this.color(vertex, EDGE))
+          const color = new THREE.Color(this.color(vertex, this.options.controlNet ? NET : 0x4f4f4f))
           points.push(...this.displayPoint(cage, index)); pointColors.push(color.r, color.g, color.b)
+          pointGaps.push(poleGaps[index] ?? 0)
+          pointNormals.push(normals[index*3], normals[index*3+1], normals[index*3+2])
         })
         const pg = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(points, 3)).setAttribute('color', new THREE.Float32BufferAttribute(pointColors, 3))
-        this.group.add(new THREE.Points(pg, this.drawingMaterial('points', '', () => new THREE.PointsMaterial({ size: 7, sizeAttenuation: false, vertexColors: true }))))
+        pg.setAttribute('controlGap', new THREE.Float32BufferAttribute(pointGaps, 1))
+        pg.setAttribute('normal', new THREE.Float32BufferAttribute(pointNormals, 3))
+        const pointMaterial = this.drawingMaterial('points', '', () => {
+          const material = new THREE.PointsMaterial({ sizeAttenuation: false, vertexColors: true, transparent: true, depthWrite: false, toneMapped: false })
+          material.onBeforeCompile = shader => {
+            // The sprite spans several pixels of a tilted face. Follow its tangent
+            // plane in depth so the face cannot cut off half of its own point.
+            shader.uniforms.viewportPixels = this.viewportPixels
+            shader.vertexShader = 'attribute float controlGap; uniform vec2 viewportPixels; varying vec2 pointDepthSlope;\n' +
+              shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+                vec3 n = normalMatrix * normal;
+                float nz = (n.z < 0.0 ? -1.0 : 1.0) * max(abs(n.z), 0.2);
+                pointDepthSlope = -projectionMatrix[2][2] * (n.xy / nz) * size /
+                  (viewportPixels * vec2(projectionMatrix[0][0], projectionMatrix[1][1]));
+                ${controlDepth}`)
+            shader.fragmentShader = 'varying vec2 pointDepthSlope;\n' +
+              shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+              gl_FragDepth = clamp(gl_FragCoord.z + dot(pointDepthSlope, vec2(gl_PointCoord.x-0.5, 0.5-gl_PointCoord.y)), 0.0, 1.0);
+              float radius = length(gl_PointCoord - vec2(0.5));
+              float aa = fwidth(radius) * 0.5;
+              diffuseColor.a *= 1.0 - smoothstep(0.5-aa, 0.5+aa, radius);`)
+          }
+          return material
+        })
+        pointMaterial.size = 8 / pixelRatio
+        const markers = new THREE.Points(pg, pointMaterial)
+        markers.renderOrder = 6
+        this.group.add(markers)
       }
       this.tick(); this.host.invalidate()
     }
@@ -930,8 +1032,8 @@ export class FreeformEditorLayer {
       const hit = this.guideSurface(cage)?.tree.closestPointToPoint(point, undefined, 0, reach)
       return hit && hit.distance <= reach ? hit.point : undefined
     }
-    private edgePath(cage: Cage, index: number): Vec3[] {
-      if (this.options.controlNet !== false) {
+    private edgePath(cage: Cage, index: number, controlNet = this.options.controlNet !== false): Vec3[] {
+      if (controlNet) {
         const { a, b } = this.cageTopology(cage).edges[index]
         return [vertexAt(cage, a), vertexAt(cage, b)]
       }
@@ -1030,11 +1132,13 @@ export class FreeformEditorLayer {
       return result ?? (mode === 'all' ? pickFace() : null)
     }
     private duplicateAnchor() {
-      if (this.options.creating || this.options.brush) return null
+      if (this.options.creating || this.options.brush || !this.handlePointer) return null
       const mode=this.options.mode ?? 'points-edges',cage=this.preview?.cage ?? this.cage,selection=this.preview?.selection ?? this.selection
       if (mode==='points'||mode==='faces'||!cage||!this.options.duplicateHandle||!selection.length||selection.some(p=>p.kind!=='edge')) return null
       const top=this.cageTopology(cage)
       if(selection.some(p=>{const e=top.edges[p.index];return !e||e.faces.length!==1||this.options.hiddenFaces?.includes(e.faces[0])})) return null
+      let nearest: { edge: typeof top.edges[number]; at: ReturnType<FreeformEditorLayer['project']> } | null = null
+      let reach = 11
       for (const { index } of selection) {
         const edge = top.edges[index]
         let midpoint: Vec3
@@ -1045,13 +1149,17 @@ export class FreeformEditorLayer {
           const a = vertexAt(cage, edge.a), b = vertexAt(cage, edge.b)
           midpoint = a.map((value, axis) => (value + b[axis]) / 2) as Vec3
         }
-        if (this.preview || this.unobscured(midpoint, edge.faces)) {
-          return { edge, indices: selection.map(pick => pick.index), at: this.project(midpoint) }
+        const at = this.project(midpoint)
+        const distance = Math.hypot(at.x - this.handlePointer.x, at.y - this.handlePointer.y)
+        if (distance <= reach && (this.preview || this.unobscured(midpoint, edge.faces))) {
+          nearest = { edge, at }
+          reach = distance
         }
       }
-      return null
+      return nearest && { ...nearest, indices: selection.map(pick => pick.index) }
     }
     private tick() {
+      this.viewportPixels.value.set(this.host.canvas.width || 1, this.host.canvas.height || 1)
       const rect = this.host.canvas.getBoundingClientRect()
       for (const object of this.group.children) if (object instanceof LineSegments2) object.material.resolution.set(rect.width, rect.height)
       const cage = this.preview?.cage ?? this.cage, top = cage ? this.cageTopology(cage) : null
@@ -1199,13 +1307,15 @@ export class FreeformEditorLayer {
       // Selection modifiers pick geometry even where the existing selection's
       // manipulator or D grip overlaps another point or edge.
       const selecting = e.shiftKey || ((e.ctrlKey || e.metaKey) && !e.altKey)
+      this.handlePointer = { x: e.clientX, y: e.clientY }
       const handle = selecting ? null : this.duplicateAnchor()
       let duplicate = handle && Math.hypot(e.clientX - handle.at.x, e.clientY - handle.at.y) <= 11 ? handle : null
       // QUICKSURFACE's D handle translates the copied edge with the pointer.
       // Its contextual Extrapolate tool instead continues the face tangents.
       let tangentExtension = false
       const grip = duplicate || selecting ? null : this.manipulator.hit(e.clientX, e.clientY)
-      const hit = grip || duplicate ? this.selection[0] : this.pick(e.clientX, e.clientY)
+      const hit = duplicate ? { kind: 'edge' as const, index: this.cageTopology(this.cage).edges.indexOf(duplicate.edge) }
+        : grip ? this.selection[0] : this.pick(e.clientX, e.clientY)
       if (!hit) {
         if (this.options.mode === 'boundary') { if (!selecting) this.select([]); return true }
         return this.beginBox(e)
@@ -1250,7 +1360,7 @@ export class FreeformEditorLayer {
       const evaluatedContact = evaluatedPoint || rayContactPoint
       // QUICKSURFACE never drags other control points by distance: with
       // Control Net ON only the picked points move, with "Don't move
-      // neighbours" or without (paired 5 × 5 grid, 2026-11-17). The radius
+      // neighbours" or without (paired 5 Ã— 5 grid, 2026-11-17). The radius
       // is only the checkbox's state now; no falloff is applied.
       const anchorSolver = anchors && !duplicate ? surfaceAnchorDrag(original, vertices, 0) : null
       const centre = new THREE.Vector3()
@@ -1290,7 +1400,7 @@ export class FreeformEditorLayer {
       // fixed band (0.01 of the depth range, about 1 mm on a 140 mm part)
       // silently refused such joins and left two points lying on one another.
       // The band still passes; beyond it the depths may differ by what a
-      // surface sloping up to 63° gains between where the point was picked up
+      // surface sloping up to 63Â° gains between where the point was picked up
       // and the target, which keeps a drop of a few pixels from welding
       // through to another layer.
       const viewDirection = host.camera().getWorldDirection(new THREE.Vector3())
@@ -1524,6 +1634,7 @@ export class FreeformEditorLayer {
         this.draw(current); options.onPreview?.(current, true)
       }
       const move = (ev: PointerEvent, releasing = false) => {
+        if (ev.pointerId === e.pointerId) this.handlePointer = { x: ev.clientX, y: ev.clientY }
         try { update(ev, releasing) } catch (error) { finish(false); options.onError?.(error instanceof Error ? error : new Error(String(error))) }
       }
       const finish = (accept: boolean) => {
@@ -1604,6 +1715,7 @@ export class FreeformEditorLayer {
         hover: (at, covered) => {
           if (this.options.enabled === false) return false
           if (this.cancelDrag) return true
+          this.handlePointer = !covered && at ? at : null
           if (this.options.brush) {
             this.showBrush(!covered ? at ?? undefined : undefined)
             if (at && !covered) this.host.setCursor('crosshair')
@@ -1632,6 +1744,7 @@ export class FreeformEditorLayer {
           const grip = !covered && at ? this.manipulator.hit(at.x, at.y) : null
           if (grip) { this.host.setCursor(grip.kind === 'rotate' ? 'grab' : 'move'); return true }
           const handle = !covered && at ? this.duplicateAnchor() : null
+          if (this.selection.length) this.host.invalidate()
           if (handle && at && Math.hypot(at.x - handle.at.x, at.y - handle.at.y) <= 11) { this.host.setCursor('copy'); return true }
           const next = !covered && at ? this.pick(at.x, at.y) : null
           if (!same(next, this.hovered)) { this.hovered = next; this.draw(this.cage) }

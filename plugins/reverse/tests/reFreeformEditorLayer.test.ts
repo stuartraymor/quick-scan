@@ -76,7 +76,7 @@ it('retains analysis GPU attributes across held geometry revisions and updates t
 
 it('retains overlay shader materials through held movement and releases them when the editor closes', () => {
   const s=setup({selection:[{kind:'edge',index:0}]})
-  const names=['freeform-cage-outlines','freeform-selected-halo','freeform-selected-highlight']
+  const names=['freeform-cage-outlines','freeform-selected-highlight']
   const materials=names.map(name=>(s.partGroup.getObjectByName(name) as THREE.Mesh).material as THREE.Material)
   const disposed=materials.map(m=>vi.spyOn(m,'dispose'))
   s.layer.pointerDown!(s.event('pointerdown',125,100))
@@ -203,7 +203,9 @@ it('keeps measured tolerance visible synchronously through hover and selection r
   const s = setup(options)
   const visible = () => s.partGroup.getObjectByName('freeform-deviation-surface')?.visible
   await vi.waitFor(() => expect(visible()).toBe(true))
-  const geometry = (s.partGroup.getObjectByName('freeform-deviation-surface') as THREE.Mesh).geometry
+  const analysis = s.partGroup.getObjectByName('freeform-deviation-surface') as THREE.Mesh
+  expect((analysis.material as THREE.Material).polygonOffset).toBe(false)
+  const geometry = analysis.geometry
   const material = (s.partGroup.getObjectByName('freeform-deviation-surface') as THREE.Mesh).material as THREE.Material
   const materialDisposed = vi.spyOn(material, 'dispose'), version = material.version
   const disposed = vi.spyOn(geometry, 'dispose')
@@ -537,7 +539,9 @@ it('shows quad outlines in a live Solid drag and removes them after cancel', () 
   expect(lines().geometry.getAttribute('position').count).toBe(0)
   expect(s.layer.pointerDown!(s.event('pointerdown'))).toBe(true)
   s.canvas.dispatchEvent(s.event('pointermove', 120))
-  expect(lines().geometry.getAttribute('position').count).toBeGreaterThan(8)
+  const rim = s.partGroup.getObjectByName('freeform-boundary-highlight') as THREE.Mesh
+  expect(rim.geometry.getAttribute('instanceStart').count).toBeGreaterThan(0)
+  expect(rim.material).toMatchObject({ depthTest: true, depthWrite: false })
   expect(lines().material).toMatchObject({ depthTest: true, depthWrite: false })
   s.win.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }))
   expect(lines().geometry.getAttribute('position').count).toBe(0)
@@ -608,10 +612,13 @@ it('separates surface opacity, cage edges and Control Net', () => {
   expect(material()).toMatchObject({ opacity: 1, transparent: false, depthWrite: true })
   expect(linePositions().count).toBe(0)
   s.editor.set(s.cage, { ...options, showEdges: true })
-  expect(linePositions().count).toBeGreaterThan(0)
-  expect(linePositions().array.filter((_, index) => index % 3 === 2).every(z => Math.abs(z - .1) < 1e-6)).toBe(true)
-  s.editor.set(s.cage, { ...options, showEdges: false, opacity: .4, controlNet: true })
-  expect(material()).toMatchObject({ opacity: .4, transparent: true, depthWrite: false })
+  const rim = s.partGroup.getObjectByName('freeform-boundary-highlight') as THREE.Mesh
+  const starts = rim.geometry.getAttribute('instanceStart')
+  expect(starts.count).toBeGreaterThan(0)
+  for (let i=0; i<starts.count; i++) expect(starts.getZ(i)).toBeCloseTo(.1, 6)
+  s.editor.set(s.cage, { ...options, showEdges: false, controlNet: true })
+  s.editor.setSurfaceCoverage(.4)
+  expect(material()).toMatchObject({ opacity: 1, transparent: false, depthWrite: true })
   expect(linePositions().count).toBe(8)
   expect(linePositions().array.filter((_, index) => index % 3 === 2).every(z => z === 0)).toBe(true)
   s.editor.dispose()
@@ -654,7 +661,9 @@ it('pulls a snapped duplicate off the scan while held and projects only on relea
   const s=setup(options),camera=s.host.camera()
   camera.position.set(0,-20,20);camera.up.set(0,0,1);camera.lookAt(0,0,0);camera.updateMatrixWorld()
   s.editor.set(s.cage,{...options,onCommit:s.onCommit,onPreview:s.onPreview})
-  const at=(s.editor as any).duplicateAnchor().at
+  const at = { x: 125, y: 100 } // Midpoint of the selected five-millimetre X edge.
+  s.layer.hover!(at, false)
+  expect((s.editor as any).duplicateAnchor()?.at.y).toBeCloseTo(at.y, 6)
   s.layer.pointerDown!(s.event('pointerdown',at.x,at.y));snapPoint.mockClear()
   s.canvas.dispatchEvent(s.event('pointermove',at.x,at.y+30))
   const draft=s.onPreview.mock.lastCall?.[0] as Cage
@@ -1264,7 +1273,13 @@ it('paints the measured fourth-corner candidate before a click without creating 
   s.layer.hover!({x:130,y:130},false)
   const mesh=s.partGroup.getObjectByName('freeform-deviation-surface') as THREE.Mesh
   expect(mesh.visible).toBe(true)
-  expect(mesh.geometry.getAttribute('analysisCoordinates')).toBeDefined()
+  const measured = mesh.geometry.getAttribute('signedDeviation')
+  const points = mesh.geometry.getAttribute('position')
+  expect(measured.count).toBe(16 * 16)
+  expect(mesh.geometry.getIndex()?.count).toBe(15 * 15 * 6)
+  for (let i = 0; i < measured.count; i++) {
+    expect(measured.getX(i)).toBeCloseTo(-points.getZ(i) / 0.01, 4)
+  }
   expect(range).toHaveBeenLastCalledWith(expect.objectContaining({preview:true}))
   expect(s.onCommit).not.toHaveBeenCalled();expect(s.cage.faces).toHaveLength(0)
   s.layer.hover!(null,true)

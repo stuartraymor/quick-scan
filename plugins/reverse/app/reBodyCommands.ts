@@ -733,7 +733,7 @@ export const check: Command<{ body?: Ref; before?: Ref; tinyArea?: number; audit
       const contactWarning = edgeCounts.contacts > 0 ? `${edgeCounts.contacts} tangent contact${edgeCounts.contacts === 1 ? '' : 's'} — a face that only touched another and left its line${oddWhere(['inside', 'knife'])}: let the one cross the other clearly (0.05 mm or more) or meet it with a round; reverse.export.step may read back as no closed solid.` : null
       const first = hairEdges[0]
       const hairWarning = first ? `${c.short.count === 1 ? 'An edge' : `${c.short.count} edges`} between two faces under 0.0001 mm — a hair a round left, which a STEP reader may drop from one face and read back as a hole: the first at (${first.at.join(', ')}), faces ${first.faces.indices.join(', ') || '?'}${first.faces.makers.length > 0 ? ` made by ${first.faces.makers.join(', ')}` : ''}; reverse.export.step { verify: true } says whether it holds.` : null
-      const warnings = [...(voidWarning ? [voidWarning] : []), ...(contactWarning ? [contactWarning] : []), ...(hairWarning ? [hairWarning] : []), ...(audit !== 'brief' && audited ? audited.warnings : [])]
+      const warnings = [...(c.areaWarning ? [c.areaWarning] : []), ...(voidWarning ? [voidWarning] : []), ...(contactWarning ? [contactWarning] : []), ...(hairWarning ? [hairWarning] : []), ...(audit !== 'brief' && audited ? audited.warnings : [])]
       out.push({
         id: b.id,
         name: b.name,

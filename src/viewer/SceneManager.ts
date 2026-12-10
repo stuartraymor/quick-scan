@@ -8,6 +8,7 @@
 // Importing it installs three-mesh-bvh on three.js's prototypes, for the
 // whole app: a mesh whose geometry has a bounds tree is raycast through it.
 
+import { computeVertexNormals } from '../core/geometry/normals'
 import * as THREE from 'three'
 import type { LinkedView } from './cameraLink'
 import { OrthoViewport, STANDARD_VIEWS, viewAcross, type StandardView } from './orthoViewport'
@@ -255,9 +256,6 @@ export class SceneManager {
    * a group is what keeps a fitted sphere on the ball it was fitted to.
    */
   private partGroup = new THREE.Group()
-  /** The floor grid and world axes shown on an empty stage, before a scan
-   *  is loaded. */
-  private emptyFloor = SceneManager.buildEmptyFloor()
   /** The two things that can move the scan's group: the best fit onto a
    *  reference, and the live preview of a datum alignment still being set up.
    *  Held apart so either can be lifted without disturbing the other. */
@@ -421,6 +419,7 @@ export class SceneManager {
   /** When the loop began, in performance.now() time. */
   private deflectStart = 0
   private uDeflect: DeflectionUniform = { value: 0 }
+  private scanDraftAxis = { value: 0 }
   private scanDepthOffset = { value: 0 }
   /** The live map's ramp, read per fragment — see fieldRamp.ts. */
   private uField = fieldRampUniforms()
@@ -435,8 +434,10 @@ export class SceneManager {
   private referenceSeeThrough = false
   private readonly surfaceContact = new SurfaceContact()
   private scanGhost = false
+  private readonly scanCoverage = { value: 1 }
   private scanOpacityOverride: number | null = null
   private scanMatteOverride = false
+  private referenceLightingTint: readonly [number, number, number] | null = null
   /** Whether the reference is a ghost or a solid part — see setNominalGhost.
    *  A ghost until the workspace says otherwise, which is how it starts. */
   private nominalGhost = true
@@ -569,7 +570,6 @@ export class SceneManager {
     this.partGroup.matrixAutoUpdate = false
     this.scene.add(this.partGroup)
     this.scene.add(this.volumeLayer.group)
-    this.scene.add(this.emptyFloor)
 
     this.marking = new SurfaceMarking({
       container,
@@ -1030,8 +1030,8 @@ export class SceneManager {
       side: THREE.DoubleSide,
     })
     this.applyScanFinish(material)
-    patchScanShader(material, { contact: this.surfaceContact.uniforms, backface: this.backface, paintColor: this.uPaintColor, fieldOverPaint: this.uFieldOverPaint, surfaceColor: this.uSurfaceColor, surfaceOwn: this.uSurfaceOwn, deflect: this.uDeflect, wire: this.wire, depthOffset: this.scanDepthOffset, field: this.uField })
-    setSurfaceOpacity(material, this.scanOpacity())
+    patchScanShader(material, { contact: this.surfaceContact.uniforms, backface: this.backface, paintColor: this.uPaintColor, fieldOverPaint: this.uFieldOverPaint, surfaceColor: this.uSurfaceColor, surfaceOwn: this.uSurfaceOwn, deflect: this.uDeflect, wire: this.wire, screenCoverage: this.scanCoverage, draftAxis: this.scanDraftAxis, depthOffset: this.scanDepthOffset, field: this.uField })
+    this.applyScanOpacity(material)
     const mesh = new THREE.Mesh(geometry, material)
     // The geometry under the mesh changes hands (an edited copy, a resplit),
     // so whether it has colours of its own is asked as it is drawn.
@@ -1148,6 +1148,8 @@ export class SceneManager {
     this.paintAttr = geometry.getAttribute('paint') as THREE.BufferAttribute
     this.scanVertices = geometry.getAttribute('position').count - copyOf.length
     this.copyOf = copyOf
+    geometry.deleteAttribute('draftNormal')
+    if (this.scanDraftAxis.value) this.syncScanDraft()
     // Whatever the copies held is gone with the old arrays; the first tick
     // fills them from their vertices.
     this.synced = { color: -1, tint: -1, paint: -1 }
@@ -1302,7 +1304,7 @@ export class SceneManager {
     if (this.scanSeeThrough === on) return
     this.scanSeeThrough = on
     if (this.mesh) {
-      setSurfaceOpacity(this.mesh.material as THREE.MeshStandardMaterial, this.scanOpacity())
+      this.applyScanOpacity(this.mesh.material as THREE.MeshStandardMaterial)
     }
     for (const layer of this.layers) layer.opacityChanged?.(this.scanOpacity())
     // A see-through part is cut but not capped: a solid face would hide what
@@ -1347,27 +1349,42 @@ export class SceneManager {
     return this.scanOpacityOverride ?? (this.scanSeeThrough || this.scanGhost ? SEE_THROUGH_OPACITY : 1)
   }
 
-  private applyScanFinish(material: THREE.MeshStandardMaterial): void {
+  private applyScanOpacity(material: THREE.MeshStandardMaterial): void {
+    const opacity = this.scanCoverage.value < 1 ? 1 : this.scanOpacity()
+    if (material.opacity !== opacity || material.transparent !== (opacity < 1)) setSurfaceOpacity(material, opacity)
+  }
+
+  private applyScanFinish(material: THREE.MeshStandardMaterial & { defines?: Record<string, string> }): void {
     applyFinish(material, this.theme)
     if (this.scanMatteOverride) {
       material.roughness = 1
       material.metalness = 0
     }
+    const referenceLighting = this.referenceLightingTint !== null && this.scanTint === this.referenceLightingTint
+    const defines = material.defines ??= {}
+    if (referenceLighting !== ('SCAN_REFERENCE_LIGHTING' in defines)) {
+      if (referenceLighting) defines.SCAN_REFERENCE_LIGHTING = '1'
+      else delete defines.SCAN_REFERENCE_LIGHTING
+      material.needsUpdate = true
+    }
   }
 
   /** Temporarily soften the scan's specular highlight for surface editing. */
-  setScanMatteOverride(on: boolean): void {
-    if (this.scanMatteOverride === on) return
+  setScanMatteOverride(on: boolean, defaultTint: readonly [number, number, number] | null = null): void {
+    if (this.scanMatteOverride === on && this.referenceLightingTint === defaultTint) return
     this.scanMatteOverride = on
+    this.referenceLightingTint = on ? defaultTint : null
     if (this.mesh) this.applyScanFinish(this.mesh.material as THREE.MeshStandardMaterial)
     this.invalidate()
   }
 
   /** Temporarily set reference-scan opacity during direct surface editing. */
-  setScanOpacityOverride(opacity: number | null): void {
-    if (this.scanOpacityOverride === opacity) return
+  setScanOpacityOverride(opacity: number | null, screenCoverage = false): void {
+    const coverage = screenCoverage ? opacity ?? 1 : 1
+    if (this.scanOpacityOverride === opacity && this.scanCoverage.value === coverage) return
+    this.scanCoverage.value = coverage
     this.scanOpacityOverride = opacity
-    if (this.mesh) setSurfaceOpacity(this.mesh.material as THREE.MeshStandardMaterial, this.scanOpacity())
+    if (this.mesh) this.applyScanOpacity(this.mesh.material as THREE.MeshStandardMaterial)
     for (const layer of this.layers) layer.opacityChanged?.(this.scanOpacity())
     this.updateCaps()
     this.invalidate()
@@ -1407,6 +1424,66 @@ export class SceneManager {
     material.needsUpdate = true
   }
 
+  /** The editor's reference palette is specified in display RGB. Use the
+   * monitor gamut for its canvas while preserving the fitted material values. */
+  useAnalysisOutput(onChange: (wide: boolean) => void): () => void {
+    const gl = this.viewport.renderer.getContext()
+    const gamut = window.matchMedia?.('(color-gamut: p3)')
+    if (!gamut || !('drawingBufferColorSpace' in gl)) return () => {}
+    const previous = gl.drawingBufferColorSpace
+    const update = () => {
+      gl.drawingBufferColorSpace = gamut.matches ? 'display-p3' : previous
+      onChange(gl.drawingBufferColorSpace === 'display-p3')
+      this.invalidate()
+    }
+    const canvas = this.viewport.renderer.domElement
+    update()
+    gamut.addEventListener('change', update)
+    canvas.addEventListener('webglcontextrestored', update)
+    return () => {
+      gamut.removeEventListener('change', update)
+      canvas.removeEventListener('webglcontextrestored', update)
+      gl.drawingBufferColorSpace = previous
+      this.invalidate()
+    }
+  }
+
+  /** Preview facet direction in the scan's own XYZ frame, independent of camera orbit. */
+  setScanDraftAxis(axis: 0 | 1 | 2 | 3): void {
+    if (this.scanDraftAxis.value === axis) return
+    this.scanDraftAxis.value = axis
+    this.syncScanDraft()
+    this.invalidate()
+  }
+
+  private syncScanDraft(): void {
+    if (!this.mesh) return
+    const geometry = this.mesh.geometry
+    const active = this.scanDraftAxis.value !== 0
+    if (active && !geometry.hasAttribute('draftNormal')) {
+      const scan = this.scanMesh()
+      if (!scan) return
+      const normals = computeVertexNormals(scan.positions, scan.indices, 'equal')
+      const expanded = this.copyOf.length ? new Float32Array(geometry.getAttribute('position').count * 3) : normals
+      if (expanded !== normals) {
+        expanded.set(normals)
+        for (let i = 0; i < this.copyOf.length; i++) {
+          const from = this.copyOf[i] * 3, to = normals.length + i * 3
+          expanded[to] = normals[from]
+          expanded[to + 1] = normals[from + 1]
+          expanded[to + 2] = normals[from + 2]
+        }
+      }
+      geometry.setAttribute('draftNormal', new THREE.BufferAttribute(expanded, 3))
+    }
+    const material = this.mesh.material as THREE.Material & { defines?: Record<string, string> }
+    material.defines ??= {}
+    if (('SCAN_REFERENCE_DRAFT' in material.defines) === active) return
+    if (active) material.defines.SCAN_REFERENCE_DRAFT = ''
+    else delete material.defines.SCAN_REFERENCE_DRAFT
+    material.needsUpdate = true
+  }
+
   /** Shift scan depth for an editing overlay while retaining the silhouette
    *  and the unmodified scan used for picking and measurements. */
   setScanDepthOffset(distance: number): void {
@@ -1421,7 +1498,7 @@ export class SceneManager {
   setScanGhost(on: boolean): void {
     if (this.scanGhost === on) return
     this.scanGhost = on
-    if (this.mesh) setSurfaceOpacity(this.mesh.material as THREE.MeshStandardMaterial, this.scanOpacity())
+    if (this.mesh) this.applyScanOpacity(this.mesh.material as THREE.MeshStandardMaterial)
     for (const layer of this.layers) layer.opacityChanged?.(this.scanOpacity())
     this.updateCaps()
     this.invalidate()
@@ -2831,21 +2908,6 @@ export class SceneManager {
     })
   }
 
-  private static buildEmptyFloor(): THREE.Group {
-    const g = new THREE.Group()
-    const grid = new THREE.GridHelper(100, 10, 0x8a8f96, 0xa9aeb5)
-    grid.rotation.x = Math.PI / 2
-    g.add(grid)
-    const axis = (to: [number, number, number], color: number) => {
-      const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(...to)])
-      g.add(new THREE.Line(geo, new THREE.LineBasicMaterial({ color })))
-    }
-    axis([400, 0, 0], 0xc0392b)
-    axis([0, 400, 0], 0x27ae60)
-    axis([0, 0, 200], 0x2e4cc8)
-    return g
-  }
-
   /** Where a point of the scene lands on screen, in client pixels, or null
    *  behind the camera — for a selection box drawn over the stage. */
   screenPointOf(p: readonly [number, number, number]): { x: number; y: number } | null {
@@ -2956,13 +3018,6 @@ export class SceneManager {
   /** Edit / View → Background style. */
   setBackgroundStyle(style: 'linear' | 'studio'): void {
     this.viewport.setBackgroundStyle(style)
-  }
-
-  /** Show the empty-stage floor and axes (no scan loaded) or hide them. */
-  setEmptyFloor(on: boolean): void {
-    if (this.emptyFloor.visible === on) return
-    this.emptyFloor.visible = on
-    this.invalidate()
   }
 
   /** Colour the bare scan `rgb` (0-255), or back to the theme's with null. */

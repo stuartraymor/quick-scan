@@ -228,21 +228,19 @@ export function DeviationPanel({
           <InfoDot title={onElement ? 'The scan' : 'Scan and reference'}>
             {onElement ? (
               <p>
-                The part as measured — an <b>STL</b>, <b>PLY</b> or <b>OBJ</b> in millimetres. Drop
-                it anywhere in the window. Measuring against an element needs nothing else: the
-                element is measured on this same scan.
+                Open the scan that contains the fitted element. A STEP scan opens as a triangle
+                mesh. ASC and XYZ files open as point clouds.
               </p>
             ) : (
               <>
                 <p>
-                  The part as scanned, and the nominal CAD part it should match. Drop either one
-                  anywhere in the window. Nothing is uploaded.
+                  Choose the measured part in Scan and the nominal part in Reference.
+                  Both accept {REFERENCE_FORMATS}. Scan also accepts ASC and XYZ point clouds.
                 </p>
                 <p>
-                  The scan is an <b>STL</b>, <b>PLY</b> or <b>OBJ</b> in millimetres. The reference
-                  takes those too, and also a <b>STEP</b> file straight from CAD — its exact
-                  surfaces are tessellated here, finely enough that the conversion sits well below
-                  anything the scan can resolve.
+                  To use STEP as a scan, choose it in Scan. Dropping a STEP file on the viewport
+                  sets it as the reference. The reference row shows the tolerance used to convert
+                  its surfaces to triangles.
                 </p>
               </>
             )}

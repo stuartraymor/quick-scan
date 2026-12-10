@@ -115,6 +115,7 @@ button.desktop-ribbon-tool {
 button.desktop-ribbon-tool:hover:not(:disabled) { border-color: #abc9e8; background: var(--accent-soft); }
 button.desktop-ribbon-tool:active:not(:disabled) { background: #cbdff4; }
 button.desktop-ribbon-tool:disabled { opacity: .4; cursor: default; }
+button.desktop-ribbon-tool[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .desktop-ribbon-tool .icon { flex: none; width: 30px; height: 30px; color: var(--accent); }
 /* Every label keeps two lines' room and wraps within them: tools stay one
    height and the group names one line, as in QUICKSURFACE's ribbon. */
@@ -153,7 +154,6 @@ button.desktop-ribbon-tool.ribbon-stack-tool > span { position: absolute; width:
 .ribbon-dropdown.ribbon-split > summary > span { min-height: 0; font-size: 11px; }
 .ribbon-menu { position: fixed; z-index: 30; min-width: 160px; display: flex; flex-direction: column; padding: 4px; background: var(--panel); border: 1px solid var(--line-strong); box-shadow: 0 5px 18px #182e4630; }
 .ribbon-menu button { border: 0; background: transparent; text-align: left; padding: 8px 12px; font-size: 12px; box-shadow: none; }
-.desktop-ribbon[data-ai-theme] { background: var(--chassis); }
 .ribbon-menu.construct-menu { max-width: min(330px, calc(100vw - 8px)); max-height: calc(100vh - 8px); overflow-y: auto; }
 .ribbon-menu.construct-menu > button {
   display: grid;

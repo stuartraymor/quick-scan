@@ -17,6 +17,7 @@ import type { RefObject } from 'react'
 import { exportStem } from '../../../src/app/exports'
 import { commandHost } from '../../../src/commands/host'
 import { useStore } from '../../../src/state/store'
+import { useDocumentOrder } from '../../../src/state/documentOrderStore'
 import type { SceneManager } from '../../../src/viewer/SceneManager'
 import type { BodyCheck, BuiltBody, FaceInfo, Overlap } from '../core/build'
 import { meshBox } from '../core/buildTypes'
@@ -708,6 +709,44 @@ export function createReverseSession({
     return 'sent'
   }
 
+  /** The history marker changes the displayed build. Inspection reads finished
+   * shapes, normally from the existing kernel cache. A file opened at an
+   * earlier marker can lack those shapes; reconstruct them off the live worker. */
+  const inspectionModel = async (features: Feature[], signal: AbortSignal) => {
+    const live = requireClient()
+    const archive = useDocumentOrder.getState().coreArchive
+    const context = resolveContext()
+    const steps = resolveFeatures(features, archive ? { ...context, sections: archive.sections, elements: archive.elements } : context, regionsOf)
+    const sketches = new Map(features.filter((f): f is SketchFeature => f.kind === 'sketch').map(f => [f.id, f.sketch]))
+    if (!steps.length || signal.aborted) return null
+    const cached = await live.inspectionModel(steps, sketches)
+    if (cached) {
+      if (signal.aborted) { void cached.release(); return null }
+      signal.addEventListener('abort', cached.release, { once: true })
+      return cached
+    }
+    if (signal.aborted) return null
+    const reader = kernel()
+    const dispose = () => reader.dispose()
+    signal.addEventListener('abort', dispose, { once: true })
+    try {
+      for (const [key, reason] of live.crashed) reader.crashed.set(key, reason)
+      await reader.init()
+      const scene = sceneRef.current
+      const scan = scene ? null : await scanFromWorker()
+      if (signal.aborted) return null
+      const positions = scene ? scene.scanPositions() : scan?.positions
+      if (positions) await reader.setScan(positions.slice(), null, scene?.scanIndices() ?? null, scan?.normals ?? null)
+      if (signal.aborted) return null
+      return await reader.inspectionModel(steps, sketches, stepFilesFor(steps))
+    } catch (error) {
+      signal.removeEventListener('abort', dispose)
+      dispose()
+      if (signal.aborted) return null
+      throw error
+    }
+  }
+
   // ---- out of the kernel ------------------------------------------------------------------
 
   const requireClient = (): ReClient => {
@@ -848,6 +887,8 @@ export function createReverseSession({
     bodiesMap,
     bodiesCompare,
     checkBody,
+    inspectionModel,
+    measureBody: (id: number, kind: 'area' | 'volume') => requireClient().measureBody(id, kind),
     staged,
     deleteFacesAt,
   }

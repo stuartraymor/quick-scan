@@ -6,6 +6,9 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 
 export async function stageAI(root, evidence) {
+  const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
+  const catalog = JSON.parse(await readFile(path.join(root, 'mcp', 'src', 'commands.json'), 'utf8'))
+  if (catalog.app !== version) throw new Error('The bundled MCP command catalog must match Quick Scan ' + version + '. Regenerate it with the mcpCommands test.')
   const out = path.resolve(evidence, 'quick-scan-ai')
   const mcp = path.join(out, 'mcp')
   await mkdir(mcp, {recursive:true})

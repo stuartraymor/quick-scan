@@ -33,7 +33,8 @@ const notConnected = async () => {
 // ---- a pairing link ---------------------------------------------------------
 await page.waitForSelector(WARNING, { timeout: 10_000 })
 check(true, 'a pairing link puts the warning up')
-check(/no longer stay on this computer/.test(await page.$eval(WARNING, (e) => e.textContent)), 'it says the data no longer stays on this computer')
+const disclosure = await page.$eval(WARNING, (e) => e.textContent.replace(/\s+/g, ' '))
+check(disclosure.includes('data it shares with that model goes to the provider') && disclosure.includes('document folder you authorize'), 'the warning explains hosted-model sharing and the authorized ChatGPT folder')
 check(!(await page.evaluate(() => location.hash)), 'the pairing link is taken out of the address')
 check(await notConnected(), 'nothing connects while it is up')
 check(!(await shown('[data-test=agent-chip]')), 'no agent chip while it is up')

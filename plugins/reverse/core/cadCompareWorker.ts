@@ -8,5 +8,8 @@ self.onmessage = ({ data }: MessageEvent<{ meshes: KernelMesh[]; positions: Floa
   const surface = surfaceOfMeshes(data.meshes)
   if (!surface) throw new Error('The selected bodies contain no triangles.')
   const values = computeDeviation(surface, data.positions, identityRigid())
+  // Compare reports the CAD offset from the scan along the CAD normal.
+  // The shared distance query measures the scan offset from the CAD surface.
+  for (let i = 0; i < values.length; i++) values[i] = -values[i]
   self.postMessage(values, { transfer: [values.buffer] })
 }

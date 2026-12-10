@@ -27,7 +27,7 @@ contextBridge.exposeInMainWorld('quickScanFiles', {
   chooseExamples: () => ipcRenderer.invoke('files:chooseExamples'),
   examples: () => ipcRenderer.invoke('files:examples'),
   recent: () => ipcRenderer.invoke('files:recent'),
-  remember: file => { try { const p = webUtils.getPathForFile(file); return p ? ipcRenderer.invoke('files:remember', p) : Promise.resolve([]); } catch { return Promise.resolve([]); } },
+  remember: (file, asCad = false) => { try { const p = webUtils.getPathForFile(file); return p ? ipcRenderer.invoke('files:remember', p, asCad) : Promise.resolve([]); } catch { return Promise.resolve([]); } },
   open: p => ipcRenderer.invoke('files:open', p),
   onAssociatedProject: cb => {
     const receive = (_event, path) => cb(path);

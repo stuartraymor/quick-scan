@@ -25,7 +25,7 @@ import { useDocument } from '../state/documentStore'
 import { isProjectFile } from '../app/useProject'
 import { foreignProjectAccept } from '../app/projectReaders'
 import { APP_VERSION } from '../version'
-import { AppMenu, filesBridge, OPEN_FILE_EVENT, readDesktopFile } from './AppMenu'
+import { AppMenu, filesBridge, OPEN_FILE_EVENT, readDesktopFile, type DesktopFile } from './AppMenu'
 import { SaveWarning } from './SaveWarning'
 import type { MeshFormat } from '../core/exportMesh'
 import type { StepStyle } from '../core/exportStep'
@@ -217,25 +217,30 @@ export function TopBar({
   // A recent file opened from the start card comes through here, as the
   // app menu's do.
   useEffect(() => {
-    const open = (e: Event) => onLoadRef.current((e as CustomEvent<File>).detail, true)
+    const open = (e: Event) => {
+      const opened = (e as CustomEvent<DesktopFile | File>).detail
+      if (opened instanceof File) return onLoadRef.current(opened, true)
+      return onLoadRef.current(opened.file, true, opened.asCad)
+    }
     window.addEventListener(OPEN_FILE_EVENT, open)
     const files = filesBridge()
     let opening = Promise.resolve()
     const unsubscribe = files?.onAssociatedProject?.(path => {
       opening = opening.then(async () => {
-        const file = await readDesktopFile(files, path)
-        await onLoadRef.current(file, true)
+        const opened = await readDesktopFile(files, path)
+        await onLoadRef.current(opened.file, true, opened.asCad)
       }).catch(error => useStore.getState().setError(error instanceof Error ? error.message : String(error)))
     })
     return () => { unsubscribe?.(); window.removeEventListener(OPEN_FILE_EVENT, open) }
   }, [])
-  const onLoad = (file: File | undefined, fromRecent = false) => {
+  const onLoad = (file: File | undefined, fromRecent = false, asCad = false) => {
     // Allow re-picking the same file.
     for (const ref of [openRef, scanRef, cadRef]) if (ref.current) ref.current.value = ''
     if (file) {
       // The desktop app keeps the list of recent documents; a file opened from
       // that list is already on it.
-      if (!fromRecent) void (window as unknown as { quickScanFiles?: { remember(f: File): Promise<unknown> } }).quickScanFiles?.remember(file)
+      if (!fromRecent) void filesBridge()?.remember(file, asCad)
+      if (asCad && onImportCadFile) return onImportCadFile(file)
       if (isProjectFile(file.name)) return onOpenProject(file)
       else if (isImageFile(file.name)) {
         onOpenImage(file)
@@ -317,7 +322,7 @@ export function TopBar({
         onChange={(e) => onLoad(bundleFiles(Array.from(e.target.files ?? [])) ?? undefined)}
       />
       <input ref={scanRef} type="file" accept={SCAN_ACCEPT} multiple hidden data-test="import-scan-input" onChange={(e) => onLoad(bundleFiles(Array.from(e.target.files ?? [])) ?? undefined)} />
-      <input ref={cadRef} type="file" accept={CAD_IMPORT_ACCEPT} hidden data-test="import-cad-input" onChange={(e) => { const f = e.target.files?.[0]; if (f && onImportCadFile) { void (window as unknown as { quickScanFiles?: { remember(f: File): Promise<unknown> } }).quickScanFiles?.remember(f); onImportCadFile(f) } else onLoad(f); e.target.value = '' }} />
+      <input ref={cadRef} type="file" accept={CAD_IMPORT_ACCEPT} hidden data-test="import-cad-input" onChange={(e) => onLoad(e.target.files?.[0], false, true)} />
       <button
         className="ghost withicon"
         data-test="new-project"
@@ -395,7 +400,7 @@ export function TopBar({
       onExportMesh={onExportMesh}
       onExportElements={onExportElements}
       onExportCloud={onExportCloud}
-      onOpenFile={(file) => onLoad(file, true)}
+      onOpenFile={({ file, asCad }) => onLoad(file, true, asCad)}
     />
           <div className="modeswitch desktop-workspaces" role="tablist" aria-label="Workspaces">
         {[

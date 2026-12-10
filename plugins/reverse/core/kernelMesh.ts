@@ -4,6 +4,7 @@
 // its triangles' shows, and such a face is drawn again on its own. The part
 // of ReKernel's mesh (kernel.ts) that is more than one call to the kernel.
 
+import { triangleAreaSum } from '../../../src/core/geometry/centroid'
 import type { Vec3 } from '../../../src/core/types'
 import { faceEdgesOff } from './kernelEdges'
 import { vec } from './kernelMath'
@@ -209,4 +210,42 @@ export function meshEveryFace(occt: OcctLike, shape: number, linearDeflection: n
     for (const f of faces) occt.release(f)
   }
   return faults.length > 0 ? { ...mesh, faults } : mesh
+}
+
+/** Independent area check when OCCT's two surface integrals disagree.
+ * Recenter the shape before generating float32 vertices. Each pass starts
+ * from BREP because OCCT may reuse a previous triangulation on a live face. */
+export function checkedMeshArea(occt: OcctLike, bytes: Uint8Array, area: number): number | null {
+  const original = occt.fromBREPBinary(bytes)
+  let centeredBytes: Uint8Array
+  try {
+    const b = occt.getBoundingBox(original, false)
+    const centered = occt.translate(original, -(b.xmin + b.xmax) / 2, -(b.ymin + b.ymax) / 2, -(b.zmin + b.zmax) / 2)
+    try { centeredBytes = occt.toBREPBinary(centered) } finally { occt.release(centered) }
+  } finally { occt.release(original) }
+
+  let chord = Math.sqrt(area) / 800
+  let previous = 0, previousChange = 0, previousEstimate = 0
+  for (let pass = 0; pass < 7; pass++, chord /= 4) {
+    const sample = occt.fromBREPBinary(centeredBytes)
+    try {
+      const mesh = meshEveryFace(occt, sample, chord, 0.25)
+      if (!mesh.indices.length || mesh.faults?.length) break
+      const measured = triangleAreaSum(mesh.positions, mesh.indices)
+      if (!(measured > 0) || !Number.isFinite(measured)) break
+      if (Math.abs(measured - area) <= area * 1e-4) return area
+      const change = measured - previous
+      // When triangle area error is first order in chordal deflection,
+      // quartering it leaves one third of the observed change as error.
+      const estimate = measured + change / 3
+      const ratio = change / previousChange
+      if (pass >= 3 && ratio > 0.15 && ratio < 0.4 && Math.abs(estimate - previousEstimate) <= measured * 2e-7) return estimate
+      if (pass >= 2 && Math.max(Math.abs(change), Math.abs(previousChange)) <= measured * 1e-8) return measured
+      if (mesh.indices.length >= 750_000) break
+      previous = measured
+      previousChange = change
+      previousEstimate = estimate
+    } finally { occt.release(sample) }
+  }
+  return null
 }

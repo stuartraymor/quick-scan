@@ -91,11 +91,11 @@ export function StatusStrip() {
       <a href="https://www.cnckitchen.com" target="_blank" rel="noreferrer" data-test="local-note">
         {agentConnected ? (
           <>
-            AGENT CONNECTED<span className="ltxt"> · WHAT IT READS GOES TO ITS AI MODEL</span>
+            AGENT CONNECTED<span className="ltxt"> · PROJECT DATA AVAILABLE TO AI</span>
           </>
         ) : (
           <>
-            LOCAL ONLY<span className="ltxt"> · FILES NEVER LEAVE YOUR BROWSER</span>
+            LOCAL ONLY<span className="ltxt"> · MODELING ON THIS DEVICE</span>
           </>
         )}
       </a>

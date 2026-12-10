@@ -50,6 +50,8 @@ try {
  }
  assertOnPlane((await state()).features[0].positions)
  console.log('PASS four real scan clicks create one CAD freeform')
+ // The first manual patch schedules its CAD build after placement settles.
+ await page.waitForFunction(()=>{const s=window.__re.store.getState();return s.bodies.length===1 && !s.building},{timeout:90000})
  const beforeDisplay=await state()
  for(const theme of ['light','dark']) {
   await page.evaluate(async t=>(await import('/src/state/prefsStore.ts')).usePrefs.getState().setUiTheme(t),theme)
@@ -72,6 +74,8 @@ try {
  })
  assert.deepEqual([...placeholders.order].sort((a,b)=>a-b),placeholders.order)
  assert.equal(placeholders.shaded,'true')
+ assert.equal(await page.$eval('[data-test=freeform-display-options]',e=>e.textContent),'Options …')
+ assert.equal(await page.$eval('[aria-label="Close Edit Surface"]',e=>e.textContent),'×')
  assert.equal(placeholders.planned.length,5)
  assert.ok(placeholders.planned.every(control=>control.disabled))
  assert.match(placeholders.note,/planned/)
@@ -95,7 +99,22 @@ try {
  assert.equal(await page.$eval('[data-test=freeform-editor] form',e=>Array.from(e.querySelectorAll('button')).find(b=>b.textContent==='Control Net').getAttribute('aria-pressed')),'true')
  await page.screenshot({path:shotPath('manual-control-net-on.png')})
  await page.evaluate(()=>Array.from(document.querySelectorAll('[data-test=freeform-editor] form button')).find(e=>e.textContent==='Control Net').click())
- await page.$eval('[aria-label="Surface Transparency"]',e=>{const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(e,'60');e.dispatchEvent(new Event('input',{bubbles:true}))})
+ const slider = '[aria-label="Surface Transparency"]'
+ const edgeCount = () => page.evaluate(()=>window.__re.scene().layerHost().partGroup.getObjectByName('freeform-boundary-highlight')?.geometry.getAttribute('instanceStart').count ?? 0)
+ const edgesBefore = await edgeCount()
+ assert.ok(edgesBefore > 0)
+ await page.focus(slider)
+ await page.keyboard.press('Home')
+ assert.equal(await page.$eval(slider,e=>e.getAttribute('aria-valuetext')), '100% transparent')
+ assert.equal(await edgeCount(), edgesBefore)
+ await page.keyboard.press('End')
+ assert.equal(await page.$eval('#freeform-surface-view',e=>e.value), 'solid-edges')
+ await page.select('#freeform-surface-view','solid')
+ await page.focus(slider)
+ await page.keyboard.press('ArrowLeft')
+ await page.keyboard.press('End')
+ assert.equal(await page.$eval('#freeform-surface-view',e=>e.value), 'solid')
+ await page.select('#freeform-surface-view','solid-edges')
  assert.deepEqual(await state(),beforeDisplay)
  await page.screenshot({path:shotPath('manual-control-net-off.png')})
  console.log('PASS shared reference toolbar order; Control Net and transparency leave geometry/history unchanged')
@@ -182,6 +201,13 @@ try {
  // Paired reference sequence: double-click a segment, pull the whole line, repeat.
  const chainPoint=await screen([-7.5,-15,0]);await page.mouse.click(chainPoint.x,chainPoint.y);await new Promise(r=>setTimeout(r,80));await page.mouse.click(chainPoint.x,chainPoint.y)
  assert.equal(await selectionCount(),2)
+ const handleVisible = () => document.querySelector('[data-test=freeform-duplicate-handle]')?.style.display === 'block'
+ await page.waitForFunction(handleVisible)
+ await page.mouse.move(chainPoint.x,chainPoint.y-35)
+ await page.waitForFunction(() => document.querySelector('[data-test=freeform-duplicate-handle]')?.style.display === 'none')
+ assert.equal(await selectionCount(),2)
+ await page.mouse.move(chainPoint.x, chainPoint.y)
+ await page.waitForFunction(handleVisible)
  const chainBefore=await state()
  const pullChain=async()=>{await page.waitForFunction(()=>document.querySelector('[data-test=freeform-duplicate-handle]')?.style.display==='block');const h=await page.$eval('[data-test=freeform-duplicate-handle]',e=>{const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}});await page.mouse.move(h.x,h.y);await page.mouse.down();await page.mouse.move(h.x,h.y+45,{steps:8});await page.waitForFunction(y=>{const r=document.querySelector('[data-test=freeform-duplicate-handle]')?.getBoundingClientRect();return r&&r.y+r.height/2>y+25},{timeout:5000},h.y);await page.mouse.up()}
  await pullChain();await waitBuilt(4);assert.equal(await selectionCount(),2)

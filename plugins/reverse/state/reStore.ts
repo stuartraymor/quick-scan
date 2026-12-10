@@ -36,7 +36,7 @@ import { frameKey, type SectionFrame, type WorldAxis } from '../../../src/core/s
 import { type BodyHover, type BodyInfo, type BodyPick, type BodyStyle, type BodyStyles, type ExtrudeDraft, type FeatureDraft, type FeatureDraftKind, type FeatureSnapshot, type ImagePickMode, type KernelStatus, type MapReport, type Playback, type PreviewInfo, type ReSelection, type RevolveDraft, selectionItems, selectionOf, type SketchDraft, type SketchTool, type ViewHint } from './reTypes'
 import { reEditorOpen, withKeyParameter } from './reDrafts'
 import { setPlaneEye } from './rePlaneEyes'
-import { CLOSE_OTHERS, followParameters, keyParameterPaths, nameBodies, remember, restored, eyesSet, snapshotOf, unlinkSlots } from './reFeatureHelpers'
+import { CLOSE_OTHERS, followParameters, keyParameterPaths, nameBodies, remember, restored, eyesSet, reconcileSewInputs, sewnInputs, snapshotOf, unlinkSlots } from './reFeatureHelpers'
 import { featureSlice } from './reFeatureSlice'
 import { gripSlice } from './reGripSlice'
 import { solidSlice } from './reSolidSlice'
@@ -64,6 +64,7 @@ export interface ReState {
    *  panel edit's build up to its feature, a rollback above it) keeps its
    *  id, so it comes back hidden; an id goes only with the feature whose
    *  step made it. Saved with the project; not a step of the history. */
+  sewInputVisibility: Record<number, boolean>
   hiddenBodies: number[]
   /** The names and colours given to bodies, by id — saved, undone with the
    *  features. */
@@ -612,6 +613,7 @@ export const useReverse = create<ReState>()((set, get) => ({
   results: {},
   bodies: [],
   hiddenBodies: [],
+  sewInputVisibility: {},
   bodyStyles: {},
   stepFiles: {},
   addStepFile: (name, text) => {
@@ -702,7 +704,9 @@ export const useReverse = create<ReState>()((set, get) => ({
     set((s) => {
       // Out of view as the lasting set has it, not as the last build left
       // the eyes: that build may have lacked the body.
-      const hiddenBodies = hiddenOf(s.hiddenBodies, [...s.features, ...s.rolledBack])
+      const byId = Object.fromEntries(results.map(r => [r.id, r]))
+      const eyes = reconcileSewInputs(s.hiddenBodies, s.sewInputVisibility, sewnInputs(s.features, byId), s.rolledBack)
+      const hiddenBodies = hiddenOf(eyes.hiddenBodies, [...s.features, ...s.rolledBack])
       const hidden = new Set(hiddenBodies)
       // A sketch on a body's face is kept where the build found the face,
       // and a sketch whose projected pieces were taken again as the build
@@ -725,7 +729,8 @@ export const useReverse = create<ReState>()((set, get) => ({
       }
       return {
         building: false,
-        results: Object.fromEntries(results.map((r) => [r.id, r])),
+        results: byId,
+        sewInputVisibility: eyes.sewInputVisibility,
         bodies: nameBodies(bodies, s.features, s.bodyStyles).map((b) => ({ ...b, visible: !hidden.has(b.id) })),
         ...(hiddenBodies !== s.hiddenBodies ? { hiddenBodies } : {}),
         bodiesVersion: s.bodiesVersion + 1,
@@ -737,12 +742,12 @@ export const useReverse = create<ReState>()((set, get) => ({
   toggleBodyVisible: (id) =>
     set((s) => {
       const b = s.bodies.find((x) => x.id === id)
-      return eyesSet(s, [id], b ? !b.visible : s.hiddenBodies.includes(id))
+      return userBodyEyes(s, [id], b ? !b.visible : s.hiddenBodies.includes(id))
     }),
   // Every body shown: those the build lacks now too, or a rolled-back
   // one would come back hidden after a Show all.
-  setAllBodiesVisible: (visible) => set((s) => eyesSet(s, visible ? [...s.hiddenBodies, ...s.bodies.map((b) => b.id)] : s.bodies.map((b) => b.id), visible)),
-  setBodiesVisible: (ids, visible) => set((s) => eyesSet(s, ids, visible)),
+  setAllBodiesVisible: (visible) => set((s) => userBodyEyes(s, visible ? [...s.hiddenBodies, ...s.bodies.map((b) => b.id)] : s.bodies.map((b) => b.id), visible)),
+  setBodiesVisible: (ids, visible) => set((s) => userBodyEyes(s, ids, visible)),
 
   clearFeatures: () =>
     set((s) => {
@@ -1008,6 +1013,7 @@ export const useReverse = create<ReState>()((set, get) => ({
       results: {},
       bodies: [],
       hiddenBodies: [],
+      sewInputVisibility: {},
       bodyStyles: {},
       bodyFolders: [],
       closedFolders: [],
@@ -1084,6 +1090,15 @@ function hiddenOf(hidden: number[], features: readonly { id: number }[]): number
   const steps = new Set(features.map((f) => f.id))
   const kept = hidden.filter((id) => steps.has(Math.floor(id)))
   return kept.length === hidden.length ? hidden : kept
+}
+
+function userBodyEyes(s: ReState, ids: readonly number[], visible: boolean): Partial<ReState> {
+  const changed = eyesSet(s, ids, visible)
+  const tracked = ids.filter(id => Object.hasOwn(s.sewInputVisibility, id) && s.sewInputVisibility[id] !== visible)
+  if (!tracked.length) return changed
+  const sewInputVisibility = { ...s.sewInputVisibility }
+  for (const id of tracked) sewInputVisibility[id] = visible
+  return { ...changed, sewInputVisibility }
 }
 
 function restoreBodyEyes(s: ReState, snap: FeatureSnapshot, undo: boolean): Partial<ReState> {

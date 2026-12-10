@@ -12,7 +12,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { check, click, finish, launchApp, loadScan, sleep } from './e2e-lib.mjs'
+import { check, click, finish, launchApp, loadScan } from './e2e-lib.mjs'
 import { turnedBlockScan } from './e2e-fixtures.mjs'
 
 // ---- the scan: a gridded block, turned and moved -----------------------------
@@ -25,7 +25,9 @@ await loadScan(page, scanPath)
 
 /** Auto-align, apply, and what the status line says the part was moved by. */
 async function autoAlignOnce(label) {
-  await click(page, '[data-test="auto-align"]')
+  await click(page, '[data-test="workspace-elements"]')
+  await click(page, '[data-test="align-menu"] > summary')
+  await click(page, '[data-test="ribbon-auto-align-"]')
   const opened = await page
     .waitForSelector('[data-test="align-proposal"]', { timeout: 60_000 })
     .then(() => true)
@@ -35,16 +37,18 @@ async function autoAlignOnce(label) {
   const note = await page.$eval('[data-test="align-proposal"]', (el) => el.textContent)
   console.log(`${label}:`, note)
   const primary = await page.$eval('[data-test="align-primary"]', (el) => el.value)
-  const axis = await page.$eval('[data-test="align-primary-axis"]', (el) => el.value)
+  const axis = await page.evaluate(() => window.__scanruler.measure.getState().alignDraft.primaryAxis)
   check(primary === '__picked__' && axis === 'z-', `${label}: the standing face is filled in, facing down`)
   await page.waitForSelector('[data-test="apply-alignment"]:not([disabled])', { timeout: 10_000 })
   await click(page, '[data-test="apply-alignment"]')
+  await page.mouse.move(1, 1)
   await page
     .waitForFunction(() => /Part aligned — rotated/.test(document.body.innerText ?? ''), { timeout: 60_000 })
     .catch(() => {})
   const m = /Part aligned — rotated ([\d.]+)°, moved ([\d.]+) mm/.exec(await page.evaluate(() => document.body.innerText))
   check(m !== null, `${label}: the alignment is applied`)
-  await sleep(300)
+  await click(page, '[data-test="cancel-alignment"]')
+  await page.waitForSelector('[data-test="apply-alignment"]', { hidden: true })
   return m ? { note, rotated: Number(m[1]), moved: Number(m[2]) } : null
 }
 

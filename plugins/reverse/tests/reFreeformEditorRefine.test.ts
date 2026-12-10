@@ -80,16 +80,18 @@ it('draws a control surface\'s points on itself, not on a CAD body built before 
   s.editor.dispose(); finished.dispose()
 })
 
-it('gives the side facing the viewer its front finish in both passes of a transparent surface', () => {
+it('keeps the front finish and depth on the covered pixels in Shaded and Zebra', () => {
   const cage: Cage = { positions: Float64Array.from([0, 0, 0, 5, 0, 0, 5, 5, 0, 0, 5, 0]), faces: [[0, 1, 2, 3]], creases: [] }
   for (const display of ['shaded', 'zebra'] as const) {
-    const s = setup({ fitToScan: false, display, opacity: .5 }, cage)
-    const surface = drawnBy(s.partGroup).find((o): o is THREE.Mesh => o instanceof THREE.Mesh && (o.material as THREE.Material).transparent && (o.material as THREE.Material).opacity === .5)!
-    const shader = { vertexShader: '#include <project_vertex>', fragmentShader: '#include <dithering_fragment>', uniforms: {} }
+    const s = setup({ fitToScan: false, display }, cage)
+    s.editor.setSurfaceCoverage(.5)
+    const surface = drawnBy(s.partGroup).find((o): o is THREE.Mesh => o instanceof THREE.Mesh && o.material instanceof THREE.MeshPhongMaterial)!
+    const shader = { vertexShader: '#include <project_vertex>', fragmentShader: '#include <clipping_planes_fragment>\n#include <dithering_fragment>', uniforms: {} }
     ;(surface.material as THREE.Material).onBeforeCompile(shader as never, null as never)
-    // The first pass turns the front-face sense round; the finish reads it back.
-    expect(shader.fragmentShader).toMatch(/#ifdef FLIP_SIDED\s+reverseSide = !reverseSide;/)
-    expect(shader.fragmentShader).not.toMatch(/if \(gl_FrontFacing && plainSurface\)/)
+    expect(shader.uniforms).toMatchObject({uScreenCoverage: {value: .5}})
+    expect(shader.fragmentShader).toContain('discard')
+    expect(shader.fragmentShader).toContain('bool reverseSide = gl_FrontFacing')
+    expect(surface.material).toMatchObject({depthWrite: true, transparent: false})
     s.editor.dispose()
   }
 })

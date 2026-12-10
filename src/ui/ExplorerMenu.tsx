@@ -115,11 +115,11 @@ export function ExplorerDeleteConfirm({ asked, also, blocked, onYes, onNo }: { a
 
 export type PropertyRow = readonly [label: string, value: string]
 
-export function ExplorerProperties({ title, rows, onClose }: { title: string; rows: readonly (PropertyRow | null | false)[]; onClose: () => void }) {
+export function ExplorerProperties({ title, rows, onClose, heading = 'Properties' }: { heading?: string; title: string; rows: readonly (PropertyRow | null | false)[]; onClose: () => void }) {
   useDismiss(true, onClose)
   return createPortal(<div className="modalback" data-test="explorer-properties">
-    <div className="modal explorer-properties" role="dialog" aria-modal="true" aria-label="Properties" onKeyDown={event => event.stopPropagation()}>
-      <h2>Properties</h2>
+    <div className="modal explorer-properties" role="dialog" aria-modal="true" aria-label={heading} onKeyDown={event => event.stopPropagation()}>
+      <h2>{heading}</h2>
       <dl>{rows.filter((row): row is PropertyRow => Boolean(row)).map(([label, value]) => <div key={label}><dt>{label}</dt><dd data-test={`explorer-property-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}>{value}</dd></div>)}</dl>
       <p className="explorer-properties-title">{title}</p>
       <div className="toolrow"><button type="button" autoFocus data-test="explorer-properties-ok" onClick={onClose}>OK</button></div>

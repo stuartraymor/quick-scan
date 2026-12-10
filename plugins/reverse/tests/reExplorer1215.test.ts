@@ -92,3 +92,22 @@ describe('Transparent on one body', () => {
     expect(s().bodyStyles[2]).toBeUndefined()
   })
 })
+
+it('restores the pre-Sew eye with document Undo and Redo after deleting a sewn result', async () => {
+  const sew: Feature = { id: 3, kind: 'trim', name: 'Sew', sewOnly: true, tools: [{kind: 'body', id: 2}], tolerance: 0.001, overlap: 0.1, visible: true }
+  const features = [...s().features, sew]
+  useReverse.setState({features, hiddenBodies: [], sewInputVisibility: {}})
+  const built = () => s().finishBuild([{id: 3, status: 'ok'}], [body(2), body(3)])
+  const released = () => s().finishBuild([], [body(2)])
+  built()
+  expect(s().bodies[0].visible).toBe(false)
+  historyAction('Delete Sew', () => s().removeFeature(3))
+  released()
+  expect(s().bodies[0].visible).toBe(true)
+  await undo()
+  built()
+  expect(s().bodies[0].visible).toBe(false)
+  await redo()
+  released()
+  expect(s().bodies[0].visible).toBe(true)
+})

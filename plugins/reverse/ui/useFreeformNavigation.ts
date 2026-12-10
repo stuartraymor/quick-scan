@@ -46,6 +46,11 @@ export function useFreeformNavigation(editing = false) {
       held.delete(e.pointerId)
       if (canvas) canvas.dispatchEvent(new PointerEvent(e.type, { ...pointerData(e), bubbles: false }))
     }
+    // Releasing native capture returns the pointer to the backdrop even when
+    // the mouse stays still. Restore the canvas hover at that same position.
+    const over = (e: PointerEvent) => {
+      if (!e.buttons && e.pointerType !== 'touch') move(e)
+    }
     const released = (e: PointerEvent) => { held.delete(e.pointerId) }
     const wheel = (e: WheelEvent) => {
       const canvas = canvasAt(e)
@@ -58,6 +63,7 @@ export function useFreeformNavigation(editing = false) {
       if (canvas) { e.preventDefault(); canvas.dispatchEvent(new MouseEvent('contextmenu', e)) }
     }
     backdrop.addEventListener('contextmenu', context)
+    backdrop.addEventListener('pointerover', over)
     backdrop.addEventListener('pointerdown', down)
     backdrop.addEventListener('pointermove', move)
     backdrop.addEventListener('pointerup', finish)
@@ -67,6 +73,7 @@ export function useFreeformNavigation(editing = false) {
     backdrop.addEventListener('wheel', wheel, { passive: false })
     return () => {
       backdrop.removeEventListener('contextmenu', context)
+      backdrop.removeEventListener('pointerover', over)
       backdrop.removeEventListener('pointerdown', down)
       backdrop.removeEventListener('pointermove', move)
       backdrop.removeEventListener('pointerup', finish)

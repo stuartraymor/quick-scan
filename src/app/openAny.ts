@@ -3,7 +3,7 @@
 // anywhere, or fetched from a link: a project, a flatbed image, the reference
 // while the deviation workspace is comparing against one, else the scan.
 
-import { isIgesFile, isImageFile, isStepFile } from '../core/formats'
+import { isIgesFile, isImageFile, isReferenceFile, isStepFile } from '../core/formats'
 import { useStore } from '../state/store'
 import { useDeviation } from '../state/deviationStore'
 import { useShell } from '../state/shellStore'
@@ -40,7 +40,7 @@ export function openAnyFile(file: File, { openFile, openNominal, openImage, open
   // drop is always the scan.
   const dev = useDeviation.getState()
   if (useShell.getState().workspace === 'deviation' && dev.source === 'reference') {
-    if (isStepFile(file.name) || (useStore.getState().fileName && !dev.nominalName)) {
+    if (isStepFile(file.name) || (useStore.getState().fileName && !dev.nominalName && isReferenceFile(file.name))) {
       return openNominal(file)
     }
   }

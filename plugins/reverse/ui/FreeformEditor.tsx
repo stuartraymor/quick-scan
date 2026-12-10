@@ -84,10 +84,15 @@ export function FreeformEditor() {
   const [snap, setSnap] = useState(true)
   const controlNet=useFreeformEditor(s=>s.controlNet), setControlNet=useFreeformEditor(s=>s.setControlNet)
   const [surfaceOnly, setSurfaceOnly] = useState(false)
-  const [surfaceView, setSurfaceView] = useState<SurfaceView>('solid-edges')
-  const [transparency, setTransparency] = useState(28)
-  const opacity = surfaceView === 'transparent' ? 1 - transparency / 100 : 1
-  const {meshDisplay, setMeshDisplay, meshOpacity, setMeshOpacity, meshOffset, setMeshOffset} = useFreeformEditor()
+  const [solidView, setSolidView] = useState<Exclude<SurfaceView, 'transparent'>>('solid-edges')
+  const [transparency, setTransparency] = useState(0)
+  const lastTransparency = useRef(28)
+  const surfaceView: SurfaceView = transparency ? 'transparent' : solidView
+  function changeTransparency(value: number) {
+    if (value > 0) lastTransparency.current = value
+    setTransparency(value)
+  }
+  const {meshDisplay, setMeshDisplay, meshLevel, setMeshLevel, meshShade, setMeshShade} = useFreeformEditor()
   const [frame, setFrame] = useState<ManipulatorFrame>('local')
   const [manipMenu, setManipMenu] = useState<{x:number;y:number} | null>(null)
   const manipTrigger = useRef<HTMLButtonElement>(null)
@@ -206,12 +211,17 @@ export function FreeformEditor() {
   }, [snap, snapRegion, scene])
   useEffect(() => {
     if (!scene) return
+    const restoreOutput = scene.useAnalysisOutput(wide => backdrop.current?.toggleAttribute('data-wide-gamut', wide))
     const previousFlatShading = scene.scanFlatShading()
     if (!previousFlatShading) scene.setScanFlatShading(true)
     const previousTint = scene.scanTintColor()
     if (!previousTint) scene.setScanTint(FREEFORM_SCAN_TINT)
-    scene.setScanMatteOverride(true)
+    scene.setScanMatteOverride(true, previousTint ? null : FREEFORM_SCAN_TINT)
     return () => {
+      restoreOutput()
+      scene.setScanOpacityOverride(null)
+      scene.setScanDraftAxis(0)
+      scene.setScanDepthOffset(0)
       scene.setScanMatteOverride(false)
       if (scene.scanTintColor() === FREEFORM_SCAN_TINT) scene.setScanTint(null)
       if (!previousFlatShading) scene.setScanFlatShading(false)
@@ -219,10 +229,13 @@ export function FreeformEditor() {
   }, [scene])
   useEffect(() => {
     if (!scene) return
-    scene.setScanOpacityOverride(meshDisplay === 'offset' ? 1 : meshOpacity / 100)
-    scene.setScanDepthOffset(meshDisplay === 'offset' ? scene.layerHost().modelRadius() * .06 * meshOffset / 100 : 0)
-    return () => { scene.setScanOpacityOverride(null); scene.setScanDepthOffset(0) }
-  }, [scene, Boolean(cage), meshDisplay, meshOpacity, meshOffset])
+    scene.setScanOpacityOverride(meshDisplay === 'offset' ? 1 : meshLevel / 100, true)
+    scene.setScanDepthOffset(meshDisplay === 'offset' ? scene.layerHost().modelRadius() * .2 * (1 - meshLevel / 100) : 0)
+  }, [scene, meshDisplay, meshLevel])
+  useEffect(() => {
+    const axis = { shaded: 0, 'draft-x': 1, 'draft-y': 2, 'draft-z': 3 } as const
+    scene?.setScanDraftAxis(axis[meshShade])
+  }, [scene, meshShade])
   const available = cage ? editorActions(cage, selection) : null
   const close = () => { if (!busy.current) useFreeformEditor.getState().setOpen(false) }
   // A control surface is drawn by the editor itself and its CAD body is
@@ -310,22 +323,32 @@ export function FreeformEditor() {
     try {
       const result = applyEditorAction(cage, selection, name)
       if (name === 'split' && snapProjector) {
-        // Snap the new limit-surface anchors. Their poles can lie outside
-        // the scan because subdivision pulls the boundary back inward.
+        // Fit the strip after subdivision. Existing corners of the split
+        // faces participate because their limit positions also change.
         const next = result.cage
-        const first = cage.positions.length / 3
-        const vertices = Array.from({ length: next.positions.length / 3 - first }, (_, i) => first + i)
+        const firstNew = cage.positions.length / 3
+        const affected = new Set<number>()
+        for (const face of next.faces) {
+          if (face.some(v => v >= firstNew)) for (const v of face) affected.add(v)
+        }
         const anchors = cageVertexLimits(next)
         const normals = rayProjector ? vertexNormals(next.positions, next.faces) : null
-        const travel = vertices.map(i => {
-          const point = anchors[i]
-          const projected = normals && rayProjector
-            ? rayProjector(point, [normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2]])
+        const targets = new Map<number, Vec3>()
+        for (const v of affected) {
+          const point = anchors[v]
+          const target = normals && rayProjector
+            ? rayProjector(point, [normals[v * 3], normals[v * 3 + 1], normals[v * 3 + 2]])
             : snapProjector(point)
-          return projected?.every(Number.isFinite) ? projected.map((p, axis) => p - point[axis]) as Vec3 : [0, 0, 0] as Vec3
-        })
-        const poleTravel = surfaceAnchorDrag(next, vertices, 0)?.(travel) ?? travel
-        result.cage = movePoints(next, vertices.map((vertex, i) => ({ vertex, by: poleTravel[i] })), 0)
+          if (target?.every(Number.isFinite)) targets.set(v, target)
+        }
+        const fitted = { ...next, positions: next.positions.slice() }
+        for (let pass = 0; pass < 5 && targets.size; pass++) {
+          const current = pass === 0 ? anchors : cageVertexLimits(fitted)
+          for (const [v, target] of targets) {
+            for (let axis = 0; axis < 3; axis++) fitted.positions[v * 3 + axis] += target[axis] - current[v][axis]
+          }
+        }
+        result.cage = fitted
       }
       void commit(result.cage, name === 'crease' ? [] : result.selection)
     }
@@ -403,6 +426,7 @@ export function FreeformEditor() {
     const remove = scene.addLayer(editor.layer())
     return () => { alive.current = false; remove(); layer.current = null }
   }, [scene])
+  useEffect(() => { layer.current?.setSurfaceCoverage(1 - transparency / 100) }, [scene, transparency])
   useEffect(() => {
     if (!scene) return
     const view = reSceneOf(scene)
@@ -420,7 +444,7 @@ export function FreeformEditor() {
       ? candidate : undefined
     if (display === 'deviation') { setRange(null); setDeviationError(false) }
     editor.set(cage, {
-      enabled: !working && commandDialog === null && bridgeMessage === null, rebuilding, extrapolate: tool === 'extrapolate', mode, selection, hiddenFaces: hidden, duplicateHandle: duplicate, controlNet, opacity, showEdges: surfaceView === 'solid-edges', manipulator: snap ? undefined : frame,
+      enabled: !working && commandDialog === null && bridgeMessage === null, rebuilding, extrapolate: tool === 'extrapolate', mode, selection, hiddenFaces: hidden, duplicateHandle: duplicate, controlNet, showEdges: solidView === 'solid-edges', manipulator: snap ? undefined : frame,
       strength: strength / 100, neighbourRadius: neighbours ? 0 : scene.layerHost().modelRadius() * .1,
       creating: (!cage || tool === 'add-face' || tool === 'rectangle') && !working, creationCorners: corners, creationVertices: placementVertices.current,
       creationTool: tool === 'rectangle' ? 'rectangle' : tool === 'add-face' ? 'face' : undefined,
@@ -493,7 +517,7 @@ export function FreeformEditor() {
       onDeviation: value => { setRange(value); setDeviationError(false) },
       onDeviationError: () => { setRange(null); setDeviationError(true) },
     })
-  }, [scene, cage, corners, tool, mode, selection, hidden, duplicate, strength, neighbours, snap, snapProjector, rayProjector, refitProjector, frame, controlNet, opacity, surfaceView, display, tolerance, colouring, working, rebuilding, editedBodies, bodyGeometryVersion, brushArea, brushRadius, brushStrength, brushFixBoundary, commandDialog, bridgeMessage, feature?.fitToScan, measureLiveDeviation, deviationReference])
+  }, [scene, cage, corners, tool, mode, selection, hidden, duplicate, strength, neighbours, snap, snapProjector, rayProjector, refitProjector, frame, controlNet, solidView, display, tolerance, colouring, working, rebuilding, editedBodies, bodyGeometryVersion, brushArea, brushRadius, brushStrength, brushFixBoundary, commandDialog, bridgeMessage, feature?.fitToScan, measureLiveDeviation, deviationReference])
   useEffect(() => { setPicked({ feature, items: feature ? selectionHistory.current.get(feature) ?? [] : [] }); setMenu(null) }, [feature])
   const topologyKey=cage?JSON.stringify([cage.positions.length,cage.faces]):''
   useEffect(()=>{setHidden([])},[id,topologyKey])
@@ -636,13 +660,28 @@ export function FreeformEditor() {
         <button ref={displayOptionsButton} type="button" className="ff-display-options" data-test="freeform-display-options" disabled={display !== 'deviation'} aria-haspopup="dialog" aria-expanded={displayOptions}
           onClick={() => setDisplayOptions(true)}>Options …</button>
       </div>
+      <label className="ff-transparency">Surface Transparency <input aria-label="Surface Transparency" type="range" min="0" max="100" value={100 - transparency}
+        aria-valuetext={`${transparency}% transparent`} onChange={e => changeTransparency(100 - e.currentTarget.valueAsNumber)} /></label>
+      <div className="ff-mesh-row"><label htmlFor="freeform-mesh-display">Mesh Display</label>
+        <select id="freeform-mesh-display" value={meshDisplay} onChange={e => setMeshDisplay(e.target.value === 'transparent' ? 'transparent' : 'offset')}>
+          <option value="offset">Offset</option><option value="transparent">Transparent</option>
+        </select>
+      </div>
+      <div className="ff-mesh-row">
+        <select aria-label="Reference mesh shading" value={meshShade} onChange={e => setMeshShade(e.target.value as typeof meshShade)}>
+          <option value="shaded">Shaded</option><option value="draft-z">Draft Z</option><option value="draft-x">Draft X</option><option value="draft-y">Draft Y</option>
+        </select>
+        <input aria-label={meshDisplay === 'offset' ? 'Mesh Offset' : 'Mesh Opacity'} type="range" min="0" max="100" value={meshLevel}
+          aria-valuetext={meshDisplay === 'offset' ? `${100 - meshLevel}% offset` : `${meshLevel}% opaque`}
+          onChange={e => setMeshLevel(e.currentTarget.valueAsNumber)} />
+      </div>
       {display === 'deviation' && <div className="ff-tolerance">
           <button type="button" data-test="freeform-refit-tolerance"
             title="Refit an open, uncreased quad surface using Closest Point snapping"
             disabled={!cage || !snap || working || snapType === 'ray' || !!feature?.ask || !!feature?.snapRegion ||
               cage.creases.length > 0 || cage.faces.length > 32 || cage.faces.some(face => face.length !== 4) || topology(cage).closed || tolerance <= .001}
             onClick={() => cage && void commit(cage, selection, snap, snapType, true, tolerance)}>Refit to tolerance</button>
-        <div className="ff-tolerance-ramp" aria-hidden="true" />
+        <div className={'ff-tolerance-ramp' + (colouring === 'pass-fail' ? ' ff-pass-fail' : '')} aria-hidden="true" />
         <small className="ff-tolerance-ticks">
           <span>{length.fmt(-5 * tolerance)}</span><span>{length.fmt(-tolerance)}</span>
           <span>{length.fmt(tolerance)}</span><span>{length.fmt(5 * tolerance)}</span>
@@ -656,23 +695,14 @@ export function FreeformEditor() {
       <button className="ff-right-control" type="button" aria-pressed={inspectWithoutScan} disabled={!cage}
         onClick={() => setSurfaceOnly(!inspectWithoutScan)}>Surface Only</button>
       <div className="ff-mesh-row"><label htmlFor="freeform-surface-view">Surface View</label>
-        <select id="freeform-surface-view" value={surfaceView} onChange={e => setSurfaceView(e.target.value as SurfaceView)}>
+        <select id="freeform-surface-view" value={surfaceView} onChange={e => {
+          const next = e.target.value as SurfaceView
+          if (next === 'transparent') changeTransparency(lastTransparency.current)
+          else { setSolidView(next); changeTransparency(0) }
+        }}>
           <option value="solid">Solid</option><option value="solid-edges">Solid with edges</option><option value="transparent">Transparent</option>
         </select>
       </div>
-      <label className="ff-transparency">Surface Transparency <input aria-label="Surface Transparency" type="range" dir="rtl" min="0" max="100" value={surfaceView === 'transparent' ? transparency : 0} onChange={e => {
-        const value = e.currentTarget.valueAsNumber
-        if (value > 0) { setTransparency(value); setSurfaceView('transparent') }
-        else if (surfaceView === 'transparent') setSurfaceView('solid-edges')
-      }} /></label>
-      <div className="ff-mesh-row"><label htmlFor="freeform-mesh-display">Mesh Display</label>
-        <select id="freeform-mesh-display" value={meshDisplay} onChange={e => setMeshDisplay(e.target.value === 'transparent' ? 'transparent' : 'offset')}>
-          <option value="offset">Offset</option><option value="transparent">Transparent</option>
-        </select>
-      </div>
-      {meshDisplay === 'offset'
-        ? <label className="ff-mesh-row">Mesh Offset <input type="range" min="0" max="100" value={meshOffset} onChange={e => setMeshOffset(e.currentTarget.valueAsNumber)} /></label>
-        : <label className="ff-mesh-row">Mesh Opacity <input type="range" min="0" max="100" value={meshOpacity} onChange={e => setMeshOpacity(e.currentTarget.valueAsNumber)} /></label>}
       <div className="ff-symmetry-row"><label><input type="checkbox" aria-label="Symmetry (planned)" disabled /> Symmetry</label><select aria-label="Symmetry plane (planned)" disabled><option value=""></option></select></div>
       <button type="button" className="ff-symmetry-set" data-test="freeform-set-symmetry" title="Symmetry-plane placement is planned" disabled>Set on Symmetry Plane</button>
       <small className="ff-planned-note">Symmetry controls are planned.</small>

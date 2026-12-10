@@ -16,6 +16,53 @@ import { settle } from './reSketchDraft'
 import type { ReState } from './reStore'
 import type { BodyInfo, BodyStyles, ExtrudeDraft, FeatureDraft, FeatureSnapshot, PreviewInfo, RevolveDraft } from './reTypes'
 
+export function sewnInputs(features: readonly Feature[], results?: ReState['results']): Set<number> {
+  const ids = new Set<number>()
+  for (const f of features) {
+    if (f.kind !== 'trim' || !f.sewOnly || f.suppressed || (results && results[f.id]?.status !== 'ok')) continue
+    for (const tool of f.tools) if (tool.kind === 'body') ids.add(tool.id)
+  }
+  return ids
+}
+
+/** Remember each sheet's eye on entry, and restore it when the last successful
+ * Sew using that exact body releases it. Rebuilds that keep the same inputs
+ * leave the user's current display and the saved record alone. */
+export function reconcileSewInputs(hiddenBodies: number[], previous: Record<number, boolean>, active: Set<number>, parked: readonly Feature[] = []) {
+  // End of Model parks a Sew feature without deleting it. QUICKSURFACE
+  // keeps its input eyes in their current state while the feature is parked.
+  const parkedInputs = sewnInputs(parked)
+  const released = Object.keys(previous).map(Number).filter(id => !active.has(id) && !parkedInputs.has(id))
+  const added = [...active].filter(id => !Object.hasOwn(previous, id))
+  if (!released.length && !added.length) return { hiddenBodies, sewInputVisibility: previous }
+  const hidden = new Set(hiddenBodies)
+  const sewInputVisibility = { ...previous }
+  for (const id of released) {
+    if (previous[id]) hidden.delete(id)
+    else hidden.add(id)
+    delete sewInputVisibility[id]
+  }
+  for (const id of added) {
+    sewInputVisibility[id] = !hidden.has(id)
+    hidden.add(id)
+  }
+  return { hiddenBodies: [...hidden], sewInputVisibility }
+}
+
+/** Bodies in Objects, or available immediately before an edited Sew feature.
+ * The builder keeps input shapes for History and existing downstream references. */
+export function objectBodies(
+  { bodies, features, results }: Pick<ReState, 'bodies' | 'features' | 'results'>,
+  beforeFeature?: number,
+): BodyInfo[] {
+  const index = beforeFeature === undefined ? -1 : features.findIndex(f => f.id === beforeFeature)
+  const prefix = index < 0 ? features : features.slice(0, index)
+  const consumed = sewnInputs(prefix, results)
+  const earlier = beforeFeature === undefined ? null : new Set(prefix.map(f => f.id))
+  if (!earlier && !consumed.size) return bodies
+  return bodies.filter(body => !consumed.has(body.id) && (!earlier || earlier.has(bodyMaker(body.id))))
+}
+
 const MAX_FEATURE_HISTORY = 40
 
 /** The feature list as it stands, put on the past before a change — and

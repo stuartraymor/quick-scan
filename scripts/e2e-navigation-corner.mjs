@@ -9,10 +9,24 @@ const pose=()=>page.evaluate(()=>{const l=window.__scanruler.scene().viewLink();
 const action=async(text)=>{for(const b of await page.$$('.navigation-menu button')){if((await b.evaluate(e=>e.textContent)).trim().replace(/^\u2713\s*/, '')===text){await b.click();return}}throw Error('missing menu button '+text)}
 const enterSpacing=async value=>{await page.click('[aria-label="Grid spacing"]');await page.keyboard.down('Control');await page.keyboard.press('a');await page.keyboard.up('Control');await page.keyboard.type(value)}
 try{
+ await page.waitForFunction(() => !!window.__scanruler?.scene())
+ const blank = await page.evaluate(() => {
+   const scene = window.__scanruler.scene()
+   const guides = scene.navigationGuides
+   const grids = []
+   scene.scene.traverseVisible(object => { if (object.type === 'GridHelper') grids.push(object) })
+   return grids.length === 0 && !guides.coordinates.visible && !guides.coarseGrid.visible && !guides.grid.visible
+ })
+ record(blank, 'a document without a scan starts with its world grid and axes hidden')
  await loadScan(page,repoFile(process.env.SCAN??'public/reference-examples/basic_part.stl'))
  record(await page.$$eval('.inspector-body .kindrow button', buttons => buttons.length >= 3 && buttons.every(button => button.getBoundingClientRect().right <= button.closest('.inspector-body').getBoundingClientRect().right + 1)), 'primitive controls fit inside the tool inspector without horizontal clipping')
  await page.mouse.move(650,600)
  record(!await page.$('.navigation-menu'),'menu is collapsed away from the corner')
+ const hitToggle = await page.$eval('.navigation-toggle', button => {
+   const rect = button.getBoundingClientRect()
+   return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+ })
+ record(hitToggle, 'the collapsed inspector leaves the navigation arrow reachable with the mouse')
  record(await page.$eval('.navigation-corner',e=>{const r=e.getBoundingClientRect(),p=e.parentElement.getBoundingClientRect();return Math.abs(p.right-r.right-14)<1&&Math.abs(r.top-p.top-14)<1}),'corner anchored14px from top-right')
  await page.click('[aria-label="View navigation menu"]');await page.waitForSelector('.navigation-menu')
  const directions={Top:[0,0,-1],Bottom:[0,0,1],Left:[1,0,0],Right:[-1,0,0],Front:[0,1,0],Back:[0,-1,0]}
@@ -43,17 +57,16 @@ try{
  record(await page.evaluate(()=>!window.__scanruler.scene().navigationGuides.coordinates.visible),'Objects visibility synchronizes with corner coordinates')
  await action('Grid ...');await page.waitForSelector('dialog[open]');await page.click('.navigation-grid-dialog input[type=checkbox]');await enterSpacing('5');await page.click('.navigation-grid-dialog button[type=submit]');await page.waitForSelector('dialog[open]',{hidden:true})
  await action('Top');await sleep(100)
- console.log('GRID',await page.evaluate(()=>{const g=window.__scanruler.scene().navigationGuides;return {visible:g.grid.visible,spacing:g.spacing,children:g.grid.children.length}}))
- record(await page.evaluate(()=>{const g=window.__scanruler.scene().navigationGuides;return g.grid.visible&&g.spacing===5&&g.grid.children.length>0}),'Grid Enable and spacing5 render real world-unit geometry')
+ record(await page.evaluate(()=>{const g=window.__scanruler.scene().navigationGuides;return !g.grid.visible&&!g.coarseGrid.visible&&g.spacing===5}),'Top view retains the grid spacing while Coordinate System is off')
  await action('Isometric');await sleep(100)
  record(await page.evaluate(()=>!window.__scanruler.scene().navigationGuides.grid.visible),'grid hides in iso with coordinates off')
  await action('Coordinate System');await sleep(100)
- record(await page.evaluate(()=>{const g=window.__scanruler.scene().navigationGuides;return g.grid.visible&&g.coarseGrid.visible&&g.coordinates.visible}),'coordinates enables world XY fine and coarse grids in iso')
+ record(await page.evaluate(()=>{const g=window.__scanruler.scene().navigationGuides;return g.grid.visible&&g.grid.children.length>0&&!g.coarseGrid.visible&&g.coordinates.visible}),'coordinates shows the configured XY grid in isometric view')
  await action('Coordinate System');await sleep(100)
  record(await page.evaluate(()=>{const g=window.__scanruler.scene().navigationGuides;return !g.grid.visible&&!g.coarseGrid.visible}),'hiding coordinates removes iso grids again')
  await action('Grid ...');await page.click('.navigation-grid-dialog input[type=checkbox]');await page.click('.navigation-grid-dialog footer button[type=button]')
  await action('Top');await sleep(100)
- record(await page.evaluate(()=>window.__scanruler.scene().navigationGuides.grid.visible),'Grid Cancel preserves previous enabled state')
+ record(await page.evaluate(()=>window.__scanruler.view.getState().grid&&!window.__scanruler.scene().navigationGuides.grid.visible),'Grid Cancel retains the enabled setting while coordinates are hidden')
  await action('Grid ...');await enterSpacing('0')
  record(await page.$eval('.navigation-grid-dialog button[type=submit]',e=>e.disabled),'invalid zero spacing cannot be accepted')
  await page.keyboard.press('Escape');await page.waitForSelector('dialog[open]',{hidden:true})

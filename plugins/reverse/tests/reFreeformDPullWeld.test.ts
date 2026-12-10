@@ -54,6 +54,9 @@ describe('dragging the D handle onto another boundary', () => {
   for (const controlNet of [false, true]) it(`joins the pulled quad when its corners reach the other strip (Control Net ${controlNet})`, () => {
     const c = input(), edge = topology(c).edgeOf.get(edgeKey(5, 10))!
     const s = setup({ mode: 'edges', controlNet, selection: [{ kind: 'edge', index: edge }], duplicateHandle: true }, c)
+    // Hover the saved strip's midpoint before pulling the grip.
+    const midpoint = { x: 100 + 5 * (c.positions[15] + c.positions[30]), y: 100 - 5 * (c.positions[16] + c.positions[31]) }
+    s.layer.hover!(midpoint, false)
     const at = (s.editor as unknown as { duplicateAnchor(): { at: { x: number; y: number } } }).duplicateAnchor().at
     // 10 px/mm: the strips' facing sides are 39.3 px apart; drop 3 px short.
     s.layer.pointerDown!(s.event('pointerdown', at.x, at.y))
@@ -70,6 +73,9 @@ describe('dragging the D handle onto another boundary', () => {
   it('leaves a pull that stops short of the other strip unwelded', () => {
     const c = input(), edge = topology(c).edgeOf.get(edgeKey(5, 10))!
     const s = setup({ mode: 'edges', controlNet: false, selection: [{ kind: 'edge', index: edge }], duplicateHandle: true }, c)
+    // Hover the saved strip's midpoint before pulling the grip.
+    const midpoint = { x: 100 + 5 * (c.positions[15] + c.positions[30]), y: 100 - 5 * (c.positions[16] + c.positions[31]) }
+    s.layer.hover!(midpoint, false)
     const at = (s.editor as unknown as { duplicateAnchor(): { at: { x: number; y: number } } }).duplicateAnchor().at
     s.layer.pointerDown!(s.event('pointerdown', at.x, at.y))
     s.canvas.dispatchEvent(s.event('pointermove', at.x - 20, at.y))

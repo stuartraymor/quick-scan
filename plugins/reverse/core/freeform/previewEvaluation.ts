@@ -1,3 +1,4 @@
+import { faceKey, refineLattice } from './patches'
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Vec3 } from '../../../../src/core/types'
 import { type Cage, edgeKey, topology } from './cage'
@@ -41,8 +42,23 @@ export function previewEvaluation(cage: Cage, steps: number) {
   const limitTopology = topology(template)
   let previousInput: Float64Array | undefined, previousLimit: Float64Array | undefined
   let points: Vec3[] = []
+  let charts: number[][] | undefined
   return {
     key, faces, owners, paths,
+    /** Row-major 5 by 5 limit-point indices for manual quad analysis. */
+    quadCharts() {
+      if (steps !== 2 || !cage.faces.every(f => f.length === 4)) return undefined
+      if (!charts) {
+        charts = cage.faces.map(([a,b,c,d]) => [a,b,d,c])
+        for (let level = 0; level < steps; level++) {
+          const { cage: coarse, top } = levels[level]
+          const corners = new Map(coarse.faces.map((f, i) => [faceKey(f), i]))
+          const side = 2 ** level + 1
+          charts = charts.map(g => refineLattice(g, side, side, coarse, top, corners).v)
+        }
+      }
+      return charts
+    },
     evaluate(positions: Float64Array) {
       if (positions.length !== cage.positions.length) throw new Error('Preview plan vertex count changed.')
       let dirty = changedVertices(positions, previousInput), value = positions

@@ -8,13 +8,18 @@ import type { FreeformFeature } from '../core/features'
 // The CAD workspace exposes its own actions; the shell knows no plugin state.
 import { fittedSheetsToTrim, startSurfaceFit, trimFittedSheets } from '../app/startSurfaceFit'
 import { useZebra } from '../state/zebraStore'
-import type { ReactNode } from 'react'
+import { nameBodies, objectBodies } from '../state/reFeatureHelpers'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { Icon, type IconName } from '../../../src/ui/icons'
 import { useStore } from '../../../src/state/store'
+import { useShell } from '../../../src/state/shellStore'
+import { useExplorer } from '../../../src/state/explorerStore'
+import type { ReverseSession } from '../app/reSession'
 import { useDeviation } from '../../../src/state/deviationStore'
 import { reEditorOpen, useReverse } from '../state/reStore'
-import type { PluginRuntime } from '../../../src/plugins/api'
+import { boundLength } from '../../../src/app/useUnits'
+import type { PluginHost, PluginRuntime } from '../../../src/plugins/api'
 import { useNotes } from '../state/noteStore'
 import { usePrefs } from '../../../src/state/prefsStore'
 import { throughPart } from './PlaceSketch'
@@ -76,13 +81,13 @@ async function convertFreeform(source: FreeformFeature) {
 }
 
 /** Shared workflow buttons still call plugin-owned verbs and prerequisites. */
-export function useReverseRibbonActions(onExport: () => void, onCompare: () => void): NonNullable<PluginRuntime['ribbonActions']> {
+export function useReverseRibbonActions(onExport: () => void, onCompare: () => void, showReadout?: PluginHost['showReadout']): NonNullable<PluginRuntime['ribbonActions']> {
   // Only what the keys read: this hook runs in the host's render, so a
   // whole-store subscription re-rendered the application on every CAD-store
   // write — a hover, a grip or a sketch point dragged (1.3.75). The drafts
   // are read as flags: an open sketch changes on every edit.
   const state = useReverse(useShallow((s) => ({
-    bodies: s.bodies, bodyFolders: s.bodyFolders, building: s.building, features: s.features,
+    bodies: s.bodies, bodyFolders: s.bodyFolders, building: s.building, features: s.features, rolledBack: s.rolledBack, results: s.results,
     kernelStatus: s.kernelStatus, listSelection: s.listSelection, playback: s.playback, selection: s.selection,
     editing: reEditorOpen(s), featureBoxOpen: !!s.extrudeDraft || !!s.revolveDraft || !!s.featureDraft,
     sheetsToTrim: fittedSheetsToTrim(s).length,
@@ -116,9 +121,88 @@ export function useReverseRibbonActions(onExport: () => void, onCompare: () => v
     disabled: locked || !ready || !requirement,
     title: locked ? 'Finish the current operation first.' : !ready ? 'Open the CAD workspace to load the CAD kernel.' : !requirement ? reason : undefined,
   })
+  const objects = useMemo(() => objectBodies({ bodies: state.bodies, features: state.features, results: state.results }), [state.bodies, state.features, state.results])
+  const analysis = useShell(s => s.ribbonTab === 'analysis')
+  const inspectHistory = analysis && state.rolledBack.length > 0
+  const historyFocus = useExplorer(s => inspectHistory ? s.focus : null)
+  const [inspection, setInspection] = useState<{
+    model: NonNullable<Awaited<ReturnType<ReverseSession['inspectionModel']>>>
+    destinations: Map<number, number>
+    features: typeof state.features
+    parked: typeof state.rolledBack
+    signal: AbortSignal
+  } | null>(null)
+  useEffect(() => {
+    const session = reverseSession()
+    if (!inspectHistory || !ready || state.building || !session) return
+    const controller = new AbortController()
+    const { features, rolledBack } = state
+    const all = [...features, ...rolledBack]
+    session.inspectionModel(all, controller.signal).then(model => {
+      if (!model || controller.signal.aborted) return
+      const bodies = nameBodies(model.bodies, all, useReverse.getState().bodyStyles).filter(body => !body.consumed)
+      setInspection({ model: { ...model, bodies }, destinations: new Map(model.destinations), features, parked: rolledBack, signal: controller.signal })
+    }).catch(error => {
+      if (!controller.signal.aborted) useStore.getState().setStatus(error instanceof Error ? error.message : String(error))
+    })
+    return () => { controller.abort(); setInspection(null) }
+  }, [inspectHistory, ready, state.building, state.features, state.rolledBack])
+  const finished = inspectHistory && inspection && !inspection.signal.aborted && inspection.features === state.features && inspection.parked === state.rolledBack ? inspection.model : null
+  const picked = bodiesOfPick(state.bodyFolders, state.listSelection)
+  if (!picked.size) for (const item of selectionItems(selection)) picked.add(item.bodyId)
+  const selectedObjects = objects.filter(body => picked.has(body.id))
+  let target: { id: number; name: string } | undefined = selectedObjects.length === 1 ? selectedObjects[0] : objects.length === 1 ? objects[0] : undefined
+  if (inspectHistory) {
+    const ids = new Set(selectedObjects.map(body => body.id))
+    if (!ids.size && historyFocus?.startsWith('reverse:feature:')) {
+      const feature = Number(historyFocus.slice('reverse:feature:'.length))
+      // An import may own several distinct components. History focus alone
+      // identifies its body only when it has a unique object.
+      const matches = objects.filter(body => Math.floor(body.id) === feature)
+      if (matches.length === 1) ids.add(matches[0].id)
+      else if (!matches.length) ids.add(feature)
+    }
+    const destinations = finished ? inspection?.destinations : undefined
+    const resolved = new Set<number>()
+    for (let id of ids) {
+      const seen = new Set<number>()
+      while (destinations?.has(id) && !seen.has(id)) {
+        seen.add(id)
+        id = destinations.get(id)!
+      }
+      resolved.add(id)
+    }
+    target = resolved.size === 1 ? finished?.bodies.find(body => resolved.has(body.id)) : undefined
+    if (!target && !selectedObjects.length && finished?.bodies.length === 1) target = finished.bodies[0]
+  }
+  const latestMeasure = useRef(0)
+  const measure = async (kind: 'area' | 'volume') => {
+    const session = reverseSession()
+    if (!target || !session) return
+    const request = ++latestMeasure.current
+    const selected = target
+    const signal = finished ? inspection?.signal : undefined
+    const current = () => request === latestMeasure.current && reverseSession() === session &&
+      (signal ? !signal.aborted : useReverse.getState().bodies.some(body => body === selected))
+    try {
+      const measured = await (finished ? finished.measure(selected.id, kind) : session.measureBody(selected.id, kind))
+      if (!current()) return
+      const units = boundLength(usePrefs.getState().units)
+      const label = kind === 'area' ? 'Surface Area' : 'Volume'
+      const value = kind === 'area' ? units.area(measured, 4) : units.vol(measured, 4)
+      useStore.getState().setStatus(`${target.name} · ${label}: ${value}`)
+      showReadout?.(target.name, label, value)
+    } catch (error) {
+      if (current()) useStore.getState().setStatus(error instanceof Error ? error.message : String(error))
+    }
+  }
   const construction = useConstructReferenceActions(busy || state.building || state.playback !== null || picking || state.featureBoxOpen)
   return {
     ...construction,
+    ...(objects.length || inspectHistory ? {
+      cadSurfaceArea: action(() => void measure('area'), !!target, 'Select one CAD body to measure its surface area.'),
+      cadVolume: action(() => void measure('volume'), !!target, 'Select one CAD body to measure its volume.'),
+    } : {}),
     rebuild: action(() => {
       useReverse.setState((s) => ({ buildVersion: s.buildVersion + 1 }))
       useStore.getState().setStatus('Rebuilding the whole history…')
@@ -169,12 +253,12 @@ export function useReverseRibbonActions(onExport: () => void, onCompare: () => v
     sewSurfaces: action(() => {
       const selected = bodiesOfPick(state.bodyFolders, state.listSelection)
       for (const item of selectionItems(state.selection)) selected.add(item.bodyId)
-      const sheets = state.bodies.filter(b => b.surface && selected.has(b.id))
+      const sheets = objects.filter(b => b.surface && selected.has(b.id))
       state.startFeature('trim', {
         name: 'Sew surfaces', sewOnly: true, removed: undefined, tolerance: 0.001, toleranceTyped: true,
         tools: sheets.map(b => ({ kind: 'body' as const, id: b.id })),
       })
-    }, state.bodies.some(b => b.surface), 'Create or import surfaces first.'),
+    }, objects.some(b => b.surface), 'Create or import surfaces first.'),
     deleteFace: action(() => state.startFeature('deleteFace'), state.bodies.length > 0, 'Create or import a body first.'),
     thread: action(() => state.startFeature('thread'), state.bodies.length > 0, 'Create or import a body first.'),
     loft: action(() => state.startFeature('loft'), sketches >= 2, 'Create at least two sketches first.'),

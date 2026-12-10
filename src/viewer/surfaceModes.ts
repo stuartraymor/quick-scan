@@ -106,6 +106,19 @@ export interface ShaderPatch {
   fragmentShader: string
 }
 
+/** The two surfaces use the same physical-pixel mask. At equal coverage the
+ * nearest surviving fragment wins the depth test, including in Tolerance. */
+export function spliceScreenCoverage(shader: ShaderPatch, coverage: THREE.IUniform<number>): void {
+  shader.uniforms.uScreenCoverage = coverage
+  shader.fragmentShader = 'uniform float uScreenCoverage;\n' + shader.fragmentShader.replace(
+    '#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+    if (uScreenCoverage < 1.0) {
+      const int rank[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+      ivec2 cell = ivec2(gl_FragCoord.xy) & ivec2(3);
+      if (float(rank[4 * cell.y + cell.x] + 1) > 17.0 * uScreenCoverage) discard;
+    }`)
+}
+
 /** Fold the mesh mode into a shader that other splices may already have
  *  amended. The include lines it hangs off are left in place, so the order
  *  of the splices does not matter. */

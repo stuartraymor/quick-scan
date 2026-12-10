@@ -225,7 +225,7 @@ export function ReversePanel({ onOpenScan, onExportStep, onCompare, chainsOf }: 
             <p>
               Modelling runs on <b>Open CASCADE Technology</b> (LGPL-2.1 with the Open CASCADE
               exception), compiled to WebAssembly by occt-wasm and loaded as a separate file when
-              this workspace is first opened. Everything stays in this browser.
+              this workspace is first opened.
             </p>
           </InfoDot>
         </div>

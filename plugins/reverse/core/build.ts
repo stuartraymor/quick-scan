@@ -58,7 +58,7 @@ import { faceRound } from './faceRound'
 import { roundRoles, type RoundGroups } from './roundInputs'
 import { describeEdge, describeFace, edgeDistance, faceDistance, matchEdge, matchFace, matchTolerance, type MatchTolerance, splitEdges, tangentChain, type EdgeFingerprint, type FaceFingerprint } from './topo'
 import { livePicks, runStoredWhere, sharpBySurfaces, type StoredPick, whereWords } from './where'
-import { type Body, bodyBrief, type BodyCheck, type BodyStep, boxesMeet, type BuildResult, type BuildSteps, type BuiltBody, type Diagnosis, diagonalOf, type EdgeBrief, type EdgeInfo, type FaceInfo, type FeatureResult, type FilletTries, type FilletTry, halton, type KeptBuild, type Look, meshBox, meshDeflection, type Overlap, pickEach, type PlacedSketch, type PrefixNode, type PreviewResult, type PreviewStep, type RoundTrip, type RoundTripFind, type SketchStep, type Snapshot, type SolidStep, SPLIT_SAMPLES, stepKeys, surfaceMeshDeflection, SURFACE_TRIANGLES, type OffScanReport, type SurfaceReport, type TrimReport } from './buildTypes'
+import { type Body, type InspectionModel, bodyBrief, type BodyCheck, type BodyStep, boxesMeet, type BuildResult, type BuildSteps, type BuiltBody, type Diagnosis, diagonalOf, type EdgeBrief, type EdgeInfo, type FaceInfo, type FeatureResult, type FilletTries, type FilletTry, halton, type KeptBuild, type Look, meshBox, meshDeflection, type Overlap, pickEach, type PlacedSketch, type PrefixNode, type PreviewResult, type PreviewStep, type RoundTrip, type RoundTripFind, type SketchStep, type Snapshot, type SolidStep, SPLIT_SAMPLES, stepKeys, surfaceMeshDeflection, SURFACE_TRIANGLES, type OffScanReport, type SurfaceReport, type TrimReport } from './buildTypes'
 import { cylinderSolid, primitiveSolid } from './primitives'
 import { extrudeUpTo, fuseAll, outlineOf, reachAlong, taperedPrism, taperLimitOf, taperRefusal, trimByPlanes } from './buildExtrude'
 import { NOTHING, noteRead, ReadMap, readsStand, ReadSet, replay, type StateName, type StepReads } from './buildReads'
@@ -246,6 +246,7 @@ export class Builder {
   private topologies = new WeakMap<Body, Map<number, { faces: FaceInfo[]; edges: EdgeInfo[] }>>()
   /** A body's size — its box's diagonal — by the body, read once. */
   private diagonals = new WeakMap<Body, number>()
+  private inspectedAreas = new WeakMap<Body, ReturnType<ReKernel['inspectionArea']>>()
   /** What the step playing has read of the state so far — see takeOver. */
   private reading: StepReads | null = null
   /** What the step playing did its own way that its row should say — a
@@ -1262,6 +1263,65 @@ export class Builder {
   /** The shapes of the bodies from the last build, by id. */
   body(id: number): Shape | undefined {
     return this.bodyById(id)?.shape
+  }
+
+  private inspection: { ticket: number; state: Snapshot } | null = null
+
+  releaseInspection(ticket?: number): void {
+    if (!this.inspection || (ticket !== undefined && ticket !== this.inspection.ticket)) return
+    this.letGo([this.inspection.state])
+    this.inspection = null
+  }
+
+  /** Pin a previously built endpoint without replacing the working bodies. A
+   * project opened rolled back can build the missing endpoint on its own worker. */
+  inspectionModel(ticket: number, steps: BuildStep[], sketchOf: (id: number) => Sketch | undefined, buildMissing: boolean): InspectionModel | null {
+    this.releaseInspection()
+    let node: PrefixNode | undefined = this.tree
+    for (const key of stepKeys(steps, sketchOf)) node = node?.children.get(key)
+    let state = node?.state
+    if (!state && buildMissing && steps.length) {
+      this.build(steps, sketchOf, false, false)
+      state = this.standing?.states.at(-1)
+    }
+    if (!state) return null
+    this.hold([state])
+    this.inspection = { ticket, state }
+    const ok = new Set(state.results.filter(result => result.status === 'ok').map(result => result.id))
+    const destinations = new Map(state.aliases)
+    const consumed = new Set<number>()
+    for (const step of steps) {
+      if (step.kind !== 'trim' || !step.sewOnly || !ok.has(step.id)) continue
+      for (const id of step.bodies) {
+        consumed.add(id)
+        destinations.set(id, step.id)
+      }
+    }
+    const bodies = [...state.bodies].map(([id, body]) => ({
+      id, name: body.name, surface: body.surface, label: state.looks.get(id)?.label, consumed: consumed.has(id),
+    }))
+    return { bodies, destinations: [...destinations] }
+  }
+
+  /** Measure the requested body without changing its modelling history. */
+  measureBody(id: number, kind: 'area' | 'volume', inspection?: number): number {
+    const body = inspection === undefined ? this.bodyById(id)
+      : this.inspection?.ticket === inspection ? this.inspection.state.bodies.get(id) : undefined
+    if (!body) throw Error('The selected body is no longer available.')
+    if (kind === 'area') {
+      const result = this.inspectedArea(body)
+      if (result.areaWarning) throw Error(result.areaWarning)
+      return result.area
+    }
+    return body.surface ? 0 : this.kernel.measuredVolume(body.shape)
+  }
+
+  private inspectedArea(body: Body) {
+    const cached = this.inspectedAreas.get(body)
+    if (cached) return cached
+    const measured = this.kernel.inspectionArea(body.shape)
+    this.inspectedAreas.set(body, measured)
+    return measured
   }
 
   /** The body a feature names: itself, or the one it went into. */
@@ -3845,7 +3905,7 @@ export class Builder {
    * before that step — the step's input, kept for its editing (stages) —
    * null where the step kept none.
    */
-  check(bodyId: number, tinyArea: number, before?: number, roundTrip?: boolean | 'find'): BodyCheck | null {
+  check(bodyId: number, tinyArea: number, before?: number, roundTrip?: boolean | 'find', inspectArea = false): BodyCheck | null {
     const staged = before !== undefined ? this.stages.get(before) : undefined
     const body = before !== undefined ? (staged?.get(bodyId) ?? staged?.get(this.resolve(bodyId))) : this.bodyById(bodyId)
     if (!body) return null
@@ -3865,7 +3925,7 @@ export class Builder {
       closed: body.surface ? false : k.isClosedSolid(body.shape),
       solids: k.solidCount(body.shape),
       volume: body.surface ? 0 : k.measuredVolume(body.shape, mesh),
-      area: k.surfaceArea(body.shape),
+      ...(inspectArea ? this.inspectedArea(body) : { area: k.surfaceArea(body.shape) }),
       faces: faces.length,
       tiny: faces.filter((f) => f.area < tinyArea).map((f) => ({ hash: f.hash, area: f.area, centroid: faceMiddle(f, placing) })),
       untessellated: mesh.faceHash ? faces.filter((f) => !drawn.has(f.hash)).map((f) => f.hash) : [],
@@ -5609,6 +5669,7 @@ export class Builder {
   }
 
   dispose(): void {
+    this.releaseInspection()
     this.settleOffered()
     this.imported.clear()
     this.clearTree()

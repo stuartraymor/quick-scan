@@ -19,7 +19,7 @@ import { validateFolders, type BodyFolder } from '../core/bodyFolders'
 import { evaluateParameters, type Parameter } from '../core/parameters'
 import { useReverse, type BodyStyles } from '../state/reStore'
 import { documentWithOpenWork } from '../state/reDraftCommits'
-import { KIND_LABELS } from '../state/reFeatureHelpers'
+import { KIND_LABELS, reconcileSewInputs, sewnInputs } from '../state/reFeatureHelpers'
 import { validControlSpline } from '../core/controlSpline'
 
 /** A feature as the file holds it: a surface's region — a typed array in
@@ -72,6 +72,8 @@ export interface ReversePart {
    *  take the visible ones, leave them out after the project opens again;
    *  absent with none. */
   hiddenBodies?: number[]
+  /** Visibility to restore as an input leaves Sew. Older projects stored only the resulting eyes. */
+  sewInputVisibility?: Record<number, boolean>
   /** The body list's components (core/bodyFolders); absent with none. */
   bodyFolders?: BodyFolder[]
   /** How the workspace was being looked at: the scan and the bodies
@@ -316,6 +318,12 @@ export function validateReversePart(raw: unknown): ReversePart {
     if (r.nextParameterId !== undefined) fields(r, 'nextParameterId', 'number', 'reverse')
   }
   if (r.stepFiles !== undefined && typeof r.stepFiles !== 'string') invalid('reverse.stepFiles')
+  if (r.sewInputVisibility !== undefined) {
+    for (const [key, value] of Object.entries(object(r.sewInputVisibility, 'reverse.sewInputVisibility'))) {
+      const id = Number(key)
+      if (!Number.isFinite(id) || id <= 0 || String(id) !== key || typeof value !== 'boolean') invalid('reverse.sewInputVisibility')
+    }
+  }
   if (r.hiddenBodies !== undefined) for (const n of array(r.hiddenBodies, 'reverse.hiddenBodies')) if (typeof n !== 'number' || !Number.isFinite(n)) invalid('reverse.hiddenBodies')
   for (const k of ['scanSeeThrough', 'bodiesSeeThrough', 'bodyOpaque', 'overlapsShown', 'scanHidden', 'bodiesHidden'] as const) {
     if (r[k] !== undefined && typeof r[k] !== 'boolean') invalid(`reverse.${k}`)
@@ -366,7 +374,11 @@ export function collectReversePart(ctx?: Pick<CollectContext, 'addMember'>): Rev
   // A playback moves the bar for the camera: the file has it where it stood.
   const rolledTo = re.playback?.origin ?? doc.features.length
   // The lasting set: bodies a failed build or a rollback lacks now too.
-  const hidden = re.hiddenBodies
+  // A save can race a pending rebuild or capture a different history position
+  // during playback. Store eyes for the feature list actually written.
+  const savedFeatures = all.slice(0, rolledTo).filter(f => re.results[f.id]?.status !== 'failed')
+  const eyes = reconcileSewInputs(re.hiddenBodies, re.sewInputVisibility, sewnInputs(savedFeatures), all.slice(rolledTo))
+  const hidden = eyes.hiddenBodies
   return {
     version: PART_VERSION,
     features: all.map(featureToJson),
@@ -376,6 +388,7 @@ export function collectReversePart(ctx?: Pick<CollectContext, 'addMember'>): Rev
     ...(re.parameters.length > 0 ? { parameters: re.parameters, nextParameterId: re.nextParameterId } : {}),
     ...(Object.keys(re.bodyStyles).length > 0 ? { bodyStyles: re.bodyStyles } : {}),
     ...(hidden.length > 0 ? { hiddenBodies: hidden } : {}),
+    ...(all.some(f => f.kind === 'trim' && f.sewOnly) ? { sewInputVisibility: eyes.sewInputVisibility } : {}),
     ...(re.bodyFolders.length > 0 ? { bodyFolders: re.bodyFolders } : {}),
     ...(re.scanSeeThrough !== null ? { scanSeeThrough: re.scanSeeThrough } : {}),
     bodiesSeeThrough: re.bodiesSeeThrough,
@@ -478,6 +491,9 @@ function reversePartState(p: ReversePart | undefined, ctx?: RestoreContext) {
     parameterTable: evaluateParameters(parameters),
     bodyStyles: Object.fromEntries(Object.entries(p.bodyStyles ?? {}).map(([id, st]) => [Number(id), st])) as BodyStyles,
     hiddenBodies: p.hiddenBodies ?? [],
+    // Old files recorded the hidden inputs but did not record their eyes before
+    // sewing. Preserve the saved display and use the normal visible default on release.
+    sewInputVisibility: p.sewInputVisibility ?? Object.fromEntries([...sewnInputs(all)].map(id => [id, true])),
     bodyFolders: p.bodyFolders ?? [],
     ...seeThroughOf(p),
     overlapsShown: p.overlapsShown ?? true,
@@ -499,7 +515,7 @@ export function applyReversePart(p: ReversePart | undefined, ctx?: RestoreContex
 
 // hiddenBodies is saved (collect) and so watched: a body hidden or shown is
 // an unsaved change and a recovery checkpoint, as a sketch's eye is.
-const PERSISTED = ['features', 'rolledBack', 'nextFeatureId', 'nextOfKind', 'parameters', 'nextParameterId', 'bodyStyles', 'bodyFolders', 'scanSeeThrough', 'bodiesSeeThrough', 'overlapsShown', 'elementsShown', 'stepFiles', 'hiddenBodies', 'scanHidden', 'bodiesHidden'] as const
+const PERSISTED = ['features', 'rolledBack', 'nextFeatureId', 'nextOfKind', 'parameters', 'nextParameterId', 'bodyStyles', 'bodyFolders', 'scanSeeThrough', 'bodiesSeeThrough', 'overlapsShown', 'elementsShown', 'stepFiles', 'hiddenBodies', 'sewInputVisibility', 'scanHidden', 'bodiesHidden'] as const
 const DRAFTS = ['sketchDraft', 'extrudeDraft', 'revolveDraft', 'featureDraft'] as const
 
 /** What of an open sketch goes into the file: a click that only selects

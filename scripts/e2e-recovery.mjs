@@ -3,6 +3,7 @@
 import { launchApp, check, fail, finish, shotPath } from './e2e-lib.mjs'
 
 const { browser, page, consoleErrors } = await launchApp()
+const aiTab = '[data-test="ribbon-tab-ai"]'
 page.on('dialog', (dialog) => dialog.accept())
 const status = () => page.$eval('[data-test="project-save-status"]', (el) => el.textContent)
 const waitStatus = (text) => page.waitForFunction((value) => document.querySelector('[data-test="project-save-status"]')?.textContent.includes(value), {}, text)
@@ -38,11 +39,21 @@ try {
   const other = await browser.newPage()
   await other.goto(page.url(), { waitUntil: 'networkidle0' })
   await other.waitForSelector('[data-test="project-save-status"]')
+  await other.click(aiTab)
   await new Promise((resolve) => setTimeout(resolve, 500))
   check(!(await other.$('[data-test="recovery-bar"]')), 'a second tab does not offer the checkpoint of a tab still open')
   await other.close()
   await page.bringToFront()
   await page.reload({ waitUntil: 'networkidle0' })
+  await page.click(aiTab)
+  await page.waitForSelector('[data-test="recovery-bar"]')
+  const otherTabs = await page.$$eval('[aria-label="Workspaces"] [role="tab"]:not([aria-selected="true"])', (tabs) => tabs.map((tab) => tab.dataset.test))
+  for (const tab of otherTabs) {
+    await page.click(`[data-test="${tab}"]`)
+    await page.waitForSelector(`[data-test="${tab}"][aria-selected="true"]`)
+    check(!(await page.$('[data-test="recovery-bar"]')), `checkpoint bar is hidden on ${tab}`)
+  }
+  await page.click(aiTab)
   await page.waitForSelector('[data-test="recovery-bar"]')
   await page.screenshot({ path: shotPath('recovery.png') })
   check(await page.$eval('[data-test="recovery-bar"]', (el) => el.textContent.includes('recovery.obj')), 'reload offers the previous checkpoint without loading it automatically')
@@ -255,6 +266,7 @@ try {
   // before, the checkpoint written just ahead of the save was offered.
   await page.reload({ waitUntil: 'networkidle0' })
   await page.waitForSelector('[data-test="project-save-status"]')
+  await page.click(aiTab)
   await new Promise((resolve) => setTimeout(resolve, 800))
   check(!(await page.$('[data-test="recovery-bar"]')), 'a saved session leaves no checkpoint offered after a reload')
   // Work not saved still does.
@@ -265,6 +277,7 @@ try {
   })
   await waitStatus('Local checkpoint saved')
   await page.reload({ waitUntil: 'networkidle0' })
+  await page.click(aiTab)
   await page.waitForSelector('[data-test="recovery-bar"]')
   check(await page.$eval('[data-test="recovery-bar"]', (el) => el.textContent.includes('recovery-again.obj')), 'unsaved work is still offered after a reload')
   const before = await page.$$eval('[data-test="recovery-bar"] option', (options) => options.length)

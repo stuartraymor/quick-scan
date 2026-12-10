@@ -70,7 +70,7 @@ const rotate = (v: number[], rows: number, cols: number): { v: number[]; rows: n
   return { v: out, rows: nr, cols: nc }
 }
 
-const faceKey = (verts: number[]): string => [...verts].sort((a, b) => a - b).join(':')
+export const faceKey = (verts: number[]): string => [...verts].sort((a, b) => a - b).join(':')
 
 /** The cage's quads grown into rectangular regular blocks, each quad in
  *  exactly one. The cage must be all quads. */
@@ -190,7 +190,7 @@ export function findBlocks(c: Cage, t: CageTopology = topology(c), maxSide = MAX
  *  is a lattice of: `fine` is the cage `coarse` subdivided once, so a
  *  cage vertex keeps its index, a face's point is at nv + face and an
  *  edge's at nv + nf + edge. */
-function refineLattice(g: number[], rows: number, cols: number, coarse: Cage, t: CageTopology, faceOfCorners: Map<string, number>): { v: number[]; rows: number; cols: number } {
+export function refineLattice(g: number[], rows: number, cols: number, coarse: Cage, t: CageTopology, faceOfCorners: Map<string, number>): { v: number[]; rows: number; cols: number } {
   const nv = coarse.positions.length / 3
   const nf = coarse.faces.length
   const nr = 2 * rows - 1, nc = 2 * cols - 1

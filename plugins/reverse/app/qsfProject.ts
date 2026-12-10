@@ -11,6 +11,7 @@ import { useStore } from '../../../src/state/store'
 import { elementColor } from '../../../src/state/elementModel'
 import { APP_VERSION } from '../../../src/version'
 import { readQsfContainer, decodeQsfMesh, validateQsfMeshState, validateQsfEmptyAuxiliary, type QsfRecord } from '../core/exchange/qsf/container'
+import { embeddedQsfBodies, type QsfBodyFile } from '../core/exchange/qsf/body'
 import { decodeQsfSketch } from '../core/exchange/qsf/sketch'
 import { decodeQsfExtrude } from '../core/exchange/qsf/extrude'
 import { decodeQsfPlane } from '../core/exchange/qsf/plane'
@@ -59,7 +60,7 @@ export interface QsfInspection {
   notes: string[]
   /** Native relations left out of sketches that did come across. */
   dropped: string[]
-  records: { index: number; type: number; supported: boolean; reason?: string }[]
+  records: { index: number; type: number; supported: boolean; reason?: string; bodyCache?: boolean; bodyCount?: 1 | 2 }[]
 }
 export class QsfProjectUnsupportedError extends Error {
   constructor(readonly report: QsfInspection) {
@@ -301,6 +302,9 @@ function prepare(bytes: Uint8Array, name: string) {
   const container = readQsfContainer(bytes)
   if (container.records.length > 4096) throw Error('QSF conversion exceeds the 4096-record limit.')
   const report: QsfInspection = { name, supported: true, records: [], notes: [], dropped: [] }
+  const bodyFiles = embeddedQsfBodies(container.records)
+  const bodyCaches = new Set(bodyFiles.map(body => body.cache))
+  const bodyCounts = new Map(bodyFiles.map(body => [body.record, body.bodyCount]))
   const planes: ReturnType<typeof decodeQsfPlane>[] = []
   const primitives: QsfPrimitive[] = []
   const features: Feature[] = [], sketches = new Map<string, { source: ReturnType<typeof decodeQsfSketch>; feature: SketchFeature }>()
@@ -410,13 +414,23 @@ function prepare(bytes: Uint8Array, name: string) {
   }
   for (let i = 0; i < container.records.length; i++) {
     if (consumed.has(i)) continue
-    reject(i, 'Unverified feature or project metadata; source retention does not preserve its editable meaning')
+    if (bodyCaches.has(i)) {
+      report.records.push({ index: i, type: 48, supported: false, bodyCache: true, reason: 'Embedded Parasolid geometry for an imported CAD body' })
+      report.supported = false
+      continue
+    }
+    if (container.records[i].type === 24) {
+      const bodyCount = bodyCounts.get(i)
+      report.records.push({ index: i, type: 24, supported: false, ...(bodyCount ? { bodyCount } : {}),
+        reason: bodyCount ? 'Embedded CAD geometry requires conversion to STEP' : 'No recoverable embedded geometry for this imported CAD item' })
+      report.supported = false
+    } else reject(i, 'Unverified feature or project metadata; source retention does not preserve its editable meaning')
   }
   for (let i = 0; i < container.records.length; i++) if (!report.records.some(r => r.index === i)) report.records.push({ index: i, type: container.records[i].type, supported: true })
   report.records.sort((a, b) => a.index - b.index)
   if (!mesh) report.supported = false
   features.sort((a, b) => featureOrder.get(a.id)! - featureOrder.get(b.id)!)
-  return { report, mesh, features, planes, primitives }
+  return { report, mesh, features, planes, primitives, bodyFiles }
 }
 
 export function inspectQsfProject(bytes: Uint8Array, name: string): QsfInspection { return prepare(bytes, name).report }
@@ -426,13 +440,13 @@ export function qsfLeftOut(report: QsfInspection): string[] {
   const words: Record<number, [string, string]> = {
     4: ['scan mesh', 'scan meshes'], 7: ['freeform curve or patch', 'freeform curves and patches'], 8: ['plane', 'planes'],
     10: ['cylinder', 'cylinders'], 11: ['sphere', 'spheres'], 16: ['sketch', 'sketches'], 17: ['extrusion', 'extrusions'],
-    23: ['cone', 'cones'], 25: ['freeform surface', 'freeform surfaces'], 33: ['freeform body', 'freeform bodies'],
+    23: ['cone', 'cones'], 24: ['imported CAD body', 'imported CAD bodies'], 25: ['freeform surface', 'freeform surfaces'], 33: ['freeform body', 'freeform bodies'],
   }
   const counts = new Map<string, number>()
   for (const r of report.records) {
-    if (r.supported) continue
+    if (r.supported || r.bodyCache) continue
     const key = words[r.type] ? r.type : -1
-    counts.set(String(key), (counts.get(String(key)) ?? 0) + 1)
+    counts.set(String(key), (counts.get(String(key)) ?? 0) + (r.bodyCount ?? 1))
   }
   const out: string[] = []
   for (const [key, n] of counts) {
@@ -448,11 +462,16 @@ export function qsfLeftOut(report: QsfInspection): string[] {
  *  it. What is not read is said first and the person asked (`ask`); the
  *  original file goes into the saved project whole either way. Without the
  *  scan — or a yes — nothing is opened and the session stays as it was. */
-export async function readQsfProject(bytes: Uint8Array, name: string, ask?: (message: string) => boolean): Promise<UnpackedProject> {
-  const { report, mesh, features, planes, primitives } = prepare(bytes, name)
-  if (!mesh) throw new QsfProjectUnsupportedError(report)
+export type QsfBodyReview = (files: QsfBodyFile[], omissions: string[], canOpen: boolean, unavailable: number) => Promise<boolean>
+export async function readQsfProject(bytes: Uint8Array, name: string, ask?: (message: string) => boolean, reviewBodies?: QsfBodyReview): Promise<UnpackedProject> {
+  const { report, mesh, features, planes, primitives, bodyFiles } = prepare(bytes, name)
   const leftOut = qsfLeftOut(report)
-  if (leftOut.length > 0) {
+  const imported = report.records.filter(record => record.type === 24).length
+  if (ask && reviewBodies && imported) {
+    const open = await reviewBodies(bodyFiles, leftOut, Boolean(mesh), imported - bodyFiles.length)
+    if (!open || !mesh) throw new QsfProjectUnsupportedError(report)
+  } else if (!mesh) throw new QsfProjectUnsupportedError(report)
+  else if (leftOut.length > 0) {
     const question = `Not all of this QuickSurface project can be brought into Quick Scan. These will not come across:\n\n- ${leftOut.join('\n- ')}\n\nOpen the rest? The scan and everything else comes across as QuickSurface has it, and the original file is kept inside the Quick Scan project when you save it.`
     if (!ask || !ask(question)) throw new QsfProjectUnsupportedError(report)
   }

@@ -96,6 +96,7 @@ export function DesktopRibbon({ scanKey, onFit, onSection, onAlign, onAutoAlign,
   const interactive = useInteractiveAlign(s => s.open)
   const drafting = useStore(s => Boolean(s.draft || s.sectionDraft || s.alignDraft || s.dimDraft)) || interactive
   const tab = useShell(s => s.ribbonTab)
+  const coordinates = useNavigationView(s => s.coordinates)
   const picking = useDeviation(s => s.picking)
   const wireframe = useStore(s => s.wireframe)
   const translucent = useStore(s => s.translucent)
@@ -114,8 +115,9 @@ export function DesktopRibbon({ scanKey, onFit, onSection, onAlign, onAutoAlign,
   const agent = useAgentLink()
   const agentHint = useAgentConnectionHint()
   const modelRolled = useDocumentOrder(s => s.rollbackAt !== null)
-  const rolledTools = modelRolled && !['view', 'help', 'settings', 'ai'].includes(tab)
-  const locked = busy || picking || drafting || modelRolled || registrationOpen
+  const rolledTools = modelRolled && !['view', 'help', 'settings', 'ai', 'analysis'].includes(tab)
+  const inspectionLocked = busy || picking || drafting || registrationOpen
+  const locked = inspectionLocked || modelRolled
   const cloud = useStore(s => s.vertexCount > 0 && s.triangleCount === 0)
   const needsScan = locked || !file || cloud
   const aligned = useStore(s => s.appliedAlignment !== null)
@@ -560,9 +562,16 @@ export function DesktopRibbon({ scanKey, onFit, onSection, onAlign, onAutoAlign,
   const analysisTab = <>
     <Group label="Tools">
       {tool('Measure', 'wsMeasure', () => useMeasureTool.getState().setOpen(true), locked || (!file && !measureReady), 'Measure sketch points, solid edges and faces, or points on a scan')}
-      <div className="ribbon-text-stack">{smallText('Surface Area', 'surface', onSurfaceArea, needsScan, 'Surface area of the scan mesh')}{smallText('Volume', 'model', onVolume, needsScan, 'Volume enclosed by the scan mesh')}</div>
+      <div className="ribbon-text-stack">
+        {smallText('Surface Area', 'surface', cadActions?.cadSurfaceArea?.run ?? onSurfaceArea,
+          cadActions?.cadSurfaceArea ? inspectionLocked || cadActions.cadSurfaceArea.disabled : needsScan,
+          cadActions?.cadSurfaceArea ? cadActions.cadSurfaceArea.title ?? 'Surface area of the CAD body' : 'Surface area of the scan mesh')}
+        {smallText('Volume', 'model', cadActions?.cadVolume?.run ?? onVolume,
+          cadActions?.cadVolume ? inspectionLocked || cadActions.cadVolume.disabled : needsScan,
+          cadActions?.cadVolume ? cadActions.cadVolume.title ?? 'Volume enclosed by the CAD body' : 'Volume enclosed by the scan mesh')}
+      </div>
       <div className="ribbon-text-stack">{cadText('zebra', 'Zebra Stripes', 'curvature')}{cadText('envMap', 'Environment Map', 'scanColours')}{cadText('draftAnalysis', 'Draft', 'draft', false, 'Analysis:Draft')}</div>
-      {tool('Snapshot', 'splitView', onSnapshot, !file, 'Snapshot to clipboard — copy the view as a picture')}
+      {tool('Snapshot', 'splitView', onSnapshot, modelRolled || !file, 'Snapshot to clipboard — copy the view as a picture')}
     </Group>
     <Group label="Control">{cad('compareCad', 'Compare', 'compare', true)}{tool('Compare to other meshes', 'compare', () => go('deviation'), locked, 'Compare the scan with a second mesh in Surface Deviation')}</Group>
     {/* Section is Quick Scan's own: one cut or shadow kept as a section, for
@@ -574,7 +583,7 @@ export function DesktopRibbon({ scanKey, onFit, onSection, onAlign, onAutoAlign,
         in that panel too, which closes with Extract primitives and comes
         back only through its chip. */}
     <Group label="Inspection">{tool('Section', 'section', () => { go('elements'); onSection?.() }, needsScan || !onSection, 'Cut the scan with a plane, or take its shadow on the plane, and keep it as a section for 2D Measure, DXF and STEP')}{tool('Dimension', 'dimDistance', () => { go('elements'); useStore.getState().startDimension('dist-point-point') }, dimensionLocked || !dimensionable, dimensionable ? 'Measure a distance, angle or diameter between fitted elements and keep it as a dimension' : 'Fit an element first: a dimension is measured between fitted elements and sections')}{tool('Tolerance', 'note', () => { go('elements'); useStore.getState().startDimension('form-flatness') }, dimensionLocked || !tolerable, tolerable ? 'Check a fitted element against a GD&T tolerance: form, orientation, location or runout' : 'Fit an element first: a tolerance is read off a fitted element')}{tool('Wall thickness', 'wsThickness', () => go('thickness'), locked, 'Map the wall thickness of the part itself — no reference needed')}{tool('2D Measure', 'wsFlat', () => go('flat'), locked, 'Measure a flatbed scan the way a measuring microscope would')}</Group></>
-  return <div className="desktop-ribbon" data-ai-theme={tab === 'ai' ? '' : undefined} aria-label="Workspace tools" inert={rolledTools || undefined} aria-disabled={rolledTools || undefined} title={rolledTools ? 'Restore End of Model in History before creating or editing geometry.' : undefined} style={rolledTools ? { opacity: .55 } : undefined}>
+  return <div className="desktop-ribbon" aria-label="Workspace tools" inert={rolledTools || undefined} aria-disabled={rolledTools || undefined} title={rolledTools ? 'Restore End of Model in History before creating or editing geometry.' : undefined} style={rolledTools ? { opacity: .55 } : undefined}>
     {tab === 'main' ? main : tab === 'view' ? <>
       <Group label="Edit"><div className="ribbon-text-stack"><UndoRedo ribbon text />{cadText('rebuild', 'Rebuild', 'rotateCw')}</div></Group>
       <Group label="View">
@@ -588,7 +597,11 @@ export function DesktopRibbon({ scanKey, onFit, onSection, onAlign, onAutoAlign,
             <button key={view} className="ribbon-text-key" data-test={`ribbon-${label.toLowerCase()}`} disabled={!onView} title={`${label} view`} onClick={() => onView?.(view)}>{label}</button>
           ))}
         </div>
-        {tool('Coordinate System', 'coordinateSystem', () => useNavigationView.getState().setCoordinates(!useNavigationView.getState().coordinates), false, 'Show or hide the world coordinate system')}
+        <button className="desktop-ribbon-tool" data-test="ribbon-coordinate-system" aria-pressed={coordinates}
+          title={nativeTip('Coordinate System', 'Show or hide the world coordinate system', false)}
+          onClick={() => useNavigationView.getState().setCoordinates(!coordinates)}>
+          <Icon name="coordinateSystem" size={30} /><span>Coordinate System</span>
+        </button>
       </Group>
       <Group label="Background style"><div className="ribbon-text-stack">{smallText('Linear', 'mesh', () => useNavigationView.getState().setBackground('linear'), false, 'Background: a gradient from top to bottom')}{smallText('Studio', 'mesh', () => useNavigationView.getState().setBackground('studio'), false, 'Background: a studio vignette, lighter in the middle')}</div></Group>
       <Group label="Display">{tool(wireframe ? 'Solid view' : 'Wireframe', 'mesh', () => useStore.getState().setWireframe(!wireframe), !file || cloud)}{tool(seeThrough.on ? 'Opaque' : 'Transparent', 'transparent', () => seeThrough.set(!seeThrough.on), !file || cloud || Boolean(seeThrough.disabled))}{tool('Show scan', 'eye', () => scanShown ? scanShown.set(true) : useStore.getState().setScanHidden(false), !file || Boolean(scanShown?.disabled))}{tool('Hide scan', 'eyeOff', () => scanShown ? scanShown.set(false) : useStore.getState().setScanHidden(true), !file || Boolean(scanShown?.disabled))}</Group>
@@ -644,6 +657,6 @@ export function DesktopRibbon({ scanKey, onFit, onSection, onAlign, onAutoAlign,
     {helpDialog && <HelpDialog id={helpDialog} onClose={() => setHelpDialog(null)} />}
     {about && <div className="modalback" data-test="about-dialog" onClick={() => setAbout(false)}><div className="modal about-quick-scan" role="dialog" aria-label="About Quick Scan" {...dialogKeys} onClick={e => e.stopPropagation()}><h2>Quick Scan v{APP_VERSION}</h2><p>Reverse engineering for 3D scans, laid out for QUICKSURFACE users. Built on ScanRuler by Stefan Hermann (CNC Kitchen), AGPL-3.0-only.</p><p>Quick Scan is independent and is not affiliated with or endorsed by KVS Ltd / QUICKSURFACE.</p><div className="toolrow"><button onClick={() => useStore.getState().openImprint(true)}>Credits</button><button className="primary" data-test="about-close" onClick={() => setAbout(false)}>Close</button></div></div></div>}
     <AiWizard open={aiWizard} onClose={() => setAiWizard(false)} onAddNote={cadActions?.note && !cadActions.note.disabled ? () => { go('reverse'); cadActions.note?.run() } : null} noteDisabledReason={cadActions?.note?.title} />
-    <div className="desktop-ribbon-group desktop-ribbon-assistant" data-ai-theme=""><div className="desktop-ribbon-tools">{tool('AI', 'model', () => useShell.getState().setRibbonTab('ai'), false, 'AI tab: connect an AI app, leave notes for it, rebuild with AI')}</div><span className="desktop-ribbon-label">Assistant</span></div>
+    <div className="desktop-ribbon-group desktop-ribbon-assistant"><div className="desktop-ribbon-tools">{tool('AI', 'model', () => useShell.getState().setRibbonTab('ai'), false, 'AI tab: connect an AI app, leave notes for it, rebuild with AI')}</div><span className="desktop-ribbon-label">Assistant</span></div>
   </div>
 }

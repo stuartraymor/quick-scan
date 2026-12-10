@@ -5,12 +5,14 @@
 
 import { useState } from 'react'
 import type { RecoveryStatus } from '../app/useRecovery'
+import { useShell } from '../state/shellStore'
 import { useStore } from '../state/store'
 
 export function RecoveryBar({ recovery }: { recovery: RecoveryStatus }) {
   const [selected, setSelected] = useState('')
+  const onAiTab = useShell((s) => s.ribbonTab === 'ai')
   const busy = useStore((s) => s.busy)
-  if (!recovery.available.length) return null
+  if (!onAiTab || !recovery.available.length) return null
   const id = recovery.available.some((item) => item.id === selected) ? selected : recovery.available[0].id
   return <aside className="recovery-bar" data-test="recovery-bar" aria-label="Local project recovery">
     <span>A local checkpoint is available.</span>

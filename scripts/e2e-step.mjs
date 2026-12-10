@@ -55,26 +55,23 @@ const { browser, page, consoleErrors } = await launchApp({
 await page.click('[data-test=workspace-deviation]')
 await page.waitForSelector('[data-test=start-pane]')
 
-// A scan is a mesh, always — the reference slot is the only one that offers
-// CAD, and the picker has to say so.
+// Both pickers accept STEP. The scan route tessellates it for mesh editing.
 const accepts = await page.evaluate(() => ({
   scan: document.querySelector('[data-test=start-scan] input[type=file]').accept,
   reference: document.querySelector('[data-test=slot-reference] input[type=file]').accept,
 }))
 console.log('accept:', JSON.stringify(accepts))
-if (/step/i.test(accepts.scan)) fail('the scan slot offers STEP, which no scanner produces')
-if (!/\.step/.test(accepts.reference) || !/\.stp/.test(accepts.reference)) {
-  fail(`the reference slot does not offer STEP: ${accepts.reference}`)
+for (const [role, accept] of Object.entries(accepts)) {
+  const formats = accept.split(',')
+  if (!formats.includes('.step') || !formats.includes('.stp')) fail(`${role} picker is missing a STEP extension: ${accept}`)
 }
 
-// A STEP file pushed at the scan slot anyway must be turned away by name,
-// before anything tries to parse it as a mesh.
-await (await page.$('[data-test=start-scan] input[type=file]')).uploadFile(stepPath)
-await page.waitForSelector('.toast', { timeout: 30_000 })
-const refusal = await page.$eval('.toast', (el) => el.textContent)
-console.log('scan slot refusal:', refusal)
-if (!/reference/i.test(refusal)) fail(`refusal does not say where a STEP file belongs: ${refusal}`)
-
+await loadScan(page, stepPath, { inputSelector: '[data-test=start-scan] input[type=file]' })
+const stepScan = await page.$eval('.file-info', el => el.textContent)
+if (!stepScan.includes('cube.step')) fail(`STEP scan has the wrong name: ${stepScan}`)
+page.once('dialog', dialog => dialog.accept())
+await page.reload({ waitUntil: 'networkidle0' })
+await page.click('[data-test=workspace-deviation]')
 await loadScan(page, scanPath, { inputSelector: '[data-test=start-scan] input[type=file]', timeout: 300_000, settle: 0 })
 console.log('scan:', await page.$eval('.file-info', (el) => el.textContent.replace(/\s+/g, ' ')))
 
@@ -108,6 +105,8 @@ if (!(triangles > 10 && triangles < 5000)) {
 await page.screenshot({ path: shotPath('step-reference-loaded.png') })
 
 // ---- align and measure -----------------------------------------------------
+const showInspector = await page.$('[data-test=show-tool-inspector]')
+if (showInspector) await showInspector.click()
 await page.click('[data-test=align-auto]')
 await page.waitForSelector('[data-test=deviation-legend]', { timeout: 300_000 })
 await page.waitForFunction(() => !document.querySelector('[data-test=fitting-chip]'), {

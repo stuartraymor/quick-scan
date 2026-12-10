@@ -8,6 +8,7 @@ import { useReverse } from '../state/reStore'
 import { useStore } from '../../../src/state/store'
 import { readFileSync } from 'node:fs'
 import { readQsfContainer } from '../core/exchange/qsf/container'
+import { embeddedQsfBodies } from '../core/exchange/qsf/body'
 import { decodeQsfSketch } from '../core/exchange/qsf/sketch'
 import { ReKernel } from '../core/kernel'
 import { Builder } from '../core/build'
@@ -55,6 +56,79 @@ describe('atomic supported QSF project conversion', () => {
     expect(report.supported).toBe(false); expect(report.records.find(r => r.type === 7)?.supported).toBe(false)
     await expect(readQsfProject(b, 'unsupported.qsf')).rejects.toThrow('current project was not changed')
     expect(useReverse.getState()).toBe(before)
+  })
+
+  it('recovers only a uniquely associated binary CAD payload and keeps its bytes in order', async () => {
+    const body = new Uint8Array(160), bodyView = new DataView(body.buffer)
+    bodyView.setUint32(0, 0x1a2b3c18, true)
+    body[12] = body[126] = 7
+    bodyView.setUint32(120, 1, true)
+    bodyView.setUint16(124, 65, true)
+    const lines = ['**ABCDEFGHIJKLMNOPQRSTUVWXYZ', '**PARASOLID ', 'FORMAT=binary;', 'GUISE=transmit;', '**END_OF_HEADER']
+      .map(line => new TextEncoder().encode(line + '\n'))
+    const banner = new TextEncoder().encode(': TRANSMIT FILE sample')
+    const tail = Uint8Array.from([0x42, banner.length, 0, 0, 0, ...banner, 9, 1, 0, 1, 0])
+    const cache = new Uint8Array(124 + lines.reduce((sum, line) => sum + 8 + line.length, 0) + tail.length)
+    const cv = new DataView(cache.buffer)
+    cv.setUint32(0, 0x1a2b3c30, true)
+    cv.setUint32(120, 1, true)
+    cache[12] = 7
+    let pos = 124
+    for (const line of lines) { cv.setUint32(pos, line.length, true); cache.set(line, pos + 8); pos += 8 + line.length }
+    cache.set(tail, pos)
+    const records = [{ type: 48, bytes: cache }, { type: 24, bytes: body }]
+    const recover = (items: typeof records) => embeddedQsfBodies(readQsfContainer(file(items)).records)
+    const [result] = recover(records)
+    expect(result.name).toBe('A')
+    expect(result.bodyCount).toBe(1)
+    expect(Array.from(new Uint8Array(await new Blob(result.parts.map(p => Uint8Array.from(p))).arrayBuffer())))
+      .toEqual([...lines.flatMap(line => [...line]), ...tail])
+    expect(recover([...records, records[0]])).toEqual([])
+    cv.setUint32(120, 2, true)
+    const [pair] = recover(records)
+    expect(pair.bodyCount).toBe(2)
+    expect(pair.parts).toEqual(result.parts)
+    const uncached = body.slice()
+    uncached[12] = uncached[126] = 8
+    const partial = file([{ type: 4, bytes: mesh() }, ...records, { type: 24, bytes: uncached }])
+    await expect(readQsfProject(partial, 'partial.qsf', () => true, async (files, lost, canOpen, unavailable) => {
+      expect(files.map(f => f.bodyCount)).toEqual([2])
+      expect(lost).toEqual(['3 imported CAD bodies'])
+      expect(canOpen).toBe(true)
+      expect(unavailable).toBe(1)
+      return false
+    })).rejects.toThrow('current project was not changed')
+    cv.setUint32(120, 3, true)
+    expect(recover(records)).toEqual([])
+    cv.setUint32(120, 1, true)
+    expect(recover([...records, records[1]])).toEqual([])
+    const prior = useReverse.getState()
+    const missingCache = file([{ type: 4, bytes: mesh() }, records[1]])
+    await expect(readQsfProject(missingCache, 'missing-cache.qsf', () => true, async (files, lost, canOpen, unavailable) => {
+      expect(files).toHaveLength(0)
+      expect(lost).toContain('1 imported CAD body')
+      expect(canOpen).toBe(true)
+      expect(unavailable).toBe(1)
+      return false
+    })).rejects.toThrow('current project was not changed')
+    expect(useReverse.getState()).toBe(prior)
+    let reviewed = false
+    await expect(readQsfProject(file(records), 'only.qsf', () => true, async (files, lost, canOpen) => {
+      reviewed = true
+      expect(files).toHaveLength(1); expect(lost).toEqual(['1 imported CAD body']); expect(canOpen).toBe(false)
+      return true
+    })).rejects.toThrow('no scan mesh')
+    expect(reviewed).toBe(true)
+    expect(useReverse.getState()).toBe(prior)
+    const mixed = file([{ type: 4, bytes: mesh() }, ...records])
+    await expect(readQsfProject(mixed, 'mixed.qsf', () => true, async () => false)).rejects.toThrow('current project was not changed')
+    expect(useReverse.getState()).toBe(prior)
+    expect(recover([{type:48, bytes:cache.subarray(0, -1)}, records[1]])).toEqual([])
+    cache[12] = 8
+    expect(recover(records)).toEqual([])
+    cache[12] = 7
+    cv.setUint32(128, 1, true)
+    expect(recover(records)).toEqual([])
   })
   it('rejects changed mesh state and multiple meshes', async () => {
     const m = mesh(); m[40] = 1

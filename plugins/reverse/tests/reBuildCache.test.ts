@@ -65,6 +65,34 @@ describe('the builder’s states by the steps that led to them', () => {
     builder.dispose()
   })
 
+  it('measures a finished body without changing the live rollback geometry', async () => {
+    const builder = new Builder(await kernelPromise)
+    const features = await plate()
+    const full = request(features)
+    const early = request(features.slice(0, 2))
+    const cold = new Builder(await kernelPromise)
+    try {
+      expect(builder.inspectionModel(10, full.steps, full.sketchOf, false)).toBeNull()
+      builder.build(full.steps, full.sketchOf, true)
+      const finished = builder.measureBody(2, 'volume')
+      builder.build(early.steps, early.sketchOf, true)
+      const original = builder.measureBody(2, 'volume')
+      expect(original).toBeGreaterThan(finished)
+      expect(builder.inspectionModel(11, full.steps, full.sketchOf, false)?.bodies.map(b => b.id)).toEqual([2])
+      expect(builder.measureBody(2, 'volume', 11)).toBe(finished)
+      expect(builder.measureBody(2, 'volume')).toBe(original)
+      expect(cold.inspectionModel(12, full.steps, full.sketchOf, true)?.bodies.map(b => b.id)).toEqual([2])
+      expect(cold.measureBody(2, 'volume', 12)).toBeCloseTo(finished, 6)
+      builder.releaseInspection(10)
+      expect(builder.measureBody(2, 'volume', 11)).toBe(finished)
+      builder.releaseInspection(11)
+      expect(() => builder.measureBody(2, 'volume', 11)).toThrow()
+    } finally {
+      cold.dispose()
+      builder.dispose()
+    }
+  })
+
   it('moves the rollback bar anywhere and back as a state looked up', async () => {
     const builder = new Builder(await kernelPromise)
     const features = await plate()

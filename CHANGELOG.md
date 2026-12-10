@@ -1,3 +1,99 @@
+## Quick Scan 1.4.38
+
+New Freeform measures manual quad color bands on a regular grid across each smooth patch.
+
+## Quick Scan 1.4.37
+
+Control Net shows straight control edges and pole markers over the local surface curvature. Solid with edges also draws the evaluated seams and a thin perimeter.
+
+## Quick Scan 1.4.36
+
+Analyze → Compare uses the corrected signed colors. Snapped quad splits adjust the affected strip in five passes. Control Net also shows the evaluated surface edges.
+
+## Quick Scan 1.4.35
+
+New Freeform lights the default reference scan by facet direction, including the highlights on rounded features.
+
+## Quick Scan 1.4.34
+
+The New Freeform viewport uses the supported monitor gamut while editing. The bare reference scan retains its neutral material beside the bright tolerance field. Closing Edit Surface restores the previous drawing buffer.
+
+## Quick Scan 1.4.33
+
+New Freeform renders its tolerance and draft colors in the supported display gamut. The panel and viewport legends both follow Gradient and Pass / Fail.
+
+## Quick Scan 1.4.32
+
+Hover a selected edge midpoint to pull its chain with D. Selected edges use a continuous yellow stroke. Mesh and surface sliders stay together in Tolerance, with directional draft views of the reference scan.
+
+## Quick Scan 1.4.31
+
+New Freeform compares the quad and scan at their actual depths. Offset and Transparent share the mesh slider, and Tolerance opens at ±0.100 mm with calibrated lighting.
+
+## Quick Scan 1.4.30
+
+New Freeform shows the evaluated open boundary in white and distinguishes its round surface points from the blue-grey Control Net. Edge highlights, picking and mesh occlusion remain available during edits.
+
+## Quick Scan 1.4.29
+
+New Freeform now shows the scan and surface through a shared screen-space transparency pattern. Shaded, Zebra and Tolerance retain the visible edit edges as the slider moves.
+
+## Quick Scan 1.4.28
+
+The bundled AI command catalog now identifies this release. Packaging checks its version before staging the desktop connector.
+
+## Quick Scan 1.4.27
+
+The collapsed tool inspector leaves the navigation cube and its menu arrow accessible. Grid and Coordinate System can be reached with the mouse while the inspector is closed.
+
+## Quick Scan 1.4.26
+
+The viewport follows the Coordinate System and Grid controls on CAD-only and empty documents. The Edit / View Coordinate System button now shows its current state alongside the Objects tree and navigation menu.
+
+## Quick Scan 1.4.25
+
+In Deviation, dropping an ASC or XYZ point cloud opens it as scan data even when the reference slot is empty. The Models help explains how to choose a STEP scan or reference. The STEP regression now exercises both import routes and measures the signed deviations after alignment.
+
+## Quick Scan 1.4.24
+
+Surface Area and Volume can inspect a rolled-back model. Selecting a sheet consumed by Sew measures the completed sewn body. Other sheets and solids retain their own measurements.
+
+## Quick Scan 1.4.23
+
+Document Undo, Redo and isolation restore the pre-Sew eye settings alongside the current body visibility. Rolling End of Model back keeps the input sheets hidden, as observed in QUICKSURFACE.
+
+## Quick Scan 1.4.22
+
+Sew surfaces remembers the visibility of its inputs. Editing, deleting, suppressing or rolling back Sew releases the source sheets with their previous visibility. The saved project retains manually hidden inputs.
+
+## Quick Scan 1.4.21
+
+Sew surfaces now lists its result in Objects and retains its input sheets in History. Surface Area and Volume measure the sole current body. When editing Sew, the picker offers the sheets available at that point in history.
+
+## Quick Scan 1.4.20
+
+QSF import can save a Parasolid file containing both members of a two-body item. The import dialog counts those bodies and identifies imported items with no recoverable geometry.
+
+## Quick Scan 1.4.19
+
+Analysis can measure a CAD body in a CAD-only or mixed scan project. Select a body when the project contains several. CAD area measurements use adaptive surface integration, and an open sheet reports zero enclosed volume. Scan-only measurements remain available.
+
+## Quick Scan 1.4.18
+
+Opening a QSF project identifies imported CAD bodies that would be omitted. For supported embedded Parasolid bodies, the import dialog can save each body as an .x_b file, including from a project with no readable scan.
+
+## Quick Scan 1.4.17
+
+The Imprint dialog explains recovery checkpoints, recent file paths, project backups and optional AI access. The AI connection prompt describes hosted models and the folder authorized for ChatGPT.
+
+## Quick Scan 1.4.16
+
+Recent Documents includes opened QUICKSURFACE projects. Reopening a STEP file repeats the last choice of Import CAD or Import Scan Data. Clearing recent files updates the start page and File menu.
+
+## Quick Scan 1.4.15
+
+The AI ribbon and its Assistant shortcut follow the same interface theme as the other ribbon tools.
+
 ## Quick Scan 1.4.12
 
 Line midpoints can snap to construction lines, regular lines, endpoints and other midpoints. Select a line to move its middle grip freely. Dropping a grip checks the proposed relation while holding its target in place. Connected geometry continues to follow its existing relations and dimensions.

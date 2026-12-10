@@ -14,7 +14,7 @@ import { findRegions } from '../core/regions'
 import { DEFAULT_SURFACE_FIT } from '../core/surfaceFit'
 import { emptyNetworkDraft, networkDraftOf } from './reNetworkDraft'
 import { DEFAULT_DRAFT_DEG, DEFAULT_FILLET_MM, DEFAULT_SPLIT_OVERLAP, DEFAULT_SPLIT_TOLERANCE_MM, DEFAULT_WALL_MM, featureDraftReady, manualTrimCanCommit, featureOfDraft, historyEditOf, movePivot, reEditorOpen, roundFaceLength, trimToleranceFor, withMoveBodies } from './reDrafts'
-import { CLOSE_OTHERS, eyesSet, hideElement, hideSection, hideSketches, KIND_LABELS, lastSolid, leanAfterSnap, nameBodies, nameFor, remember, sketchesUsedBy, withExprs } from './reFeatureHelpers'
+import { CLOSE_OTHERS, eyesSet, hideElement, hideSection, hideSketches, KIND_LABELS, lastSolid, leanAfterSnap, nameBodies, nameFor, reconcileSewInputs, remember, sewnInputs, sketchesUsedBy, withExprs } from './reFeatureHelpers'
 import { previewAfterTrimEdit } from './trimDisplay'
 import { unplacedEdge } from './reSketchDraft'
 import type { ReState } from './reStore'
@@ -320,7 +320,12 @@ export const featureSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'featu
     const trimInputs = next.kind === 'trim'
       ? s.bodies.filter(b => b.surface && b.visible && next.tools.some(t => t.kind === 'body' && t.id === b.id)).map(b => b.id)
       : []
+    const sew = next.kind === 'trim' && next.sewOnly
     const visibility = trimInputs.length ? eyesSet(s, trimInputs, false) : {}
+    if (sew) {
+      const active = new Set([...Object.keys(s.sewInputVisibility).map(Number), ...sewnInputs([next])])
+      Object.assign(visibility, reconcileSewInputs(s.hiddenBodies, s.sewInputVisibility, active))
+    }
     // Publish the accepted shape and hide its inputs in one document update.
     // finishBuild supplies the exact topology and any separate component bodies.
     const preview = s.preview.status === 'ok' ? s.preview : undefined
@@ -331,7 +336,7 @@ export const featureSlice = (set: StoreSet, get: StoreGet): Pick<ReState, 'featu
       faces: preview.trim?.kept ?? 1, volume: preview.volume, triangles: mesh.indices.length / 3, confirmedMesh: mesh,
     }], [...s.features, next], s.bodyStyles)
     set({
-      ...remember(s, trimInputs),
+      ...remember(s, sew ? undefined : trimInputs),
       ...visibility,
       ...(confirmedBodies ? { bodies: confirmedBodies } : {}),
       ...leanAfterSnap({ nextFeatureId: id + 1, nextOfKind }, [...hideSketches(s.features, sketchesUsedBy(next)), next], d),

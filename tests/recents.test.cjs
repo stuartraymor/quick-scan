@@ -8,12 +8,22 @@ test('remembers newest first and moves repeats to the top', () => {
   assert.deepEqual(out.map(e => e.name), ['a.stl', 'b.scanruler']);
 });
 test('refuses unsupported or relative paths', () => { const n = r.load(list).length; r.remember(list, path.join(dir, 'x.exe')); r.remember(list, 'rel.stl'); assert.equal(r.load(list).length, n); });
+test('QSF projects and CAD imports retain their opening route across reads', async () => {
+  const qsf = mk('cylinder.QSF'), step = mk('gear.STP');
+  r.remember(list, qsf);
+  assert.equal((await r.read(list, qsf)).name, 'cylinder.QSF');
+  r.remember(list, step, 1, true);
+  assert.equal((await r.read(list, step)).asCad, true);
+  r.remember(list, step, 2);
+  assert.equal((await r.read(list, step)).asCad, false);
+  assert.equal(r.load(list).filter(e => e.path === step).length, 1);
+});
 test('caps the list', () => { for (let i = 0; i < 20; i++) r.remember(list, mk(`f${i}.obj`)); assert.equal(r.load(list).length, r.MAX); });
 test('reads only listed files and flags missing ones', async () => {
   const p = mk('listed.ply'); r.remember(list, p);
   assert.equal((await r.read(list, p)).data.toString(), 'x');
   await assert.rejects(r.read(list, mk('unlisted.ply')), /not in the recent list/);
-  fs.unlinkSync(p); assert.equal(r.describe(list).find(e => e.path === p).exists, false);
+  fs.unlinkSync(p); assert.equal((await r.describe(list)).find(e => e.path === p).exists, false);
 });
 test('recent reads preserve an entire multi-chunk file and reject a directory', async () => {
   const p = mk('chunked.ply');

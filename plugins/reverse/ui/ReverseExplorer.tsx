@@ -3,7 +3,8 @@
 // Menus, rename, delete confirmation, isolation and the dependency card are
 // the document browser's (src/state/explorerStore, src/ui/ExplorerMenu), so
 // sketches, features and bodies behave as measured elements do.
-import { useEffect, useState } from 'react'
+import { objectBodies } from '../state/reFeatureHelpers'
+import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { Icon } from '../../../src/ui/icons'
@@ -94,18 +95,18 @@ function sketchOf(feature: Feature | undefined): number | null {
 // subscribes to the fields it reads, not the whole store: a whole-store hook
 // re-rendered the application on every CAD-store write (1.3.75).
 export function useReverseExplorerVisibility(): NonNullable<PluginRuntime['explorerVisibility']> {
-  const state = useReverse(useShallow((s) => ({ features: s.features, bodies: s.bodies, bodiesHidden: s.bodiesHidden })))
+  const state = useReverse(useShallow((s) => ({ features: s.features, results: s.results, bodies: s.bodies, bodiesHidden: s.bodiesHidden })))
   const access = usePanelAccess()
   const sketches = state.features.filter(f => f.kind === 'sketch')
   return {
-    values: [...sketches.map(f => f.visible), ...state.bodies.map(body => body.visible && !state.bodiesHidden)],
+    values: [...sketches.map(f => f.visible), ...objectBodies(state).map(body => body.visible && !state.bodiesHidden)],
     disabled: access.display !== null,
     setVisible: on => {
       if (!panelAllows('display')) return
       historyAction(`${on ? 'show' : 'hide'} CAD objects`, () => {
         const current = useReverse.getState()
         setSketchVisibility(current.features.filter(f => f.kind === 'sketch').map(f => f.id), on)
-        setBodyVisibility(current.bodies.map(body => body.id), on)
+        setBodyVisibility(objectBodies(current).map(body => body.id), on)
       })
     },
   }
@@ -428,24 +429,25 @@ export function ReverseObjects() {
     { label: 'Delete ...', danger: true, testId: 'explorer-group-delete', ...off(access, 'structure', rolledDocument || ids.length === 0, `Delete every body in ${label} (the features that make them)`), onSelect: () => deleteBodies(ids) },
   ]
   const sketches = state.features.filter(f => f.kind === 'sketch')
+  const objects = useMemo(() => objectBodies({ bodies: state.bodies, features: state.features, results: state.results }), [state.bodies, state.features, state.results])
   const partShown = !state.bodiesHidden && (!state.sketchDraft || state.sketchModelShown)
   const pickBody = (id: number, index: number, event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => {
-    if (canInspectReferences() && (!state.bodies[index].visible || !partShown)) setBodyVisibility([id], true)
+    if (canInspectReferences() && (!objects[index].visible || !partShown)) setBodyVisibility([id], true)
     let next = [id]
     const now = useReverse.getState().listSelection.bodies
     if (event.ctrlKey || event.metaKey) next = now.includes(id) ? now.filter((b) => b !== id) : [...now, id]
     else if (event.shiftKey && now.length > 0) {
-      const anchor = state.bodies.findIndex((b) => b.id === now[now.length - 1])
-      if (anchor >= 0) next = state.bodies.slice(Math.min(anchor, index), Math.max(anchor, index) + 1).map((b) => b.id)
+      const anchor = objects.findIndex((b) => b.id === now[now.length - 1])
+      if (anchor >= 0) next = objects.slice(Math.min(anchor, index), Math.max(anchor, index) + 1).map((b) => b.id)
     }
     state.setListSelection({ bodies: next, folders: [] })
     useExplorer.getState().setFocus(featureKey(bodyMaker(id)))
   }
   return <>
-  {(['Surfaces', 'Solids'] as const).map(label => { const bodies = state.bodies.filter(body => Boolean(body.surface) === (label === 'Surfaces')); return <ExplorerGroup key={label} label={label} values={bodies.map(body => body.visible && partShown)} disabled={displayOff} onSet={on => setBodyVisibility(bodies.map(body => body.id), on)} testId={`explorer-${label.toLowerCase()}`}
+  {(['Surfaces', 'Solids'] as const).map(label => { const bodies = objects.filter(body => Boolean(body.surface) === (label === 'Surfaces')); return <ExplorerGroup key={label} label={label} values={bodies.map(body => body.visible && partShown)} disabled={displayOff} onSet={on => setBodyVisibility(bodies.map(body => body.id), on)} testId={`explorer-${label.toLowerCase()}`}
     onContextMenu={event => setMenu({ kind: 'group', at: explorerMenuAt(event, 7), label, ids: bodies.map(b => b.id) })}>
       {bodies.map(body => {
-        const index = state.bodies.findIndex(item => item.id === body.id)
+        const index = objects.findIndex(item => item.id === body.id)
         const folder = state.bodyFolders.find((f) => f.bodies.includes(body.id))
         const location = folder ? folderPathText(state.bodyFolders, folder.id) : ''
         return <div key={body.id} className={`explorer-row${rowPicked(body.id) ? ' selected' : ''}`} data-test={`explorer-body-row-${body.id}`}

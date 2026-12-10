@@ -162,6 +162,7 @@ export interface BodyCheck {
   solids: number
   volume: number
   area: number
+  areaWarning?: string
   faces: number
   /** Faces under the area asked about — slivers a boolean left, a face
    *  the next round or shell will stumble on — and faces with no area at
@@ -440,6 +441,12 @@ export interface PlacedSketch {
   sketch: Sketch
   changed: boolean
   regions?: Region[]
+}
+
+/** Lightweight identities for measuring a finished model while History shows an earlier step. */
+export interface InspectionModel {
+  bodies: { id: number; name: string; surface?: boolean; label?: string; consumed: boolean }[]
+  destinations: [number, number][]
 }
 
 /** All the builder holds after a step of a build — its bodies and what is

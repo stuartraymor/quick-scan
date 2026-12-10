@@ -7,7 +7,7 @@ const path = require('node:path');
 
 const MAX = 12;
 const LARGEST = 1.5 * 1024 ** 3;
-const OPENABLE = new Set(['.scanruler', '.stl', '.ply', '.obj', '.3mf', '.step', '.stp', '.iges', '.igs', '.asc', '.xyz', '.png', '.jpg', '.jpeg']);
+const OPENABLE = new Set(['.scanruler', '.qsf', '.stl', '.ply', '.obj', '.3mf', '.step', '.stp', '.iges', '.igs', '.asc', '.xyz', '.png', '.jpg', '.jpeg']);
 
 const allowed = p => typeof p === 'string' && path.isAbsolute(p) && OPENABLE.has(path.extname(p).toLowerCase());
 
@@ -21,19 +21,27 @@ function save(file, list) {
   try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(list)); } catch { /* a list that cannot be kept is not worth failing a save */ }
 }
 /** Put `p` first (moving it if present). Returns the new list, or the old one for a path that may not be listed. */
-function remember(file, p, now = Date.now()) {
+function remember(file, p, now = Date.now(), asCad = false) {
   const list = load(file);
   if (!allowed(p)) return list;
-  const next = [{ path: p, name: path.basename(p), openedAt: now }, ...list.filter(e => e.path.toLowerCase() !== p.toLowerCase())].slice(0, MAX);
+  const entry = { path: p, name: path.basename(p), openedAt: now };
+  if (asCad === true && /\.(?:step|stp|iges|igs)$/i.test(p)) entry.asCad = true;
+  const next = [entry, ...list.filter(e => e.path.toLowerCase() !== p.toLowerCase())].slice(0, MAX);
   save(file, next);
   return next;
 }
 const clear = file => { save(file, []); return []; };
 /** The list with whether each file is still there. */
-const describe = file => load(file).map(e => ({ ...e, folder: path.dirname(e.path), exists: fs.existsSync(e.path) }));
+async function describe(file) {
+  return Promise.all(load(file).map(async entry => {
+    const exists = await fs.promises.access(entry.path).then(() => true, () => false);
+    return { ...entry, folder: path.dirname(entry.path), exists };
+  }));
+}
 /** Read a listed file; refuses anything that is not on the list or is too large. */
 async function read(file, p) {
-  if (!load(file).some(e => e.path === p)) throw new Error('That file is not in the recent list.');
+  const entry = load(file).find(e => e.path === p);
+  if (!entry) throw new Error('That file is not in the recent list.');
   const handle = await fs.promises.open(p, 'r');
   try {
     const before = await handle.stat();
@@ -51,7 +59,7 @@ async function read(file, p) {
     const after = await handle.stat();
     if (after.size !== before.size || after.mtimeMs !== before.mtimeMs)
       throw new Error('The file changed while it was opening. Try opening it again.');
-    return { name: path.basename(p), data };
+    return { name: path.basename(p), data, asCad: entry.asCad === true };
   } finally { await handle.close(); }
 }
 /** Whether `file` holds exactly `bytes`, read back from the disk. */

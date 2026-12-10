@@ -144,7 +144,7 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
   const showEdgeMap = editingEdge && finishingAnalysis
   const scanHidden = !compare.active && (fitting ? fitScanHidden : !showEdgeMap && savedScanHidden)
   const reverse = useReverseWorkspace({ sceneRef, clientRef, sheetRef: sketchSceneRef, scanHidden, bodiesHidden: bodiesHidden || compare.active, showEdgeMap })
-  const ribbonActions = useReverseRibbonActions(() => useShell.getState().setExportModelOpen(true), compare.open)
+  const ribbonActions = useReverseRibbonActions(() => useShell.getState().setExportModelOpen(true), compare.open, host.showReadout)
   // Analysis → Measure's Sketch way: clicks on a sketch read it, read only.
   const sketchMeasure = useSketchMeasure(sceneRef, sketchSceneRef)
   const measuring=useMeasureTool(s=>s.open)

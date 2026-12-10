@@ -380,7 +380,7 @@ export function useMeshPlugin(host: PluginHost): PluginRuntime {
     startPane: {
       title: 'Cleaning up and reducing a scan',
       blurb:
-        'Load a scan and clean it up — clear the stray islands, delete what is not the part, turn it the right way out, cut off the base it stood on, fill its holes, smooth out the scatter, expand or shrink it, hollow it — and reduce it to a light mesh to model over in CAD, held within a tolerance you set, measured against the scan to prove it, and exported where you aligned it. STL, PLY, OBJ or 3MF, in millimetres — everything stays in this browser.',
+        'Load a scan and clean it up — clear the stray islands, delete what is not the part, turn it the right way out, cut off the base it stood on, fill its holes, smooth out the scatter, expand or shrink it, hollow it — and reduce it to a light mesh to model over in CAD, held within a tolerance you set, measured against the scan to prove it, and exported where you aligned it. STL, PLY, OBJ or 3MF, in millimetres.',
     },
     panelCommitBlocked:pendingCopy&&historyBusy,
     commitPanelEdits: async () => !useMeshTools.getState().editing && (useMeshTools.getState().copyTriangles === null || await adoptEditedCopy()),

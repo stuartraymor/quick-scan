@@ -318,13 +318,25 @@ function wireFiles() {
     } finally { saving = false; }
   });
   ipcMain.handle('files:recent', event => (ours(event) ? recents.describe(recentFile()) : []));
-  ipcMain.handle('files:remember', (event, p) => { if (ours(event)) recents.remember(recentFile(), p); return recents.describe(recentFile()); });
-  ipcMain.handle('files:clear', event => { if (ours(event)) recents.clear(recentFile()); return []; });
+  ipcMain.handle('files:remember', (event, p, asCad) => {
+    if (!ours(event)) return [];
+    recents.remember(recentFile(), p, Date.now(), asCad);
+    win.webContents.send('files:changed');
+    return recents.describe(recentFile());
+  });
+  ipcMain.handle('files:clear', event => {
+    if (ours(event)) {
+      recents.clear(recentFile());
+      win.webContents.send('files:changed');
+    }
+    return [];
+  });
   ipcMain.handle('files:open', async (event, p) => {
     if (!ours(event)) throw new Error('Refused.');
-    const { name, data } = await recents.read(recentFile(), p);
-    recents.remember(recentFile(), p);
-    return { name, data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength), token: path.extname(p).toLowerCase() === '.scanruler' ? targetToken(p) : undefined };
+    const { name, data, asCad } = await recents.read(recentFile(), p);
+    recents.remember(recentFile(), p, Date.now(), asCad);
+    win.webContents.send('files:changed');
+    return { name, asCad, data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength), token: path.extname(p).toLowerCase() === '.scanruler' ? targetToken(p) : undefined };
   });
 }
 

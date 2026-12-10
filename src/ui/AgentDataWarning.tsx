@@ -26,25 +26,23 @@ export function AgentDataWarning() {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modalhead">
-          <h2 id="agent-data-title">Your data will no longer stay on this computer</h2>
+          <h2 id="agent-data-title">Share project data with an AI assistant?</h2>
           <button className="x" onClick={() => answer(false)} aria-label="Cancel">
             ×
           </button>
         </div>
         <p>
-          Without an agent, everything stays in this browser. With one connected, what the agent
-          reads — measurements, reports, pictures of the part, file names, notes, and any file it
-          opens itself — is processed by the agent and the AI model behind it. <b>Unless that model
-          runs on this computer, all of this goes to the model’s provider</b>, under that provider’s
-          terms.
+          A connected assistant can request measurements, reports, viewport images, file names
+          and notes. It can also read files you open through its tools. <b>If the client uses a
+          hosted model, the data it shares with that model goes to the provider.</b>
         </p>
         <p>
-          Quick Scan itself sends nothing anywhere: the connection only reaches the agent’s helper on
-          this computer. Don’t connect an agent while you work on parts you may not share with its
-          provider.
+          Quick Scan connects through a helper on this computer. With the optional ChatGPT tunnel
+          configured, the connected workspace can use the tools and document folder you authorize.
         </p>
         <p className="dim">
-          Asked once in this browser. Settings → Agents switches the connection off at any time.
+          Quick Scan remembers your choice on this device. You can turn off the connection in
+          Settings → Agents.
         </p>
         <div className="modalfoot">
           <button data-test="agent-data-decline" onClick={() => answer(false)}>

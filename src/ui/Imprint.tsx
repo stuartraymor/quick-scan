@@ -24,16 +24,41 @@ export function ImprintModal() {
     <div className="modalback" onClick={() => close(false)}>
       <div className="modal imprint" onClick={(e) => e.stopPropagation()}>
         <div className="modalhead">
-          <h2>Imprint &amp; Privacy Policy</h2>
+          <h2>About Quick Scan and privacy</h2>
           <button className="x" onClick={() => close(false)} aria-label="Close">
             ×
           </button>
         </div>
         <p className="dim" data-test="imprint-version">
-          Quick Scan v{APP_VERSION} — local desktop application based on ScanRuler by CNC Kitchen.
+          Quick Scan v{APP_VERSION} — based on ScanRuler by CNC Kitchen.
         </p>
 
-        <h3>Imprint (Impressum)</h3>
+        <h3>Project data on this device</h3>
+        <p>
+          Quick Scan processes scans and builds CAD models on your computer. It keeps preferences
+          and recovery checkpoints locally. A checkpoint can include source scans and work in
+          progress and can survive closing the app. Open the AI tab to restore or discard an
+          available checkpoint.
+        </p>
+        <p>
+          The Windows desktop app keeps recent file paths. Choose Clear in File → Recent Documents
+          to remove that list. When Save replaces a Quick Scan project, the previous file is kept
+          beside it with a <code>.bak</code> extension.
+        </p>
+        <h3>Optional AI connection</h3>
+        <p>
+          A connected AI assistant can request measurements, file names, notes and viewport images.
+          A client that uses a hosted model can share that data with its provider. A configured
+          ChatGPT connection can also open and save supported documents in the folder you authorize.
+          You can turn off the connection in Settings → Agents.
+        </p>
+        <p>
+          <a href="https://github.com/stuartraymor/quick-scan" target="_blank" rel="noopener noreferrer">
+            Quick Scan project and release source
+          </a>
+        </p>
+
+        <h3>Original ScanRuler website imprint</h3>
         <p>
           CNC Kitchen
           <br />
@@ -70,14 +95,14 @@ export function ImprintModal() {
           </>
         )}
 
-        <h3>Privacy Policy (Datenschutzerklärung)</h3>
+        <h3>Original ScanRuler website privacy notice</h3>
         <p>
           Responsible party (Verantwortlicher gem. Art. 4 Abs. 7 DSGVO): Stefan Hermann,
           Bahnhofstr. 2, 88145 Hergatz, Germany.
         </p>
         <ul>
           <li>
-            This website is hosted on Cloudflare (Cloudflare, Inc., 101 Townsend St, San
+            The original ScanRuler website notice identifies its host as Cloudflare (Cloudflare, Inc., 101 Townsend St, San
             Francisco, CA 94107, USA). When you visit this site, Cloudflare may process your IP
             address in server logs to deliver the site and protect it against attacks. Legal
             basis: Art. 6(1)(f) DSGVO (legitimate interest in providing the website). See{' '}
@@ -89,21 +114,6 @@ export function ImprintModal() {
               Cloudflare’s Privacy Policy
             </a>
             .
-          </li>
-          <li>
-            Your scans, reference models, fitted elements and every measurement made from them
-            are processed entirely in your browser. They are held in memory for the duration of
-            the session only, are never uploaded, and are gone when you close the tab. The one
-            exception is the optional agent connection: if you switch it on and accept its warning,
-            what the AI agent you connected reads is processed by that agent and, unless its model
-            runs on your computer, by the model’s provider, under that provider’s terms. Quick Scan
-            itself sends none of this anywhere and has no part in that processing.
-          </li>
-          <li>
-            The only things this tool stores on your device are four preferences — your chosen
-            mouse navigation scheme, viewport colour scheme, STEP export style, and whether the
-            guided hints are shown and which workspaces you have already been through — kept in
-            your browser’s localStorage. No personal data is stored.
           </li>
           <li>This website does not use cookies, analytics, or any tracking technologies.</li>
           <li>

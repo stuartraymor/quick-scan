@@ -7,6 +7,7 @@
 // where there are no workers, a client talks to the same service in its own
 // thread (reLocal.ts), so a test or a script builds exactly as the page does.
 
+import type { InspectionModel } from './buildTypes'
 import type { Vec3 } from '../../../src/core/types'
 import { rigidApplyToPoints, rigidInvert, type Rigid } from '../../../src/core/deviation/rigid'
 import { deviationSampler } from './freeform/previewDeviation'
@@ -76,6 +77,9 @@ export type ReWorkerRequest =
   | { type: 'compare'; requestId: number; bodyIds: number[]; range: number; spots: number; patches?: PatchRequest; within?: { min: Vec3; max: Vec3 }; far?: number; side?: Omit<ScanSide, 'normals'> }
   /** A body of the last build looked over — see Builder.check; with
    *  roundTrip, written as STEP and read back in memory too. */
+  | { type: 'inspection-model'; requestId: number; steps: BuildStep[]; sketches: [number, Sketch][]; stepFiles?: [string, string][]; buildMissing: boolean; crashed?: [string, string][] }
+  | { type: 'release-inspection'; requestId: number; ticket: number }
+  | { type: 'measure-body'; requestId: number; bodyId: number; kind: 'area' | 'volume'; inspection?: number }
   | { type: 'check'; requestId: number; bodyId: number; tinyArea: number; before?: number; roundTrip?: boolean | 'find' }
   /** A round or a chamfer of the last build tried at other sizes, nothing
    *  kept — see Builder.filletTry. */
@@ -113,6 +117,8 @@ export type ReWorkerResponse =
   | { type: 'refine-deviation-ok'; requestId: number; data: MeasuredTriangles }
   | { type: 'map-ok'; requestId: number; field: SparseField }
   | { type: 'compare-ok'; requestId: number; detail: CompareDetail }
+  | { type: 'inspection-ok'; requestId: number; model: InspectionModel | null }
+  | { type: 'measure-body-ok'; requestId: number; value: number }
   | { type: 'check-ok'; requestId: number; check: BodyCheck | null }
   | { type: 'fillet-try-ok'; requestId: number; tried: FilletTries }
   | { type: 'reference-ok'; requestId: number; meshes: KernelMesh[] }
@@ -432,7 +438,29 @@ export function createReService(loadKernel: () => Promise<ReKernel>, loadManifol
           : { field: { subset: new Uint32Array(0), values: new Float32Array(0) }, faces: [], spots: [], patches: [], patchesFound: 0, over: 0, spacing: 0, features: { count: 0, shareOfExcess: 0 } }
         return answer({ type: 'compare-ok', requestId: msg.requestId, detail }, [detail.field.subset.buffer, detail.field.values.buffer])
       }
-      if (msg.type === 'check') return answer({ type: 'check-ok', requestId: msg.requestId, check: b.check(msg.bodyId, msg.tinyArea, msg.before, msg.roundTrip) })
+      if (msg.type === 'inspection-model') {
+        const sketches = new Map(msg.sketches)
+        const sketchOf = (id: number) => sketches.get(id)
+        if (msg.buildMissing) {
+          await b.kernel.prepareStations(msg.steps)
+          b.addStepFiles(msg.stepFiles ?? [])
+          for (const [key, why] of msg.crashed ?? []) crashed.set(key, why)
+        }
+        const model = b.inspectionModel(msg.requestId, withoutCrashed(msg.steps, sketchOf), sketchOf, msg.buildMissing)
+        return answer({ type: 'inspection-ok', requestId: msg.requestId, model })
+      }
+      if (msg.type === 'release-inspection') {
+        b.releaseInspection(msg.ticket)
+        return answer({ type: 'inspection-ok', requestId: msg.requestId, model: null })
+      }
+      if (msg.type === 'measure-body') {
+        if (msg.kind === 'area') await b.kernel.prepareAreaMeasurement()
+        return answer({ type: 'measure-body-ok', requestId: msg.requestId, value: b.measureBody(msg.bodyId, msg.kind, msg.inspection) })
+      }
+      if (msg.type === 'check') {
+        await b.kernel.prepareAreaMeasurement()
+        return answer({ type: 'check-ok', requestId: msg.requestId, check: b.check(msg.bodyId, msg.tinyArea, msg.before, msg.roundTrip, true) })
+      }
       if (msg.type === 'fillet-try') {
         const tried = b.filletTry(msg.stepId, msg.sizes)
         // A try that crashed the kernel is answered with those before it; the

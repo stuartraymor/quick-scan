@@ -40,7 +40,7 @@ import type { BuildStep } from './buildSteps'
 import type { RadiusPoint } from './roundInputs'
 import { fullWidth } from './kernelRounds'
 import { collapsesInward, type FaceOffsetLimit, faceOffsetLimits, mostSpecific, offsetFault, onCopy, rawRefusal, shellByOffsetCut, shellPlain, shellSharpInside } from './kernelShell'
-import { meshEveryFace, meshVolume } from './kernelMesh'
+import { checkedMeshArea, meshEveryFace, meshVolume } from './kernelMesh'
 import { commonSplineSense, filesOpenEdges, hasLeftHandedTorus, mendTorusLoops, snapCurveEnds } from './kernelStep'
 import { alignBooleanRim } from './kernelBooleanRim'
 import { restoreImportedPeriods, splitImportedPeriods } from './kernelPeriodicImport'
@@ -372,6 +372,28 @@ export class ReKernel {
    *  other application protocols (exportStep's `schema`). */
   async prepareStepProtocols(): Promise<void> {
     await this.loadSecondKernel()
+  }
+
+  async prepareAreaMeasurement(): Promise<void> {
+    await this.loadSecondKernel()
+  }
+
+  /** User-requested area. Keep the modelling kernel and its face identities
+   * intact; the second OCCT build integrates curved trims adaptively. */
+  inspectionArea(shape: Shape): { area: number; areaWarning?: string } {
+    const aux = this.stationKernel
+    if (!aux) throw new KernelError('The area measurement kernel is not ready.')
+    return run('Measuring surface area', () => {
+      const bytes = this.occt.toBREPBinary(shape)
+      const copy = aux.fromBREPBinary(bytes)
+      let area: number
+      try { area = aux.getSurfaceArea(copy) } finally { aux.release(copy) }
+      if (Math.abs(area - this.surfaceArea(shape)) <= area * 1e-4) return { area }
+
+      const refined = checkedMeshArea(aux, bytes, area)
+      if (refined !== null) return { area: refined }
+      return { area, areaWarning: 'Surface area is approximate. Independent estimates did not converge within the measurement budget.' }
+    })
   }
 
   private async loadSecondKernel(): Promise<void> {

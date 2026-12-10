@@ -164,7 +164,7 @@
   color: var(--ink);
 }
 .modal[data-ai-theme], .notes[data-ai-theme],
-.connector-bar[data-ai-theme], .desktop-ribbon-assistant[data-ai-theme] { background: var(--panel); }
+.connector-bar[data-ai-theme] { background: var(--panel); }
 
 svg.icon .i-cad-front,
 svg.icon .i-cad-side,

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Signed scan deviation relative to the fitted surface, normalized by tolerance. */
 export const freeformAnalysisRamp = `
-vec3 analysisRamp(float deviation, bool passFail) {
+vec3 analysisRamp(float deviation, bool passFail, float outsideGray) {
   float ratio = abs(deviation);
   if (ratio <= 1.0) return vec3(0.0, 1.0, 0.0);
   if (passFail) return vec3(0.51, 0.0, 0.0);
-  if (ratio > 5.0) return vec3(0.25);
+  if (ratio > 5.0) return vec3(outsideGray);
   float fade = 1.0 - (ratio - 1.0) / 4.0;
   return deviation > 0.0 ? vec3(1.0, fade, 0.0) : vec3(0.0, fade, 1.0);
 }`

@@ -1,0 +1,17 @@
+.qsf-body-review {
+  width: min(31rem, 90vw);
+  max-height: 85vh;
+  overflow: auto;
+  padding: 16px 18px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+}
+.qsf-body-review::backdrop { background: rgb(0 0 0 / 45%); }
+.qsf-body-review h2 { font-size: 1rem; margin: 0; }
+.qsf-body-review footer, .qsf-body-file { display: flex; align-items: center; gap: 8px; }
+.qsf-body-review footer { justify-content: flex-end; margin-top: 16px; flex-wrap: wrap; }
+.qsf-body-file { justify-content: space-between; padding-block: 4px; }
+.qsf-body-file span { overflow-wrap: anywhere; }
+.qsf-body-file button { flex-shrink: 0; }
