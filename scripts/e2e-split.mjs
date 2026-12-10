@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { importStep, writeBinarySTL } from 'meshstep'
 import { cubeStep } from '../tests/stepFixtures.ts'
-import { check, fail, finish, launchApp, loadScan, setViewTheme, shotPath, sleep, viewThemeIds } from './e2e-lib.mjs'
+import { panelClick, check, fail, finish, launchApp, loadScan, setViewTheme, withSettings, shotPath, sleep, viewThemeIds } from './e2e-lib.mjs'
 
 const SIZE = 20
 
@@ -70,18 +70,26 @@ async function halfStats(selector) {
     },
     { strip: LEGEND_STRIP, band: VIEWBAR_BAND },
   )
-  const shot = await page.screenshot({ clip, encoding: 'base64' })
-  return page.evaluate(async (b64) => {
+  const style = await page.addStyleTag({content: 'body * { visibility:hidden!important } .viewport canvas,.compareview canvas { visibility:visible!important }'})
+  let shot
+  try { shot = await page.screenshot({ clip, encoding: 'base64' }) }
+  finally { await style.evaluate(el => el.remove()) }
+  const full = await page.$eval(selector, el => ({width: el.clientWidth, height: el.clientHeight}))
+  return page.evaluate(async ({ b64, full }) => {
     const img = new Image()
     img.src = 'data:image/png;base64,' + b64
     await img.decode()
     const c = document.createElement('canvas')
     c.width = img.width
     c.height = img.height
-    const ctx = c.getContext('2d')
+    const ctx = c.getContext('2d', {willReadFrequently: true})
     ctx.drawImage(img, 0, 0)
     const { data, width, height } = ctx.getImageData(0, 0, c.width, c.height)
-    // The stage is 0xdedcd6; a part pixel is anything far enough off it.
+    // The sampled rectangle trims the right and bottom edges. Map the theme's
+    // background texture to the full framebuffer before taking the same crop.
+    const background = window.__scanruler.scene().viewport.scene.background.image
+    ctx.drawImage(background, 0, 0, full.width, full.height)
+    const empty = ctx.getImageData(0, 0, width, height).data
     let part = 0
     let sat = 0
     let warm = 0
@@ -90,7 +98,7 @@ async function halfStats(selector) {
     const sum = [0, 0, 0]
     for (let i = 0; i < data.length; i += 4) {
       const [r, g, b] = [data[i], data[i + 1], data[i + 2]]
-      if (Math.abs(r - 0xde) + Math.abs(g - 0xdc) + Math.abs(b - 0xd6) < 26) continue
+      if (Math.abs(r - empty[i]) + Math.abs(g - empty[i + 1]) + Math.abs(b - empty[i + 2]) < 20) continue
       const px = (i / 4) % width
       const py = Math.floor(i / 4 / width)
       part++
@@ -114,7 +122,7 @@ async function halfStats(selector) {
       // other's.
       mean: sum.map((c) => Math.round(c / Math.max(1, part))),
     }
-  }, shot)
+  }, { b64: shot, full })
 }
 
 const moved = (a, b) => Math.hypot(a.cx - b.cx, a.cy - b.cy) + Math.abs(a.share - b.share)
@@ -190,7 +198,7 @@ await page.waitForFunction(() => !document.querySelector('[data-test=compare-hal
 await sleep(400)
 
 // ---- align and measure -----------------------------------------------------
-await page.click('[data-test=align-auto]')
+await panelClick(page, '[data-test=align-auto]')
 await page.waitForSelector('[data-test=deviation-legend]', { timeout: 300_000 })
 await page.waitForFunction(() => !document.querySelector('[data-test=fitting-chip]'), {
   timeout: 300_000,
@@ -306,15 +314,28 @@ await page.waitForSelector('[data-test=deviation-legend]')
 await sleep(400)
 
 // ---- a gesture in either half moves both -----------------------------------
+await withSettings(page, () => page.select('#navscheme', 'cnckitchen'))
+// Start with margin on both sides so the zoom assertion measures the whole cube.
+const middle = await page.$eval('.compareview canvas', (el) => {
+  const r = el.getBoundingClientRect()
+  return [r.x + r.width / 2, r.y + r.height / 2]
+})
+await page.mouse.move(...middle)
+for (let i = 0; i < 4; i++) {
+  await page.mouse.wheel({ deltaY: -120 })
+  await sleep(100)
+}
+await sleep(400)
+const beforeOrbit = await bothHalves('before linked navigation')
 async function orbit(selector, dx, dy) {
   const r = await page.$eval(selector, (el) => {
     const b = el.getBoundingClientRect()
     return { x: b.x, y: b.y, w: b.width, h: b.height }
   })
-  await page.mouse.move(r.x + r.w * 0.5, r.y + r.h * 0.5)
+  await page.mouse.move(r.x + r.w * 0.68, r.y + r.h * 0.5)
   await page.mouse.down()
   for (let i = 1; i <= 8; i++) {
-    await page.mouse.move(r.x + r.w * 0.5 + (dx * i) / 8, r.y + r.h * 0.5 + (dy * i) / 8)
+    await page.mouse.move(r.x + r.w * 0.68 + (dx * i) / 8, r.y + r.h * 0.5 + (dy * i) / 8)
     await sleep(30)
   }
   await page.mouse.up()
@@ -323,7 +344,7 @@ async function orbit(selector, dx, dy) {
 
 await orbit('.compareview canvas', 150, 70)
 const fromRight = await bothHalves('after turning the reference')
-check(moved(fromRight.left, opened.left) > 0.004, 'turning the reference half turns the scan')
+check(moved(fromRight.left, beforeOrbit.left) > 0.004, 'turning the reference half turns the scan')
 await page.screenshot({ path: shotPath('split-turned-from-reference.png') })
 
 await orbit('.viewport canvas', -170, -60)
@@ -337,7 +358,7 @@ const at = await page.$eval('.viewport canvas', (el) => {
 })
 await page.mouse.move(at.x, at.y)
 for (let i = 0; i < 4; i++) {
-  await page.mouse.wheel({ deltaY: -120 })
+  await page.mouse.wheel({ deltaY: 120 })
   await sleep(80)
 }
 await sleep(500)

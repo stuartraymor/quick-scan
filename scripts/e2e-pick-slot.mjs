@@ -8,7 +8,9 @@
 // Prereqs: dev server running (npm run dev), Chrome installed.
 //   node scripts/e2e-pick-slot.mjs
 import {
+  panelClick,
   ballCandidates,
+  barEndPoints,
   canvasRect,
   check,
   click,
@@ -32,7 +34,7 @@ const rect = await canvasRect(page)
 const ball = await fitBall(page, rect, false, 1)
 if (!ball) fail('sphere not fitted')
 
-await click(page, '[data-test="fit-line"]')
+await panelClick(page, '[data-test="fit-line"]')
 await selectByLabel(page, '[data-test="draft-method"]', 'Through two points')
 // A construction of points alone asks for its points itself: the first slot
 // is picking from the start, and filling it hands the pick to the next.
@@ -46,7 +48,7 @@ const hint = await page.$eval('.hintchip', (e) => e.textContent).catch(() => '')
 console.log('stage hint:', hint)
 
 // A click on the other ball, well away from the sphere already fitted.
-for (const [x, y] of ballCandidates(rect, { farEnd: true })) {
+for (const [x, y] of [...await barEndPoints(page, true), ...ballCandidates(rect, { farEnd: true })]) {
   await page.mouse.click(x, y)
   await sleep(300)
   if ((await rowTexts(page)).some((t) => t.startsWith('Point'))) break
@@ -54,14 +56,14 @@ for (const [x, y] of ballCandidates(rect, { farEnd: true })) {
 await page.screenshot({ path: shotPath('e2e-pick-slot-after-click.png') })
 const rows = await rowTexts(page)
 console.log('rows:', JSON.stringify(rows))
-check(rows.some((t) => t.startsWith('Point 1')), 'a picked Point element appeared')
+check(rows.some((t) => t.startsWith('Point(1)')), 'a picked Point element appeared')
 const chosen = await page.$eval('[data-test="draft-ref-1"]', (e) => e.options[e.selectedIndex].text)
-check(chosen === 'Point 1', `slot filled with the picked point: "${chosen}"`)
+check(chosen === 'Point(1)', `slot filled with the picked point: "${chosen}"`)
 const status = await page.$eval('[data-test="draft-status"]', (e) => e.className)
 check(status.includes('ready'), `line preview ready: ${status}`)
 await page.screenshot({ path: shotPath("e2e-pick-slot.png") })
 await click(page, '[data-test="create-element"]')
 await sleep(200)
 const after = await rowTexts(page)
-check(after.some((t) => t.startsWith('Line 1')), 'the line was created')
+check(after.some((t) => t.startsWith('Ref. Line(1)')), 'the line was created')
 await finish(browser, consoleErrors)

@@ -59,7 +59,7 @@ try {
     () => /[1-9][\d,]* triangles/.test(document.querySelector('.file-info')?.textContent ?? ''),
     { timeout: 120_000 },
   )
-  await page.waitForFunction(() => document.querySelector('[data-test="workspace-deviation"]')?.getAttribute('aria-selected') === 'true', { timeout: 10_000 })
+  await page.waitForFunction(() => document.querySelector('[data-test="tool-inspector"]')?.getAttribute('aria-label') === 'Compare' && document.querySelector('[data-test="align-auto"]') !== null, { timeout: 10_000 })
   check(true, 'workspace=deviation lands in the deviation workspace with the file open')
 
   await page.goto(`${APP_URL}?workspace=nowhere`, { waitUntil: 'networkidle0' })

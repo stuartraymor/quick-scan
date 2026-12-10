@@ -11,6 +11,7 @@
 //   node scripts/e2e-crease.mjs
 // Env: CHROME, APP_URL, LOWPOLY (a CAD-ish STL), SCAN (a real scan), SHOT_DIR.
 import {
+  panelClick,
   canvasRect,
   check,
   click,
@@ -27,10 +28,15 @@ const LOWPOLY = process.env.LOWPOLY ?? repoFile('e2e-out/lowpoly.stl')
 const SCAN = process.env.SCAN ?? repoFile('fridgeBracket.ply')
 
 const { browser, page, consoleErrors } = await launchApp()
+async function openDisplaySettings() {
+  await click(page, '[data-test=ribbon-tab-settings]')
+  await click(page, '[data-test=ribbon-options]')
+  await click(page, '[data-test=settings-page-display]')
+}
 const status = () =>
   page.$eval('footer.strip', (el) => el.textContent.replace(/\s+/g, ' ').trim())
 const setCrease = async (mode) => {
-  await click(page, '[data-test="open-settings"]')
+  await openDisplaySettings()
   await page.waitForSelector('[data-test="crease-mode"]')
   await page.select('[data-test="crease-mode"]', mode)
   await page.keyboard.press('Escape')
@@ -39,7 +45,7 @@ const setCrease = async (mode) => {
 }
 /** Move the Sharp from slider, as a drag would, and let the split land. */
 const setAngle = async (deg) => {
-  await click(page, '[data-test="open-settings"]')
+  await openDisplaySettings()
   await page.waitForSelector('[data-test="crease-angle"]')
   await page.$eval(
     '[data-test="crease-angle"]',
@@ -65,7 +71,7 @@ const infoAuto = await fileInfo()
 console.log('status after load:', await status())
 await page.screenshot({ path: shotPath('crease-auto.png') })
 // Always sharp is where a browser that was never told otherwise starts.
-await click(page, '[data-test="open-settings"]')
+await openDisplaySettings()
 await page.waitForSelector('[data-test="crease-mode"]')
 const startMode = await page.$eval('[data-test="crease-mode"]', (el) => el.value)
 await page.keyboard.press('Escape')
@@ -100,7 +106,7 @@ check(back === onStatus, 'back at 30° the split is what it was')
 
 // Mark by hand on the split mesh: the brush lands on the scan's own
 // vertices, so the count is bounded by them, and the marked triangles tint.
-await startFit(page, 'cylinder')
+await panelClick(page, '[data-test=fit-cylinder]')
 await page.waitForSelector('[data-test="draft-select-mode"]')
 await page.select('[data-test="draft-select-mode"]', 'paint')
 await page.waitForSelector('[data-test="mark-gestures"]')

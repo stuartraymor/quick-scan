@@ -136,6 +136,7 @@ const sketchId = await re(() => window.__re.store.getState().commitSketch())
 await re((id) => {
   const s = () => window.__re.store.getState()
   s().startExtrude(id)
+  s().setExtrude({ extent: { kind: 'distance', from: 0, to: 10 } })
   if (s().extrudeDraft.regions.length === 0) s().pickAllDraftRegions()
   s().commitExtrude()
 }, sketchId)
