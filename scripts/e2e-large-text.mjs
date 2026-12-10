@@ -8,7 +8,8 @@
 // Prereqs: a server running (npm run dev, or vite preview), Chrome.
 //   node scripts/e2e-large-text.mjs [formats, default obj,stl,ply,3mf] [size in MiB, default 560]
 // Env: APP_URL, CHROME.
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { createWriteStream, mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -109,12 +110,17 @@ async function write3mf(path) {
   if (failed) throw failed
 }
 
+const runFile = promisify(execFile)
+
 /** The memory of Chrome and everything it started, as Windows counts it, bytes. */
-function chromeMemory(root) {
+async function chromeMemory(root) {
   if (process.platform !== 'win32') return null
   const script = `$all = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize,PrivatePageCount; $ids = @{ ${root} = 1 }; do { $n = $ids.Count; foreach ($p in $all) { if ($ids.ContainsKey([int]$p.ParentProcessId)) { $ids[[int]$p.ProcessId] = 1 } } } while ($ids.Count -ne $n); $w = 0; $v = 0; foreach ($p in $all) { if ($ids.ContainsKey([int]$p.ProcessId)) { $w += $p.WorkingSetSize; $v += $p.PrivatePageCount } }; "$w $v"`
   try {
-    const [working, priv] = execFileSync('powershell', ['-NoProfile', '-Command', script], { encoding: 'utf8', windowsHide: true }).trim().split(' ').map(Number)
+    const { stdout } = await runFile('powershell', ['-NoProfile', '-Command', script], {
+      encoding: 'utf8', windowsHide: true, timeout: 15_000,
+    })
+    const [working, priv] = stdout.trim().split(' ').map(Number)
     return { working, priv }
   } catch {
     return null
@@ -125,6 +131,7 @@ const gb = (b) => `${(b / 1024 ** 3).toFixed(2)} GB`
 const folder = mkdtempSync(join(tmpdir(), 'scanruler-large-'))
 const results = []
 let opened = null
+let poll = null
 try {
   for (const format of formats) {
     const path = join(folder, `large.${format}`)
@@ -151,13 +158,18 @@ try {
     const { browser, page } = opened
     const root = browser.process()?.pid
     await page.waitForSelector('[data-test=start-pane]')
-    const idle = chromeMemory(root)
+    const idle = await chromeMemory(root)
     const input = await page.$('input[type=file]')
     const t0 = Date.now()
     let peak = idle
-    const poll = setInterval(() => {
-      const m = chromeMemory(root)
-      if (m && (!peak || m.priv > peak.priv)) peak = m
+    // A synchronous WMI query can monopolize the event loop while Chrome
+    // reports the import complete. Keep one memory read in flight at a time.
+    let sampling = null
+    poll = setInterval(() => {
+      if (sampling) return
+      sampling = chromeMemory(root).then((m) => {
+        if (m && (!peak || m.priv > peak.priv)) peak = m
+      }).finally(() => { sampling = null })
     }, 1000)
     await input.uploadFile(path)
     const handle = await page.waitForFunction(
@@ -178,6 +190,7 @@ try {
     if (end.info) await page.waitForFunction(() => !document.querySelector('[data-test="save-project"]').disabled, { timeout: 600_000 })
     const settled = (Date.now() - t0) / 1000
     clearInterval(poll)
+    await sampling
     if (end.info) await page.screenshot({ path: shotPath(`large-${format}.png`) })
     console.log(`${format}: ready to work on after ${settled.toFixed(1)} s`)
     results.push({ format, bytes, seconds, peak, idle, end, triangles })
@@ -197,6 +210,7 @@ try {
 } catch (e) {
   fail(`threw: ${e instanceof Error ? e.stack : String(e)}`)
 } finally {
+  clearInterval(poll)
   rmSync(folder, { recursive: true, force: true })
   console.log(JSON.stringify(results, null, 1))
   if (opened) await opened.browser.close()

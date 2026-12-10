@@ -1391,7 +1391,7 @@
   "scripts/e2e-gdt.mjs": "f28b505bd6a424d0b5fc6b319da255c28c6e1e491995c5580191ee79216c9e05",
   "scripts/e2e-history.mjs": "29fa69e75ec6c6a5f5e70932843782cf1dbba63807325a1f61bc347cb6d7ea06",
   "scripts/e2e-import.mjs": "fc53586a9b1c6f75772e1acc92bc86bbcd97689b6f50e33a8064e4dff2be6157",
-  "scripts/e2e-large-text.mjs": "7f7f25fc7ba07905142aa30f978e34fe919052f06038411116e59bd30d031ca8",
+  "scripts/e2e-large-text.mjs": "f513320cda5a9df88aab855e2b1d1bd1b09f4c9c712239d5f7bc0ec1353e49df",
   "scripts/e2e-lib.mjs": "6d815bc97ea3b2442a72e8bdcb3a8d9b3d854c60dda70b2374b8bd0aa66a8433",
   "scripts/e2e-local-fit.mjs": "2fb8462b3c01ef8fa88dcb29b69c0fc493ffe324e5c267c2dbccddd1e3baedfd",
   "scripts/e2e-measure-snap.mjs": "e05408731558458b40e2d8df7610ad8caf68437c6069c07c01f53aac871e78c2",
