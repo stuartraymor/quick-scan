@@ -98,6 +98,7 @@ const second = await fitPlane([
   [0.8, 0.7],
   [0.3, 0.5],
   [0.7, 0.5],
+  [0.6, 22 / 30], // The lower perpendicular face on the original bracket scan.
 ])
 if (!second) {
   fail('no second plane could be fitted')

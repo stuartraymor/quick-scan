@@ -95,7 +95,7 @@ await page.waitForSelector('[data-test="mark-brush-diameter"]')
 // A brush a little smaller than the ball marks a cap in one stroke.
 await page.$eval('[data-test="mark-brush-diameter"]', (el) => {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-  setter.call(el, '10')
+  setter.call(el, '14')
   el.dispatchEvent(new Event('input', { bubbles: true }))
 })
 await sleep(150)

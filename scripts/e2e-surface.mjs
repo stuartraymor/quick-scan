@@ -159,7 +159,13 @@ for (let i = 0; i < 13; i++) {
 await sleep(300)
 const near = await findPart()
 if (!near) fail('the scan could not be found after zooming in')
-const nearClip = padded(near)
+// Zooming can leave the second ball off screen. Compare the same visible patch before and after each toggle.
+const nearPoint = (await barEndPoints(page, true))[0] ?? (await barEndPoints(page, false))[0]
+const nearClip = nearPoint ? {
+  x: Math.max(rect.x, Math.min(nearPoint[0] - 36, rect.x + rect.w - 72)),
+  y: Math.max(rect.y, Math.min(nearPoint[1] - 36, rect.y + rect.h - 72)),
+  width: 72, height: 72,
+} : padded(near)
 console.log(`zoomed part on canvas: ${Math.round(nearClip.width)}×${Math.round(nearClip.height)} px`)
 
 const zoomed = await shoot('4-zoomed', nearClip)

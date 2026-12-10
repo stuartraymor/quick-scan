@@ -26,6 +26,7 @@ import {
   OUT_DIR,
   repoFile,
   setViewTheme,
+  withSettings,
   shotPath,
   sleep,
 } from '../../../scripts/e2e-lib.mjs'
@@ -66,6 +67,7 @@ const setField = fieldSetter(page)
 // The grey scheme, so bare scan and a painted map are told apart by colour,
 // and the support card out of the corner of the stage it would be counted in.
 await setViewTheme(page, 'studio')
+await withSettings(page, async () => { await page.select('#navscheme', 'quicksurface') })
 await page.click('[data-test=support-card] .sc-x').catch(() => {})
 
 // ---- workspace first, then the scan -----------------------------------------
@@ -117,7 +119,7 @@ const partSpot = async () => {
     return { x: r.x, y: r.y, width: r.width - 190, height: (corner ? corner.top : r.bottom - 170) - r.y - 10 }
   })
   const shot = await canvasOnly(() => page.screenshot({ clip, encoding: 'base64' }))
-  const at = await page.evaluate(async (b64) => {
+  const at = await page.evaluate(async ([b64, clip]) => {
     const img = new Image()
     img.src = 'data:image/png;base64,' + b64
     await img.decode()
@@ -137,12 +139,24 @@ const partSpot = async () => {
       }
     }
     if (part.length < 50) return null
-    // Well in from the part's left end, on the middle of it there.
-    part.sort((a, b) => a[0] - b[0])
-    const x0 = part[Math.floor(part.length * 0.08)][0]
-    const column = part.filter((p) => Math.abs(p[0] - x0) <= 2).sort((a, b) => a[1] - b[1])
-    return { spot: column[Math.floor(column.length / 2)], centre: [c.width / 2, c.height / 2] }
-  }, shot)
+    // Pick a visible interior point. The controls return when the screenshot finishes.
+    const canvas = document.querySelector('.viewport canvas')
+    const picking = window.__scanruler.scene().marking.ctx
+    const mesh = picking.mesh()
+    const centre = [c.width / 2, c.height / 2]
+    const distance = ([x, y]) => Math.hypot(x - centre[0], y - centre[1])
+    const candidates = part.filter((_, i) => i % 17 === 0).sort((a, b) => distance(b) - distance(a))
+    for (const spot of candidates) {
+      const x = clip.x + spot[0], y = clip.y + spot[1]
+      if (document.elementFromPoint(x, y) !== canvas) continue
+      const inside = [[0, 0], [-5, 0], [5, 0], [0, -5], [0, 5]].every(([dx, dy]) => {
+        picking.setPickRay(x + dx, y + dy)
+        return picking.raycaster.intersectObject(mesh, false).length > 0
+      })
+      if (inside) return { spot, centre }
+    }
+    return null
+  }, [shot, clip])
   return at && { x: clip.x + at.spot[0], y: clip.y + at.spot[1], far: Math.hypot(at.spot[0] - at.centre[0], at.spot[1] - at.centre[1]) }
 }
 const redAround = async (p, r = 30) => {
@@ -164,15 +178,24 @@ const redAround = async (p, r = 30) => {
 }
 const turnAt = async (p) => {
   await page.mouse.move(p.x, p.y)
-  await page.mouse.down()
+  await page.mouse.down({ button: 'middle' })
   for (let i = 1; i <= 6; i++) {
     await page.mouse.move(p.x + 5 * i, p.y + 2 * i)
     await sleep(25)
   }
   await sleep(150)
   // The pivot stays put on screen while the part turns about it.
-  const red = await redAround(p)
-  await page.mouse.up()
+  const atCursor = await page.evaluate(({ x, y }) => {
+    const scene = window.__scanruler.scene()
+    const marker = scene.viewport.nav.pivotMarker
+    const rect = document.querySelector('.viewport canvas').getBoundingClientRect()
+    const projected = marker.position.clone().project(scene.viewLink().camera)
+    const px = rect.x + (projected.x + 1) * rect.width / 2
+    const py = rect.y + (1 - projected.y) * rect.height / 2
+    return marker.visible && Math.hypot(px - x, py - y) < 3
+  }, p)
+  const red = atCursor ? await redAround(p) : 0
+  await page.mouse.up({ button: 'middle' })
   await sleep(200)
   return red
 }
@@ -202,7 +225,7 @@ const paintedSpot = async () => {
     return { x: r.x, y: r.y, width: r.width - 190, height: r.height }
   })
   const shot = await canvasOnly(() => page.screenshot({ clip, encoding: 'base64' }))
-  const at = await page.evaluate(async (b64) => {
+  const at = await page.evaluate(async ([b64, clip]) => {
     const img = new Image()
     img.src = 'data:image/png;base64,' + b64
     await img.decode()
@@ -223,8 +246,17 @@ const paintedSpot = async () => {
     }
     if (!spots.length) return null
     spots.sort((a, b) => a[0] + a[1] * 1e4 - (b[0] + b[1] * 1e4))
-    return spots[Math.floor(spots.length / 2)]
-  }, shot)
+    const canvas = document.querySelector('.viewport canvas')
+    const picking = window.__scanruler.scene().marking.ctx
+    for (let i = 0; i < spots.length; i++) {
+      const spot = spots[(Math.floor(spots.length / 2) + i) % spots.length]
+      const x = clip.x + spot[0], y = clip.y + spot[1]
+      if (document.elementFromPoint(x, y) !== canvas) continue
+      picking.setPickRay(x, y)
+      if (picking.raycaster.intersectObject(picking.mesh(), false).length) return spot
+    }
+    return null
+  }, [shot, clip])
   return at && { x: clip.x + at[0], y: clip.y + at[1] }
 }
 
