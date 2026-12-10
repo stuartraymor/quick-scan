@@ -1376,7 +1376,7 @@
   "scripts/e2e-crease-fixture.mjs": "9822b193d137d9ada21fd505660b689a2f7e8846eac7f201e8c49d32015d337b",
   "scripts/e2e-crease.mjs": "8a76fa5e2a7a4fd0168a8b3b6c262b2e9ed921fe63317f22b28c1672e837443d",
   "scripts/e2e-datum-parity.mjs": "d0de648e497d40287a8be5c261a9d00f3e94cb87412eb19c30bd0361c0ac9939",
-  "scripts/e2e-deviation.mjs": "be21602410742e1609fe6b6fd171168d649a4fa287e9a01ced69bf27f1681ccf",
+  "scripts/e2e-deviation.mjs": "120077201187f47b2da2d48b14227339ef5a0e89a3eb622917e250befc25efbc",
   "scripts/e2e-dialog-keys-sheet-wheel.mjs": "d82bf51bb012893924c21d32d2b0d1f2b89f14cd0c535b69449a84205c3ac009",
   "scripts/e2e-edit.mjs": "704d30d97c8a4bf7c314402fdac5c8ebb45737f4fc2629788c2f104bf7dae0cf",
   "scripts/e2e-element-deviation.mjs": "2790fa4b0f10dc555a412891380439397e7fc45e6170372555f84be2e66334e3",

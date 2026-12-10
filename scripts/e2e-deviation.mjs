@@ -118,17 +118,21 @@ const statsText = () => page.$eval('[data-test=deviation-stats]', (el) => el.tex
 /** Flip the switch and wait for the map measured under the new setting: the
  *  measure key stands in for the map's sections while it runs. */
 async function flipFacing(on) {
-  await page.click('[data-test=toggle-map-facing]')
-  await page.waitForSelector('[data-test=measure-deviation]', { timeout: 10_000 })
-  await page.waitForFunction(
-    (on) => {
-      const toggle = document.querySelector('[data-test=toggle-map-facing]')
-      return toggle && toggle.checked === on && !document.querySelector('[data-test=measure-deviation]')
-    },
-    { timeout: 120_000 },
-    on,
-  )
-  await sleep(300)
+  const previous = await page.evaluateHandle(async () => {
+    const { useDeviation } = await import('/src/state/deviationStore.ts')
+    return useDeviation.getState().stats
+  })
+  try {
+    await page.click('[data-test=toggle-map-facing]')
+    await page.waitForFunction(async (before, on) => {
+      const { useDeviation } = await import('/src/state/deviationStore.ts')
+      const { stats, mapStatus } = useDeviation.getState()
+      return document.querySelector('[data-test=toggle-map-facing]')?.checked === on &&
+        mapStatus === 'ready' && stats != null && stats !== before
+    }, { timeout: 120_000 }, previous, on)
+  } finally {
+    await previous.dispose()
+  }
   return statsText()
 }
 const facedStats = await statsText()
