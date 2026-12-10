@@ -150,7 +150,7 @@ const framed = await partShare('.viewport')
 const viewport = await rectOf('.viewport canvas')
 // Zoom right out, so the models are a speck in the middle of the stage.
 await page.mouse.move(...at(viewport, 0.5, 0.5))
-for (let i = 0; i < 12; i++) await page.mouse.wheel({ deltaY: 240 })
+for (let i = 0; i < 12; i++) await page.mouse.wheel({ deltaY: -240 })
 await sleep(500)
 const lost = await partShare('.viewport')
 check(
@@ -232,13 +232,18 @@ check(
   'and starts with nothing selected — the whole scan is fitted',
 )
 
+const windowTool = await page.waitForSelector('[data-test=pick-window]', { visible: true })
+check(await windowTool.evaluate(el => {
+  const r = el.getBoundingClientRect()
+  return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+}), 'the scan selection tools can be clicked without an inspector over them')
 const scanHalf = await rectOf('[data-test=split-picker] .splithalf:first-child .splitview')
 const refHalf = await rectOf('[data-test=split-picker] .splithalf:last-child .splitview')
 
 // Fit to view works in the halves too, where a part is turned by hand the most.
 const halfFramed = await partShare('[data-test=split-picker] .splithalf:first-child .splitview')
 await page.mouse.move(...at(scanHalf, 0.5, 0.5))
-for (let i = 0; i < 10; i++) await page.mouse.wheel({ deltaY: 240 })
+for (let i = 0; i < 10; i++) await page.mouse.wheel({ deltaY: -240 })
 await sleep(400)
 const halfLost = await partShare('[data-test=split-picker] .splithalf:first-child .splitview')
 await page.click('[data-test=split-picker] .splithalf:first-child [data-test=fit-view]')

@@ -18,7 +18,7 @@ function inspectorBottom(parent: HTMLElement): number {
 }
 
 /** Modeless controls: docking changes CSS, never the editor or viewport tree. */
-export function ToolInspector({ context, children, scanFooter, onScanStep }: { scanFooter?: ReactNode; onScanStep?: (step: number | null) => void; context?: PluginRuntime['toolContext']; children: ReactNode }) {
+export function ToolInspector({ context, children, scanFooter, onScanStep, suspended = false }: { suspended?: boolean; scanFooter?: ReactNode; onScanStep?: (step: number | null) => void; context?: PluginRuntime['toolContext']; children: ReactNode }) {
   const modelRolled = useDocumentOrder(s => s.rollbackAt !== null)
   const open = useShell(s => s.inspectorOpen)
   const mode = useShell(s => s.inspectorMode)
@@ -75,8 +75,8 @@ export function ToolInspector({ context, children, scanFooter, onScanStep }: { s
   }, [open, mode])
 
   return <>
-    {!open && <button className="inspector-reopen" data-test="show-tool-inspector" onClick={() => useShell.getState().setInspectorOpen(true)} title={`Show ${title}`}><Icon name="settings" size={16}/><span>{title}</span></button>}
-    <section ref={node} className="tool-inspector" hidden={!open} data-scan-panel={scanPanel ? step ?? 'edit' : undefined} data-mode={mode} data-command={docked ? 'extract' : active ? 'active' : 'dashboard'} data-test="tool-inspector" aria-label={title}
+    {!open && !suspended && <button className="inspector-reopen" data-test="show-tool-inspector" onClick={() => useShell.getState().setInspectorOpen(true)} title={`Show ${title}`}><Icon name="settings" size={16}/><span>{title}</span></button>}
+    <section ref={node} className="tool-inspector" hidden={!open || suspended} data-scan-panel={scanPanel ? step ?? 'edit' : undefined} data-mode={mode} data-command={docked ? 'extract' : active ? 'active' : 'dashboard'} data-test="tool-inspector" aria-label={title}
       style={mode === 'floating' && position ? { left: position.x, top: position.y } : undefined}>
       <div className="inspector-titlebar" data-test="inspector-drag-handle"
         onPointerDown={event => {

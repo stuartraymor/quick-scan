@@ -1,3 +1,7 @@
+## Quick Scan 1.4.39
+
+Analyze → Compare gives both viewports and the selection toolbar the full working area while picking matching points. The Compare controls return when picking ends.
+
 ## Quick Scan 1.4.38
 
 New Freeform measures manual quad color bands on a regular grid across each smooth patch.

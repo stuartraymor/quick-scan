@@ -15,6 +15,7 @@
 // Env: CHROME (chrome.exe path), APP_URL, STL (scan path), SHOT_DIR.
 import {
   canvasRect,
+  barEndPoints,
   check,
   click,
   fail,
@@ -39,9 +40,7 @@ await sleep(200)
 const rect = await canvasRect(page)
 const canvasClip = { x: rect.x, y: rect.y, width: rect.w, height: rect.h }
 
-/** Where the part is on the canvas: the bounding box and centre of the pixels
- *  that carry a saturated colour — the scan is scanner blue on a neutral
- *  stage. Null when nothing coloured is on screen. */
+/** Bound the visible scan against the active viewport background. */
 async function findPart() {
   const b64 = await page.screenshot({ clip: canvasClip, encoding: 'base64' })
   const box = await page.evaluate(async (b64) => {
@@ -51,18 +50,18 @@ async function findPart() {
     const ctx = c.getContext('2d')
     ctx.drawImage(img, 0, 0)
     const { data } = ctx.getImageData(0, 0, img.width, img.height)
+    ctx.drawImage(window.__scanruler.scene().viewport.scene.background.image, 0, 0, img.width, img.height)
+    const empty = ctx.getImageData(0, 0, img.width, img.height).data
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, n = 0
     // The axis gizmo is painted into the lower-right corner of the same canvas,
     // and its Z axis is blue; that corner is left out.
     const gizmo = Math.round(img.width * 0.2)
     for (let y = 0; y < img.height; y++) {
       for (let x = 0; x < img.width; x++) {
-        if (x > img.width - gizmo && y > img.height - gizmo) continue
+        if (x > img.width - gizmo && (y < gizmo || y > img.height - gizmo)) continue
         const i = (y * img.width + x) * 4
-        const max = Math.max(data[i], data[i + 1], data[i + 2])
-        const min = Math.min(data[i], data[i + 1], data[i + 2])
-        // Blue, and clearly so.
-        if (max - min > 45 && data[i + 2] > data[i]) {
+        const contrast = Math.abs(data[i] - empty[i]) + Math.abs(data[i + 1] - empty[i + 1]) + Math.abs(data[i + 2] - empty[i + 2])
+        if (contrast > 35) {
           if (x < minX) minX = x
           if (x > maxX) maxX = x
           if (y < minY) minY = y
@@ -117,7 +116,21 @@ const ballR = (along ? part.width : part.height) / 2
 const ball = along
   ? { cx: part.cx, cy: part.y + ballR }
   : { cx: part.x + ballR, cy: part.cy }
-const clip = padded({ x: ball.cx - ballR, y: ball.cy - ballR, width: 2 * ballR, height: 2 * ballR })
+const [ballCenter] = await barEndPoints(page, true)
+const radius = await page.evaluate(() => {
+  const sc = window.__scanruler.scene()
+  const geometry = sc.marking.ctx.mesh().geometry
+  geometry.computeBoundingBox()
+  const box = geometry.boundingBox
+  const size = box.max.clone().sub(box.min)
+  return Math.min(size.x, size.y, size.z) * sc.viewLink().camera.projectionMatrix.elements[5] * document.querySelector('.viewport canvas').clientHeight / 4
+})
+const clip = ballCenter ? {
+  x: ballCenter[0] - radius * 0.7,
+  y: ballCenter[1] - radius * 0.7,
+  width: 1.4 * radius,
+  height: 1.4 * radius,
+} : padded(ball)
 console.log(`ball on canvas: ${Math.round(clip.width)}×${Math.round(clip.height)} px`)
 
 const plain = await shoot('1-plain', clip)
@@ -138,9 +151,9 @@ check(dOff < 1, 'the part is back to solid when TRANSPARENT goes off')
 // ---- mesh ---------------------------------------------------------------------
 // From the framed distance the ballbar's triangles are a pixel or two across
 // and the edges are meant to stay faded out, so zoom in on the part first.
-await page.mouse.move(ball.cx, ball.cy)
-for (let i = 0; i < 28; i++) {
-  await page.mouse.wheel({ deltaY: -120 })
+await page.mouse.move(...(ballCenter ?? [ball.cx, ball.cy]))
+for (let i = 0; i < 13; i++) {
+  await page.mouse.wheel({ deltaY: 120 })
   await sleep(40)
 }
 await sleep(300)

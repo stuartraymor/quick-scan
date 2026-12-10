@@ -1,4 +1,6 @@
-# Quick Scan 1.4.38
+# Quick Scan 1.4.39
+
+During point-pair alignment in Analyze → Compare, the selection toolbar and both viewports remain unobstructed. Escape returns from a selection gesture to point picking. Closing or completing the picker restores the Compare controls.
 
 This Windows release brings the recent freeform editing, comparison and CAD inspection changes together.
 
@@ -9,6 +11,6 @@ This Windows release brings the recent freeform editing, comparison and CAD insp
 
 ## Windows update
 
-In a previous Quick Scan installation, choose **Help → Check for update**, **Update to v1.4.38**, then **Restart to update**. The app verifies the downloaded installer against the release checksum. For a manual installation, use **Quick-Scan-Setup-1.4.38.exe**. The Windows x64 installer is unsigned.
+In a previous Quick Scan installation, choose **Help → Check for update**, **Update to v1.4.39**, then **Restart to update**. The app verifies the downloaded installer against the release checksum. For a manual installation, use **Quick-Scan-Setup-1.4.39.exe**. The Windows x64 installer is unsigned.
 
 The source archive corresponds to the tagged release. **SHA256SUMS.txt** contains the installer and source archive checksums.

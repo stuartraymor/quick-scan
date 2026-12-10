@@ -2147,7 +2147,7 @@ export default function App() {
             properties: scanProperties,
           }}
         />
-        <ToolInspector context={active?.toolContext} onScanStep={handlePrepareStep} scanFooter={<PrepareScanWizard onStep={handlePrepareStep} commitBlocked={active?.panelCommitBlocked} />}>
+        <ToolInspector suspended={picking} context={active?.toolContext} onScanStep={handlePrepareStep} scanFooter={<PrepareScanWizard onStep={handlePrepareStep} commitBlocked={active?.panelCommitBlocked} />}>
         {onDeviation ? (
           <DeviationPanel
             onOpenScan={(f) => void openFile(f)}

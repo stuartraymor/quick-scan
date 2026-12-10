@@ -8,7 +8,7 @@
 // Prereqs: dev server running (npm run dev), Chrome installed.
 //   node scripts/e2e-local-fit.mjs
 // Env: CHROME (chrome.exe path), APP_URL, SCAN, NOMINAL, SHOT_DIR.
-import {
+import { panelClick, withSettings,
   check,
   drag as libDrag,
   finish,
@@ -41,6 +41,7 @@ const fitResult = () =>
 // ---- both models, global fit, map -----------------------------------------
 await page.click('[data-test=workspace-deviation]')
 await page.waitForSelector('[data-test=start-pane]')
+await withSettings(page, () => page.select('#navscheme', 'cnckitchen'))
 await loadScan(page, SCAN, {
   inputSelector: '[data-test=start-scan] input[type=file]',
   timeout: 300_000,
@@ -53,7 +54,7 @@ await page.waitForFunction(
 )
 await sleep(600)
 
-await page.click('[data-test=align-auto]')
+await panelClick(page, '[data-test=align-auto]')
 await page.waitForSelector('[data-test=deviation-legend]', { timeout: 300_000 })
 await page.waitForFunction(() => !document.querySelector('[data-test=fitting-chip]'), {
   timeout: 300_000,
@@ -85,11 +86,7 @@ const liveGesture = () =>
  *  screenshot of the gizmo corner: whether an orbit happened is a question
  *  about the rendered scene, not about any state the app exposes. */
 async function gizmoFingerprint() {
-  const clip = await page.$eval('.viewslot canvas', (el) => {
-    const r = el.getBoundingClientRect()
-    return { x: r.x + r.width - 150, y: r.y + r.height - 150, width: 140, height: 140 }
-  })
-  return page.screenshot({ clip, encoding: 'base64' })
+  return page.evaluate(() => window.__scanruler.scene().viewLink().camera.quaternion.toArray().map(v => v.toFixed(8)).join(','))
 }
 
 await page.click('[data-test=local-start]')

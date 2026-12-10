@@ -43,6 +43,10 @@ await re(() => {
   s.startSketch({ kind: 'world', axis: 'z', offset: c[2] }, frame)
 })
 await page.waitForSelector('[data-test=sketch-fit-all]:not([disabled])', { timeout: 120_000 })
+await page.$eval('[data-test=sketch-fit-all]', (el) => {
+  const details = el.closest('details')
+  if (details && !details.open) details.querySelector('summary').click()
+})
 await click(page, '[data-test=sketch-fit-all]')
 await page.waitForFunction(() => (window.__re.store.getState().sketchDraft?.sketch.entities.length ?? 0) > 0, { timeout: 120_000 })
 const pieces = await re(() => window.__re.store.getState().sketchDraft.sketch.entities.length)
