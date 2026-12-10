@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { readFileSync } from 'node:fs'
+import { readFileSync, unlinkSync, rmdirSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { buildMeshGraph } from '../../../src/core/geometry/buildGraph'
 import { NominalSurface } from '../../../src/core/deviation/surface'
@@ -70,6 +71,24 @@ describe('compactMesh', () => {
 })
 
 describe('reducing a scan', () => {
+  it('refines a dense ball pair until both sides meet the requested 0.05 mm', async () => {
+    const fixtures = new URL('../../../scripts/e2e-fixtures.mjs', import.meta.url)
+    const { ballPairScan } = await import(fixtures.href)
+    const file = ballPairScan({ rings: 90, segments: 180 })
+    try {
+      const bytes = readFileSync(file)
+      const graph = buildMeshGraph(parseSTL(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)))
+      const { report } = reduce(graph, { tolerance: 0.05, maxTriangles: 50_000 })
+      expect(report.triangles).toBeLessThan(50_000)
+      expect(report.held).toBe(true)
+      expect(report.p999).toBeLessThanOrEqual(0.05)
+      expect(report.backP999).toBeLessThanOrEqual(0.05)
+    } finally {
+      unlinkSync(file)
+      rmdirSync(dirname(file))
+    }
+  })
+
   it('holds the tolerance on 99.9 % of the scan, both ways, with far fewer triangles', () => {
     const graph = ball()
     const { report, positions, indices, deviation } = reduce(graph, { tolerance: 0.05 })

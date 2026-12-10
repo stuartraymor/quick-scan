@@ -14,7 +14,7 @@
 //   node plugins/mesh-tools/scripts/e2e-mesh.mjs
 // Env: CHROME (chrome.exe path), APP_URL, SCAN, SHOT_DIR.
 import { existsSync, readFileSync, readdirSync, rmSync, mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import {
   check,
   colouredFraction,
@@ -116,7 +116,7 @@ const partSpot = async () => {
     const corner = document.querySelector('.stagecorner')?.getBoundingClientRect()
     return { x: r.x, y: r.y, width: r.width - 190, height: (corner ? corner.top : r.bottom - 170) - r.y - 10 }
   })
-  const shot = await page.screenshot({ clip, encoding: 'base64' })
+  const shot = await canvasOnly(() => page.screenshot({ clip, encoding: 'base64' }))
   const at = await page.evaluate(async (b64) => {
     const img = new Image()
     img.src = 'data:image/png;base64,' + b64
@@ -191,12 +191,17 @@ if (onReduced) {
 // Where on the stage the map is painted: a saturated pixel near the middle of
 // all of them, found in a screenshot — the part may fill the stage or sit
 // small in a corner of it, depending on its shape.
+async function canvasOnly(read) {
+  const style = await page.addStyleTag({ content: 'body * { visibility:hidden!important } .viewport canvas { visibility:visible!important }' })
+  try { return await read() }
+  finally { await style.evaluate((el) => el.remove()) }
+}
 const paintedSpot = async () => {
   const clip = await page.$eval('.viewslot canvas', (el) => {
     const r = el.getBoundingClientRect()
     return { x: r.x, y: r.y, width: r.width - 190, height: r.height }
   })
-  const shot = await page.screenshot({ clip, encoding: 'base64' })
+  const shot = await canvasOnly(() => page.screenshot({ clip, encoding: 'base64' }))
   const at = await page.evaluate(async (b64) => {
     const img = new Image()
     img.src = 'data:image/png;base64,' + b64
@@ -226,7 +231,7 @@ const paintedSpot = async () => {
 await page.click('[data-test=mesh-view-deviation]')
 await page.waitForSelector('[data-test=reduce-legend]')
 await sleep(500)
-const coloured = await colouredFraction(page)
+const coloured = await canvasOnly(() => colouredFraction(page))
 const legend = await text('[data-test=reduce-legend]')
 check(/mesh inside the scan/.test(legend) && /mesh outside the scan/.test(legend), 'the legend says which way each end points')
 await page.screenshot({ path: shotPath('mesh-deviation.png') })
@@ -263,7 +268,7 @@ if (spot) {
 await page.click('[data-test=mesh-view-scan]')
 await sleep(400)
 check(!(await page.$('[data-test=reduce-legend]')), 'the scale goes with the map')
-const bare = await colouredFraction(page)
+const bare = await canvasOnly(() => colouredFraction(page))
 console.log(`coloured stage: ${(coloured * 100).toFixed(1)} % with the map, ${(bare * 100).toFixed(1)} % bare`)
 // Relative, because a ball bar framed whole is a small part of the stage.
 check(coloured > 0.002 && coloured > 4 * bare, 'the deviation from the reduced mesh is painted on the scan')
@@ -330,7 +335,7 @@ const orangePixels = async () => {
     const r = el.getBoundingClientRect()
     return { x: r.x, y: r.y, width: r.width - 190, height: r.height }
   })
-  const shot = await page.screenshot({ clip, encoding: 'base64' })
+  const shot = await canvasOnly(() => page.screenshot({ clip, encoding: 'base64' }))
   return page.evaluate(async (b64) => {
     const img = new Image()
     img.src = 'data:image/png;base64,' + b64
@@ -501,7 +506,7 @@ if (project) {
   await page.click('[data-test=workspace-mesh]')
   await sleep(400)
   check((await scanCount()) === edited, 'a reopened project holds the edited scan')
-  check(/ballbar\.stl/.test(await page.$eval('.file-info', (el) => el.textContent)), 'under the name it was opened as')
+  check((await page.$eval('.file-info', (el) => el.textContent)).includes(basename(SCAN)), 'under the name it was opened as')
   check(Boolean(await page.$('[data-test=scan-edit]')), 'with its edit listed as in use')
   check((await copyCount()) === edited && Boolean(await page.$('[data-test=pending-edit]')), 'and the copy with the smoothing waiting on it')
   await page.screenshot({ path: shotPath('mesh-reopened.png') })

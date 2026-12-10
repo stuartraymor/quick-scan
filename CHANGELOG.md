@@ -1,3 +1,7 @@
+## Quick Scan 1.4.40
+
+Mesh reduction continues refining dense curved surfaces when the first six passes miss the requested tolerance. The triangle cap still applies.
+
 ## Quick Scan 1.4.39
 
 Analyze → Compare gives both viewports and the selection toolbar the full working area while picking matching points. The Compare controls return when picking ends.

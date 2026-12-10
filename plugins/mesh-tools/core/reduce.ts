@@ -92,9 +92,9 @@ export interface ReducedMesh {
  *  the tolerance for it to hold. */
 export const HELD_SHARE = 0.999
 
-/** Reductions with pins before the result is taken as it stands. Real scans
- *  hold in two to four; each pass pins fewer new points than the last. */
-const MAX_PASSES = 6
+/** Reductions with pins before the result is taken as it stands. Most scans converge
+ *  in two to four passes. Dense curved surfaces can need ten. */
+const MAX_PASSES = 12
 
 /** An error target no collapse reaches, for a reduction that is to stop at a
  *  triangle count alone. Finite: it crosses into the simplifier as a float. */

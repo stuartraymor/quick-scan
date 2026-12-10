@@ -14,6 +14,7 @@ import {
   finish,
   launchApp,
   loadScan,
+  panelClick,
   pixelDiff,
   repoFile,
   requireFixture,
@@ -71,7 +72,7 @@ await page.waitForSelector('[data-test=ready-chip]')
 await page.screenshot({ path: shotPath('deviation-both-loaded.png') })
 
 // ---- automatic best fit + map ---------------------------------------------
-await page.click('[data-test=align-auto]')
+await panelClick(page, '[data-test=align-auto]')
 // Catch it mid-flight: the reference should be visibly on the move.
 await sleep(2500)
 await page.screenshot({ path: shotPath('deviation-aligning.png') })
@@ -169,7 +170,14 @@ const viewClip = await page.$eval('.viewslot canvas', (el) => {
   const r = el.getBoundingClientRect()
   return { x: r.x, y: r.y, width: r.width, height: r.height }
 })
-const frame = () => page.screenshot({ clip: viewClip, encoding: 'base64' })
+const frame = async () => {
+  const style = await page.addStyleTag({ content: 'body * { visibility:hidden!important } .viewport canvas { visibility:visible!important }' })
+  try {
+    return await page.screenshot({ clip: viewClip, encoding: 'base64' })
+  } finally {
+    await style.evaluate((el) => el.remove())
+  }
+}
 const atRest = await frame()
 await page.click('[data-test=animate-deformation]')
 await sleep(300)

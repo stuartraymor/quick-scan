@@ -21,6 +21,7 @@ import {
   finish,
   launchApp,
   loadScan,
+  panelClick,
   repoFile,
   requireFixture,
   selectByLabel,
@@ -46,28 +47,43 @@ const fitResult = () =>
     return useDeviation.getState().align
   })
 
-/** Where the saturated pixels of the stage are — the part is scanner blue on a
- *  neutral ground, and the datum stage's planes are pale tints below the
- *  threshold. Returns the share of the stage they cover and their centroid and
- *  extent as fractions of the stage's width and height. Read back from a
- *  screenshot, like colouredFraction, because the WebGL drawing buffer is not
- *  kept for script to copy. */
+// Difference the stage with and without its scan. This isolates the silhouette
+// from the datum graphics and works with a neutral scan on a gradient background.
 async function partOnStage() {
-  const clip = await page.$eval('.stage', (el) => {
-    const r = el.getBoundingClientRect()
-    return { x: r.x, y: r.y, width: r.width - 190, height: r.height }
+  const clip = await page.$eval('.viewport canvas', (canvas) => {
+    const { x, y, width, height } = canvas.getBoundingClientRect()
+    return { x, y, width, height }
   })
-  const shot = await page.screenshot({ clip, encoding: 'base64' })
-  return page.evaluate(async (b64) => {
-    const img = new Image()
-    img.src = 'data:image/png;base64,' + b64
-    await img.decode()
+  const style = await page.addStyleTag({ content: 'body * { visibility:hidden!important } .viewport canvas { visibility:visible!important }' })
+  const toggle = (visible) => page.evaluate((visible) => {
+    const scene = window.__scanruler.scene()
+    scene.marking.ctx.mesh().visible = visible
+    scene.invalidate()
+  }, visible)
+  let shot, background
+  try {
+    shot = await page.screenshot({ clip, encoding: 'base64' })
+    await toggle(false)
+    await sleep(120)
+    background = await page.screenshot({ clip, encoding: 'base64' })
+  } finally {
+    await toggle(true)
+    await style.evaluate((el) => el.remove())
+  }
+  return page.evaluate(async ([scan, empty]) => {
     const c = document.createElement('canvas')
-    c.width = img.width
-    c.height = img.height
-    const ctx = c.getContext('2d')
-    ctx.drawImage(img, 0, 0)
-    const { data } = ctx.getImageData(0, 0, c.width, c.height)
+    async function pixels(b64) {
+      const img = new Image()
+      img.src = 'data:image/png;base64,' + b64
+      await img.decode()
+      c.width = img.width
+      c.height = img.height
+      const ctx = c.getContext('2d')
+      ctx.drawImage(img, 0, 0)
+      return ctx.getImageData(0, 0, c.width, c.height).data
+    }
+    const data = await pixels(scan)
+    const clear = await pixels(empty)
     let painted = 0
     let total = 0
     let sx = 0
@@ -79,10 +95,8 @@ async function partOnStage() {
     for (let y = 0; y < c.height; y += 3) {
       for (let x = 0; x < c.width; x += 3) {
         const i = (y * c.width + x) * 4
-        const max = Math.max(data[i], data[i + 1], data[i + 2])
-        const min = Math.min(data[i], data[i + 1], data[i + 2])
         total++
-        if (max - min > 60) {
+        if (Math.abs(data[i] - clear[i]) + Math.abs(data[i + 1] - clear[i + 1]) + Math.abs(data[i + 2] - clear[i + 2]) > 15) {
           painted++
           sx += x
           sy += y
@@ -102,7 +116,7 @@ async function partOnStage() {
       top: minY / c.height,
       bottom: maxY / c.height,
     }
-  }, shot)
+  }, [shot, background])
 }
 
 const describe = (p) =>
@@ -156,7 +170,7 @@ await page.waitForFunction(
   { timeout: 300_000 },
 )
 await sleep(800)
-await page.click('[data-test=align-auto]')
+await panelClick(page, '[data-test=align-auto]')
 await page.waitForSelector('[data-test=deviation-legend]', { timeout: 300_000 })
 await page.waitForFunction(() => !document.querySelector('[data-test=fitting-chip]'), {
   timeout: 300_000,
@@ -195,7 +209,9 @@ if (!planeAt) {
 await click(page, '[data-test="create-element"]')
 await sleep(300)
 
-await click(page, '[data-test="start-alignment"]')
+await click(page, '[data-test=workspace-elements]')
+await click(page, '[data-test=align-menu] > summary')
+await click(page, '[data-test=ribbon-align-by-coordinate-system-]')
 await selectByLabel(page, '[data-test="align-primary"]', 'Plane 1')
 await page.waitForSelector('[data-test="apply-alignment"]:not([disabled])', { timeout: 10_000 })
 await sleep(500)
@@ -212,7 +228,9 @@ check(!/rotated 0\.00°/.test(status), 'the first alignment turned the part')
 checkFramed(await partOnStage(), 'applied')
 
 // Levelled once, the same plane asks for no further move.
-await click(page, '[data-test="start-alignment"]')
+await click(page, '[data-test=workspace-elements]')
+await click(page, '[data-test=align-menu] > summary')
+await click(page, '[data-test=ribbon-align-by-coordinate-system-]')
 await selectByLabel(page, '[data-test="align-primary"]', 'Plane 1')
 await page.waitForSelector('[data-test="apply-alignment"]:not([disabled])', { timeout: 10_000 })
 await click(page, '[data-test="apply-alignment"]')

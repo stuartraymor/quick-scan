@@ -19,6 +19,8 @@ import { join } from 'node:path'
 import { importStep, writeBinarySTL } from 'meshstep'
 import { cubeStep } from '../tests/stepFixtures.ts'
 import {
+  panelClick,
+  deleteFromObjects,
   canvasRect,
   check,
   click,
@@ -52,7 +54,8 @@ const rect = await canvasRect(page)
 
 /** Fit a plane by clicking the first of the given spots that the fitter takes. */
 const fitPlaneAt = async (spots, what) => {
-  await click(page, '[data-test=fit-plane]')
+  const draft = await page.$('[data-test=draft-status]')
+  if (!draft || !(await draft.isVisible())) await panelClick(page, '[data-test=fit-plane]')
   for (const [fx, fy] of spots) {
     await page.mouse.click(rect.x + rect.w * fx, rect.y + rect.h * fy)
     if (await previewReady(page)) {
@@ -66,8 +69,34 @@ const fitPlaneAt = async (spots, what) => {
 }
 
 // Two faces of the cube, so there is a choice to be made between them later.
-const topAt = await fitPlaneAt([[0.5, 0.42], [0.46, 0.38], [0.54, 0.46], [0.5, 0.5]], 'the top face')
-const sideAt = await fitPlaneAt([[0.42, 0.72], [0.38, 0.68], [0.46, 0.78], [0.35, 0.6]], 'a side face')
+await page.evaluate(() => window.__scanruler.scene().viewFrom('iso'))
+await sleep(500)
+async function faceSpots(axis) {
+  return page.evaluate((axis) => {
+    const scene = window.__scanruler.scene()
+    const mesh = scene.marking.ctx.mesh()
+    const camera = scene.viewLink().camera
+    const box = mesh.geometry.boundingBox
+    const canvas = document.querySelector('.viewport canvas')
+    const r = canvas.getBoundingClientRect()
+    const cameraLocal = mesh.worldToLocal(camera.position.clone())
+    const center = box.getCenter(camera.position.clone())
+    const face = cameraLocal.getComponent(axis) > center.getComponent(axis) ? box.max : box.min
+    const along = (axis + 1) % 3
+    const points = []
+    for (const fraction of [0.5, 0.65, 0.35, 0.8, 0.2]) {
+      const point = center.clone()
+      point.setComponent(axis, face.getComponent(axis))
+      point.setComponent(along, box.min.getComponent(along) * (1 - fraction) + box.max.getComponent(along) * fraction)
+      mesh.localToWorld(point).project(camera)
+      const fx = (point.x + 1) / 2, fy = (1 - point.y) / 2
+      if (document.elementFromPoint(r.x + r.width * fx, r.y + r.height * fy) === canvas) points.push([fx, fy])
+    }
+    return points
+  }, axis)
+}
+const topAt = await fitPlaneAt(await faceSpots(2), 'the horizontal face')
+const sideAt = await fitPlaneAt(await faceSpots(0), 'the vertical face')
 const rows = await page.$$eval('[data-test=element-row]', (els) => els.length)
 check(rows === 2, `two planes to choose between, got ${rows}`)
 await page.screenshot({ path: shotPath('element-deviation-plane.png') })
@@ -79,7 +108,7 @@ await page.waitForSelector('[data-test=source-element]')
 const noPane = await page.evaluate(() => !document.querySelector('[data-test=start-pane]'))
 check(noPane, 'the stage prompt is out of the way of the loaded part')
 
-await click(page, '[data-test=source-element]')
+await panelClick(page, '[data-test=source-element]')
 // Nothing is chosen yet, so the workspace says what is still outstanding rather
 // than showing an empty scale.
 await page.waitForSelector('[data-test=need-element-chip]')
@@ -205,24 +234,34 @@ const deflection = () =>
   page.evaluate(() => {
     const a = window.__scanruler.scene().scanGeometry()?.getAttribute('deflect')
     if (!a) return null
-    let up = 0
-    for (let i = 2; i < a.array.length; i += 3) up = Math.min(up, a.array[i])
-    return up
+    let displacement = 0
+    for (let i = 2; i < a.array.length; i += 3) displacement = Math.max(displacement, Math.abs(a.array[i]))
+    return displacement
   })
 const view = await canvasRect(page, '.viewslot canvas')
 const viewClip = { x: view.x, y: view.y, width: view.w, height: view.h }
-const frame = () => page.screenshot({ clip: viewClip, encoding: 'base64' })
+const frame = async () => {
+  await page.mouse.move(view.x + view.w - 25, view.y + view.h / 2)
+  await sleep(350)
+  const style = await page.addStyleTag({ content: 'body * { visibility:hidden!important } .viewport canvas { visibility:visible!important }' })
+  try {
+    return await page.screenshot({ clip: viewClip, encoding: 'base64' })
+  } finally {
+    await style.evaluate((node) => node.remove())
+  }
+}
 const atRest = await frame()
 const range = Number(await page.$eval('[data-test=range-value]', (el) => el.value))
 await click(page, '[data-test=animate-deformation]')
 await sleep(500)
 const lowest = await deflection()
 console.log(`animation: the underside moves ${lowest} mm (range ±${range})`)
-check(lowest !== null && lowest < 0 && lowest >= -range - 1e-6, 'the element map plays as motion, as far as the colour range')
+check(lowest !== null && lowest > 0 && lowest <= range + 1e-6, 'the element map plays as motion, as far as the colour range')
 await click(page, '[data-test=animate-deformation]')
 await sleep(500)
 check((await deflection()) === null, 'and stopping it takes the motion off the scan')
-check((await pixelDiff(page, await frame(), atRest)) < 0.01, 'and puts the part back as measured')
+const restoredDifference = await pixelDiff(page, await frame(), atRest)
+check(restoredDifference < 0.01, `the measured part returns after animation (${restoredDifference.toFixed(4)}% of pixels differ)`)
 
 await click(page, '[data-test=toggle-facing]')
 await sleep(400)
@@ -300,7 +339,7 @@ await sleep(300)
 
 // ---- pinning a reading, and the report -------------------------------------
 let pinned = 0
-for (const [fx, fy] of [[0.5, 0.42], [0.46, 0.38], [0.54, 0.46]]) {
+for (const [fx, fy] of await faceSpots(2)) {
   await page.mouse.move(rect.x + rect.w * fx, rect.y + rect.h * fy)
   await sleep(250)
   const reading = await page
@@ -321,7 +360,7 @@ await click(page, '[data-test=source-reference]')
 await page.waitForSelector('[data-test=slot-reference]')
 const refLegend = await page.$('[data-test=deviation-legend]')
 check(!refLegend, 'switching back to the reference path shows no map it has not measured')
-await click(page, '[data-test=source-element]')
+await panelClick(page, '[data-test=source-element]')
 await page.waitForSelector('[data-test=deviation-legend]', { timeout: 30_000 })
 check(true, 'the element map is still there on the way back')
 await page.screenshot({ path: shotPath('element-deviation-back.png') })
@@ -332,8 +371,8 @@ await page.screenshot({ path: shotPath('element-deviation-back.png') })
 // nothing.
 await click(page, '[data-test=workspace-elements]')
 await page.waitForSelector('[data-test=fit-plane]')
-const measuredBefore = 190
-await click(page, '[data-test=element-row] [data-test=edit-element]')
+const measuredBefore = Number(/matched\s*([\d,]+)/.exec(flat.text)[1].replace(/,/g, ''))
+await page.click('button[data-test=explorer-element-1]', { count: 2 })
 await page.waitForSelector('[data-test=extend-uMin]')
 for (const side of ['uMin', 'uMax', 'vMin', 'vMax']) {
   await setNumber(`[data-test=extend-${side}]`, 6)
@@ -356,7 +395,7 @@ check(grownMatched !== measuredBefore, 'the measured region follows the element 
 await page.screenshot({ path: shotPath('element-deviation-extended.png') })
 
 await click(page, '[data-test=workspace-elements]')
-await click(page, '[data-test=element-row] button.x[title^="Delete"]')
+await deleteFromObjects(page, 'element', 1)
 await sleep(400)
 await click(page, '[data-test=workspace-deviation]')
 await sleep(600)
