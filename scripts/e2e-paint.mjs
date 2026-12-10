@@ -93,11 +93,14 @@ check(
 await click(page, '[data-test="mark-brush"]')
 await page.waitForSelector('[data-test="mark-brush-diameter"]')
 // A brush a little smaller than the ball marks a cap in one stroke.
-await page.$eval('[data-test="mark-brush-diameter"]', (el) => {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-  setter.call(el, '14')
-  el.dispatchEvent(new Event('input', { bubbles: true }))
-})
+async function brushDiameter(mm) {
+  await page.$eval('[data-test="mark-brush-diameter"]', (el, value) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    setter.call(el, String(value))
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  }, mm)
+}
+await brushDiameter(14)
 await sleep(150)
 
 // Same sweep as the smoke test, minus the far end: one marked ball is enough.
@@ -132,6 +135,9 @@ const rotated = (before, after) => Math.abs(before.reduce((dot, q, i) => dot + q
 // stray pixel.
 await page.mouse.move(rect.x + 30, rect.y + rect.h - 30) // park off the part
 await sleep(250)
+// A narrower brush leaves its full circular footprint on the visible cap.
+await brushDiameter(10)
+await sleep(150)
 const idleShot = await shot()
 await sleep(250)
 const idleNoise = await pixelDiff(page, idleShot, await shot())
@@ -165,6 +171,7 @@ check(
   `the brush footprint goes away off the part (${ringOff.toFixed(3)}% > ${RING_THRESHOLD.toFixed(3)}% idle)`,
 )
 
+await brushDiameter(14)
 const value = await page.$eval('[data-test="draft-status"]', (e) =>
   e.textContent.replace(/\s+/g, ' ').trim(),
 )

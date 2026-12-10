@@ -1399,7 +1399,7 @@
   "scripts/e2e-navigation-corner.mjs": "ec790d4a1cb1503fbb9770ccd346d33ba99c439a864d05aee84d62af2bd9f88a",
   "scripts/e2e-open-link.mjs": "5bc3cf86ae5561b7f641b94640491bd5ca9482da4ada712c279466d3b53db713",
   "scripts/e2e-orient.mjs": "ce6bf3553b7bdc8cf94169dd3bb414a6b220ff2a623766405cd366689edf4e5d",
-  "scripts/e2e-paint.mjs": "bb5f2c2a32839403174eefce54735e6df929d80694f89c75029aaf8179ed5105",
+  "scripts/e2e-paint.mjs": "d7195365b49b6958b30d3502927cbe17c9d2a3f15484b9b2f117aa0f2404b0d5",
   "scripts/e2e-persistence-risks.mjs": "3fdd55c8de22811b8968a948bd895e51d09bea2be180c119a97465785de1aaab",
   "scripts/e2e-pick-fit.mjs": "f1f3a879fa15dbffd42d6e3152267bb4bfe0856a46fd8b230262bf04afb2c2d5",
   "scripts/e2e-pick-slot.mjs": "e151ed5e546890fb97003fbcc6bcfca07dd3e76379cfb3963fa9c668dd357ad0",
