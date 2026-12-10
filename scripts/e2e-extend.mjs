@@ -25,7 +25,7 @@ import {
   repoFile,
   shotPath,
   sleep,
-  startFit,
+  panelClick,
 } from './e2e-lib.mjs'
 
 const STL = process.env.STL ?? repoFile('block-marius.stl')
@@ -106,7 +106,7 @@ async function fitPlane() {
     [0.62, 0.42],
   ]
   for (const [fx, fy] of spots) {
-    await startFit(page, 'plane')
+    await panelClick(page, '[data-test=fit-plane]')
     await page.mouse.click(rect.x + rect.w * fx, rect.y + rect.h * fy)
     await sleep(350)
     if (await saveEnabled(4_000)) return [rect.x + rect.w * fx, rect.y + rect.h * fy]
@@ -172,17 +172,30 @@ check(
 
 const cursor = () => page.$eval('.viewport canvas', (e) => e.style.cursor)
 
-/** Hunt for a grip by the cursor it puts up, in a box around the fitted spot. */
+/** Project the grips to the stage, then verify each hit through the actual mouse cursor. */
 async function findGrip() {
-  for (let r = 30; r <= 430; r += 25) {
-    for (let a = 0; a < 360; a += 10) {
-      const x = at[0] + r * Math.cos((a * Math.PI) / 180)
-      const y = at[1] + r * Math.sin((a * Math.PI) / 180)
-      if (x < rect.x + 4 || x > rect.x + rect.w - 4) continue
-      if (y < rect.y + 4 || y > rect.y + rect.h - 4) continue
-      await page.mouse.move(x, y)
-      await sleep(28)
-      if ((await cursor()) === 'grab') return [x, y]
+  const candidates = await page.evaluate(() => {
+    const scene = window.__scanruler.scene()
+    const { camera } = scene.viewLink()
+    const canvas = document.querySelector('.viewport canvas')
+    const r = canvas.getBoundingClientRect()
+    const points = []
+    for (const { mesh } of scene.grips.handles) {
+      mesh.updateWorldMatrix(true, false)
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
+      const center = mesh.geometry.boundingBox.getCenter(mesh.position.clone())
+      const p = mesh.localToWorld(center).project(camera)
+      const x = r.x + (1 + p.x) * r.width / 2
+      const y = r.y + (1 - p.y) * r.height / 2
+      if (document.elementFromPoint(x, y) === canvas) points.push([x, y])
+    }
+    return points
+  })
+  for (const [cx, cy] of candidates) {
+    for (const [dx, dy] of [[0, 0], [2, 0], [0, 2], [-2, 0], [0, -2]]) {
+      await page.mouse.move(cx + dx, cy + dy)
+      await sleep(50)
+      if ((await cursor()) === 'grab') return [cx + dx, cy + dy]
     }
   }
   return null
@@ -235,7 +248,9 @@ await click(page, '[data-test="create-element"]')
 await sleep(400)
 await page.screenshot({ path: shotPath('e2e-extend.png') })
 
-await click(page, '[data-test="edit-element"]')
+const repeat = await page.$('[data-test="cancel-draft"]')
+if (repeat && await repeat.isVisible()) await repeat.click()
+await page.click('button[data-test="explorer-element-1"]', { count: 2 })
 await sleep(500)
 await page.waitForSelector('[data-test="extend-uMin"]', { timeout: 10_000 })
 const reopened = await fieldValues()
@@ -268,7 +283,7 @@ await sleep(300)
 async function fitCylinder() {
   for (const fy of [0.5, 0.46, 0.54, 0.42, 0.58]) {
     for (const fx of [0.5, 0.42, 0.58, 0.35, 0.65]) {
-      await startFit(page, 'cylinder')
+      await panelClick(page, '[data-test=fit-cylinder]')
       await page.mouse.click(rect.x + rect.w * fx, rect.y + rect.h * fy)
       await sleep(350)
       if (await saveEnabled(5_000)) return [rect.x + rect.w * fx, rect.y + rect.h * fy]

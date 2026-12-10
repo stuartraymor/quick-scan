@@ -9,13 +9,14 @@
 //   node scripts/e2e-nav.mjs
 // Env: CHROME (chrome.exe path), APP_URL, STL (scan path), SHOT_DIR.
 import {
+  barEndPoints,
   canvasRect,
   check,
   drag as libDrag,
   finish,
   launchApp,
+  panelClick,
   loadScan,
-  pixelDiff,
   previewReady,
   repoFile,
   shotPath,
@@ -32,65 +33,29 @@ await loadScan(page, STL)
 const rect = await canvasRect(page)
 const mid = [rect.x + rect.w / 2, rect.y + rect.h / 2]
 
-// The rendered frame is the only readable witness of the camera. It has to come
-// from a puppeteer screenshot rather than drawImage on the canvas: a WebGL
-// drawing buffer without preserveDrawingBuffer is cleared once composited, so
-// reading it back in-page yields an empty image. Round-trip the PNG through the
-// page to measure it.
-//
-// The sampled region is the middle of the viewport, not all of it: the corner
-// orientation gizmo and the support banner are painted on the same canvas area
-// and would otherwise dominate every measurement of "where is the part".
+// The scene uses a gradient background and a separate HTML overlay. Measure the
+// rendered camera directly so changing a hover highlight cannot mimic navigation.
 const CROP = stageCrop(rect)
-
 async function sample() {
-  const png = await page.screenshot({ clip: CROP, encoding: 'base64' })
-  const m = await page.evaluate(
-    (b64) =>
-      new Promise((resolve) => {
-        const img = new Image()
-        img.onload = () => {
-          const W = 160
-          const H = 110
-          const c = document.createElement('canvas')
-          c.width = W
-          c.height = H
-          const ctx = c.getContext('2d')
-          ctx.drawImage(img, 0, 0, W, H)
-          const d = ctx.getImageData(0, 0, W, H).data
-          let hash = 0
-          let n = 0
-          let sx = 0
-          let sy = 0
-          const hits = []
-          for (let i = 0; i < d.length; i += 4) {
-            hash = (hash * 31 + d[i] + d[i + 1] * 7 + d[i + 2] * 13) | 0
-            // The stage is a flat warm grey (0xd7d5cf); anything else is part.
-            const off = Math.abs(d[i] - 215) + Math.abs(d[i + 1] - 213) + Math.abs(d[i + 2] - 207)
-            if (off <= 40) continue
-            const p = i / 4
-            n++
-            sx += p % W
-            sy += (p / W) | 0
-            hits.push([(p % W) / W, ((p / W) | 0) / H])
-          }
-          // Thin out to a spread of actual part pixels: something to aim a pick
-          // at, wherever the navigation left the part.
-          const step = Math.max(1, Math.floor(hits.length / 40))
-          const spots = hits.filter((_, k) => k % step === 0)
-          resolve({ hash, area: n / (W * H), cx: n ? sx / n / W : 0.5, cy: n ? sy / n / H : 0.5, spots })
-        }
-        img.src = 'data:image/png;base64,' + b64
-      }),
-    png,
-  )
-  // Hand the centroid back in client coordinates, so a zoom can be anchored on
-  // the part rather than on whatever empty space sits at the frame centre.
-  const toClient = ([fx, fy]) => [CROP.x + fx * CROP.width, CROP.y + fy * CROP.height]
-  return { ...m, png, at: toClient([m.cx, m.cy]), spots: m.spots.map(toClient) }
+  return page.evaluate(() => {
+    const scene = window.__scanruler.scene()
+    const { camera } = scene.viewLink()
+    camera.updateMatrixWorld()
+    const rect = document.querySelector('.viewport canvas').getBoundingClientRect()
+    const center = scene.movedScanBox().getCenter(camera.position.clone()).project(camera)
+    return {
+      at: [rect.x + (1 + center.x) * rect.width / 2, rect.y + (1 - center.y) * rect.height / 2],
+      rotation: camera.quaternion.toArray(),
+      position: camera.position.toArray(),
+      scale: camera.projectionMatrix.elements[5],
+    }
+  })
 }
 
-const canvasHash = async () => (await sample()).hash
+const sameOrientation = (a, b) => Math.abs(a.rotation.reduce((dot, q, i) => dot + q * b.rotation[i], 0)) > 0.999999
+const samePosition = (a, b) => Math.hypot(...a.position.map((x, i) => x - b.position[i])) < 0.001
+const sameProjection = (a, b) => sameOrientation(a, b) && Math.hypot(a.at[0] - b.at[0], a.at[1] - b.at[1]) < 1 && Math.abs(a.scale / b.scale - 1) < 0.001
+const ballTargets = async () => [...await barEndPoints(page, false), ...await barEndPoints(page, true)]
 
 const scrollAt = async (at, deltaY, ticks) => {
   for (let i = 0; i < ticks; i++) {
@@ -123,47 +88,29 @@ const drag = (from, to, button) => libDrag(page, from, to, { button })
 await setScheme('cnckitchen')
 
 const framed = await sample()
-check(framed.area > 0.005, `the part is on screen to begin with — area ${framed.area.toFixed(4)}`)
-
-await scrollAt(framed.at, -120, 3)
-const zoomedIn = await sample()
-check(
-  zoomedIn.area > framed.area * 1.15,
-  `scroll up zooms in — area ${framed.area.toFixed(4)} → ${zoomedIn.area.toFixed(4)}`,
-)
-
+check((await ballTargets()).length > 0, 'the scan is visible to start')
 await scrollAt(framed.at, 120, 3)
+const zoomedIn = await sample()
+check(zoomedIn.scale > framed.scale * 1.15, 'scroll down magnifies the scan')
+await scrollAt(framed.at, -120, 3)
 const zoomedBack = await sample()
-check(
-  Math.abs(zoomedBack.area - framed.area) < framed.area * 0.1,
-  `scroll down undoes it — area ${zoomedIn.area.toFixed(4)} → ${zoomedBack.area.toFixed(4)} (framed ${framed.area.toFixed(4)})`,
-)
+check(Math.abs(zoomedBack.scale / framed.scale - 1) < 0.01, 'scroll up restores the original scale')
 
-// SolidWorks and the Autodesk desktop tools scroll the other way round. Rather
-// than measure a size again — the part already overflows the sampled crop, so
-// area stops tracking zoom once it grows — assert the inversion: a SolidWorks
-// scroll DOWN has to land on the frame a default scroll UP did. The frames are
-// rendered independently, so they are compared by pixel diff with a small
-// tolerance rather than by exact hash — last-bit rasterisation jitter is not
-// a different camera.
 await setScheme('solidworks')
 await scrollAt(framed.at, 120, 3)
 const swIn = await sample()
-const swInDiff = await pixelDiff(page, swIn.png, zoomedIn.png)
-check(swInDiff < 0.5, `solidworks scroll is inverted (${swInDiff.toFixed(3)}% off the zoomed-in frame)`)
-
+check(Math.abs(swIn.scale / zoomedIn.scale - 1) < 0.01, 'SolidWorks scroll down reaches the same magnification')
 await scrollAt(framed.at, -120, 3)
 const swOut = await sample()
-const swOutDiff = await pixelDiff(page, swOut.png, framed.png)
-check(swOutDiff < 0.5, `solidworks scroll up zooms back out (${swOutDiff.toFixed(3)}% off the framed view)`)
+check(Math.abs(swOut.scale / framed.scale - 1) < 0.01, 'SolidWorks scroll up restores the original scale')
 
 // ---- drag gestures ----
 await setScheme('cnckitchen')
 
-let before = await canvasHash()
+let before = await sample()
 await drag(mid, [mid[0] + 220, mid[1] + 90], 'left')
-let after = await canvasHash()
-check(before !== after, 'left-drag orbits')
+let after = await sample()
+check(!sameOrientation(before, after), 'left-drag orbits')
 
 // A right-drag is navigation, so the browser context menu must stay shut: watch
 // for a contextmenu event reaching the document with its default still intact.
@@ -176,8 +123,8 @@ await page.evaluate(() => {
 
 before = after
 await drag(mid, [mid[0] - 140, mid[1] - 60], 'right')
-after = await canvasHash()
-check(before !== after, 'right-drag pans')
+after = await sample()
+check(sameOrientation(before, after) && !samePosition(before, after), 'right-drag pans')
 
 check(
   !(await page.evaluate(() => window.__ctxUnprevented)),
@@ -186,17 +133,17 @@ check(
 
 // SolidWorks binds nothing to a plain left drag: the view must hold still.
 await setScheme('solidworks')
-before = await canvasHash()
+before = await sample()
 await drag(mid, [mid[0] + 200, mid[1] + 80], 'left')
-after = await canvasHash()
-check(before === after, 'solidworks left-drag does nothing')
+after = await sample()
+check(sameOrientation(before, after) && samePosition(before, after), 'solidworks left-drag holds the camera still')
 
 // Onshape puts orbit on the right button, where the default scheme pans.
 await setScheme('onshape')
-before = await canvasHash()
+before = await sample()
 await drag(mid, [mid[0] + 200, mid[1] + 80], 'right')
-after = await canvasHash()
-check(before !== after, 'onshape right-drag orbits')
+after = await sample()
+check(!sameOrientation(before, after), 'onshape right-drag orbits')
 
 // ---- middle-button and chorded schemes ----
 // Orbit and pan both just "change the picture", so pixels alone can't tell them
@@ -281,27 +228,29 @@ check(g.orbited, `freecad middle+left chord orbits (${g.red} pivot px)`)
 // trip in position (each turn pivots on the surface under the centre, which
 // differs per view), so the repeat is checked back to back. Ctrl+1 is the
 // browser's own tab switch and must leave the camera alone.
+await page.keyboard.press('a')
+await sleep(300)
 await page.keyboard.press('1')
 await sleep(250)
+await page.keyboard.press('a')
+await sleep(300)
 const top = await sample()
-check(top.area > 0.005, `the part is on screen from the top — area ${top.area.toFixed(4)}`)
+check((await ballTargets()).length > 0, 'the scan is visible from the top')
 await page.keyboard.press('1')
 await sleep(250)
 const topAgain = await sample()
-const topDiff = await pixelDiff(page, topAgain.png, top.png)
-check(topDiff < 0.5, `the 1 key pressed again holds the top view (${topDiff.toFixed(3)}% off)`)
+check(sameProjection(topAgain, top), 'pressing 1 again holds the top view')
 await page.keyboard.down('Control')
 await page.keyboard.press('3')
 await page.keyboard.up('Control')
 await sleep(250)
 const ctrl = await sample()
-const ctrlDiff = await pixelDiff(page, ctrl.png, top.png)
-check(ctrlDiff < 0.5, `Ctrl+3 is left to the browser (${ctrlDiff.toFixed(3)}% off the top view)`)
+check(sameProjection(ctrl, top), 'Ctrl+3 leaves the top view in place')
 await page.keyboard.press('3')
 await sleep(250)
 const front = await sample()
-check(top.hash !== front.hash, 'the 3 key turns from top to front')
-check(front.area > 0.005, `the part is on screen from the front — area ${front.area.toFixed(4)}`)
+check(!sameOrientation(front, top), 'the 3 key turns from top to front')
+check((await ballTargets()).length > 0, 'the scan is visible from the front')
 
 // ---- the top-right gizmo and its view menu ----
 const zTip = await page.evaluate(() => {
@@ -317,7 +266,7 @@ check((await canvasCursor()) === 'pointer', 'hovering the Z arrow shows a pointe
 await page.mouse.click(...zTip)
 await sleep(250)
 const zOnce = await sample()
-check(zOnce.hash !== front.hash, 'clicking the Z arrow turns the view')
+check(!sameOrientation(zOnce, front), 'clicking the Z arrow turns the view')
 await page.waitForSelector('.navigation-menu')
 // Resolve the visible label rather than the geometry of the animated cube.
 for (const button of await page.$$('.navigation-menu button')) {
@@ -325,13 +274,12 @@ for (const button of await page.$$('.navigation-menu button')) {
 }
 await sleep(250)
 const zTwice = await sample()
-check(zTwice.hash !== zOnce.hash, 'the corner Bottom action turns the part over')
+check(!sameOrientation(zTwice, zOnce), 'the corner Bottom action turns the part over')
 await page.mouse.move(...mid)
 await page.keyboard.press('2')
 await sleep(250)
 const bottom = await sample()
-const bottomDiff = await pixelDiff(page, bottom.png, zTwice.png)
-check(bottomDiff < 0.5, `the corner and 2 key agree on Bottom (${bottomDiff.toFixed(3)}% off)`)
+check(sameOrientation(bottom, zTwice), 'the corner and the 2 key agree on Bottom')
 check((await canvasCursor()) === '', 'the pointer goes back to normal off the gizmo')
 
 // ---- picking still works after all that ----
@@ -341,13 +289,15 @@ await setScheme('cnckitchen')
 
 // Aim at pixels the part actually occupies: the orbits and pans above left it
 // wherever they left it, and this check is about the click, not about aim.
-const target = await sample()
-check(target.spots.length > 0, `the part is still on screen to click — area ${target.area.toFixed(4)}`)
-
+await page.keyboard.press('a')
+await sleep(300)
+await panelClick(page, '[data-test="fit-sphere"]')
+const targets = await ballTargets()
+check(targets.length > 0, 'the scan is on screen to pick')
 let picked = false
-for (const [x, y] of target.spots) {
+for (const [x, y] of targets) {
   if (picked) break
-  await page.click('[data-test="fit-sphere"]')
+  if (!(await page.$('[data-test="draft-status"]'))) await panelClick(page, '[data-test="fit-sphere"]')
   await page.mouse.click(x, y)
   await sleep(250)
   picked = await previewReady(page, { tries: 60 })

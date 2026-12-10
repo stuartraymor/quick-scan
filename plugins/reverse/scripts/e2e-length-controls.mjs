@@ -11,9 +11,7 @@ try {
     window.$RefreshReg$ = () => {}
     window.$RefreshSig$ = () => type => type
     window.__vite_plugin_react_preamble_installed__ = true
-    const { default: React } = await import('/node_modules/.vite/deps/react.js')
-    const { default: { createRoot } } = await import('/node_modules/.vite/deps/react-dom_client.js')
-    const { default: { flushSync } } = await import('/node_modules/.vite/deps/react-dom.js')
+    const { React, createRoot, flushSync } = await import('/scripts/e2e-react-runtime.mjs')
     const { usePrefs } = await import('/src/state/prefsStore.ts')
     const { useLengthDraft } = await import('/src/app/useLengthDraft.ts')
     const { NavigationCorner } = await import('/src/ui/NavigationCorner.tsx')

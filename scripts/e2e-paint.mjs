@@ -13,11 +13,13 @@
 // Env: CHROME (chrome.exe path), APP_URL, STL (scan path), SHOT_DIR.
 import {
   ballCandidates,
+  barEndPoints,
   canvasRect,
   check,
   click,
   finish,
   launchApp,
+  panelClick,
   loadScan,
   pixelDiff,
   previewReady,
@@ -25,6 +27,7 @@ import {
   shotPath,
   sleep,
   viewOption,
+  withSettings,
 } from './e2e-lib.mjs'
 
 const STL = process.env.STL ?? repoFile('ballbar.stl')
@@ -33,6 +36,9 @@ const BALL_DIAMETER = 15.92 // GOM reference, both balls of the bar
 
 const { browser, page, consoleErrors } = await launchApp()
 await loadScan(page, STL)
+await withSettings(page, async () => {
+  await page.select('#navscheme', 'cnckitchen')
+})
 const rect = await canvasRect(page)
 
 const markedCount = () =>
@@ -73,7 +79,7 @@ async function orbitDrag(x, y, { shift = false, dir = -1 } = {}) {
   await sleep(400)
 }
 
-await click(page, '[data-test="fit-sphere"]')
+await panelClick(page, '[data-test="fit-sphere"]')
 await page.waitForSelector('[data-test="draft-select-mode"]')
 await page.select('[data-test="draft-select-mode"]', 'paint')
 
@@ -96,7 +102,8 @@ await sleep(150)
 
 // Same sweep as the smoke test, minus the far end: one marked ball is enough.
 let hit = null
-for (const [x, y] of ballCandidates(rect, { nears: [0.1, 0.14, 0.18, 0.06, 0.23] })) {
+const targets = [...await barEndPoints(page, true), ...await barEndPoints(page, false), ...ballCandidates(rect)]
+for (const [x, y] of targets) {
   await stroke(x, y)
   if ((await markedCount()) > 0) {
     hit = [x, y]
@@ -113,7 +120,11 @@ const afterFirst = await markedCount()
 console.log('marked after one stroke:', afterFirst)
 check(await paintPreviewReady(), 'the fit follows the marked surface')
 
-const shot = () => page.screenshot({ encoding: 'base64' })
+const clip = { x: Math.round(hit[0]) - 36, y: Math.round(hit[1]) - 36, width: 72, height: 72 }
+const shot = () => page.screenshot({ clip, encoding: 'base64' })
+const rotation = () => page.evaluate(() => window.__scanruler.scene().viewLink().camera.quaternion.toArray())
+const rotated = (before, after) => Math.abs(before.reduce((dot, q, i) => dot + q * after[i], 0)) < 0.999
+
 
 // Control first: two frames with nothing happening bound the repaint noise, so
 // "the picture changed" below means the ring or the camera, not screenshot
@@ -179,14 +190,10 @@ check(await paintPreviewReady(), 'the fit is still ready after editing the marki
 // scheme that orbits with the left button, Shift+left-drag orbits instead —
 // and orbiting must not mark anything. An orbit repaints a large share of the
 // viewport, far above the idle-noise threshold.
-const beforeOrbit = await shot()
+const beforeOrbit = await rotation()
 const markedBeforeOrbit = await markedCount()
 await orbitDrag(hit[0], hit[1] + 120, { shift: true })
-const orbitDiff = await pixelDiff(page, beforeOrbit, await shot())
-check(
-  orbitDiff > Math.max(RING_THRESHOLD, 0.5),
-  `Shift-drag still orbits while the brush is armed (${orbitDiff.toFixed(2)}% repainted)`,
-)
+check(rotated(beforeOrbit, await rotation()), 'Shift-drag orbits while the brush is armed')
 check((await markedCount()) === markedBeforeOrbit, 'orbiting marks nothing')
 // Put the camera back: every screen coordinate measured earlier is reused by
 // the strokes below, and they only land if the part is where it was.
@@ -232,14 +239,10 @@ check((await page.$('[data-test="restore-draft"]')) === null, 'and the offer is 
 
 // …and with no gesture live, a plain drag is the camera's again — the whole
 // point of porting Navigate over from the local fine fit.
-const beforeIdle = await shot()
+const beforeIdle = await rotation()
 await orbitDrag(hit[0], hit[1] + 120)
 check((await markedCount()) === markedBeforeOrbit, 'a plain drag marks nothing once it stands down')
-const idleDragDiff = await pixelDiff(page, beforeIdle, await shot())
-check(
-  idleDragDiff > Math.max(RING_THRESHOLD, 0.5),
-  `and drives the camera instead (${idleDragDiff.toFixed(2)}% repainted)`,
-)
+check(rotated(beforeIdle, await rotation()), 'the camera orbits in Navigate')
 await orbitDrag(hit[0], hit[1] + 120, { dir: 1 })
 
 const markedAtCreate = await markedCount()
@@ -252,16 +255,16 @@ console.log('element:', row)
 const created = parseFloat((row.match(/(\d+\.\d+)/) ?? [])[1] ?? 'NaN')
 check(Math.abs(created - BALL_DIAMETER) < 0.4, `element created from the marked surface: ${created} mm`)
 
-// The tools are put away with the draft, so a plain drag orbits again.
-check(
-  (await page.$('[data-test="mark-gestures"]')) === null,
-  'the marking tools are put away once the element is created',
-)
+// Creating a primitive can immediately start a fresh draft in the same mode.
+check(await markedCount() === 0, 'creating the element clears the active marking')
+const repeat = await page.$('[data-test="cancel-draft"]')
+if (repeat && await repeat.isVisible()) await repeat.click()
+check(!(await page.$('[data-test="mark-gestures"]')), 'leaving the draft puts away its marking tools')
 
 // Re-opening a hand-marked element puts its surface back on the part, under
 // the same tools it was laid down with — so changing it is more marking, not a
 // fresh start.
-await click(page, '[data-test="edit-element"]')
+await page.click('button[data-test="explorer-element-1"]', { count: 2 })
 await page.waitForSelector('[data-test="mark-gestures"]', { timeout: 10_000 })
 check(
   (await page.$eval('[data-test="draft-select-mode"]', (e) => e.value)) === 'paint',
@@ -280,7 +283,8 @@ check(
   'the restored tools open in Navigate',
 )
 await click(page, '[data-test="mark-brush"]')
-await stroke(hit[0] + 14, hit[1] + 10)
+const [restoredBall] = [...await barEndPoints(page, true), ...await barEndPoints(page, false)]
+await stroke(restoredBall[0] + 14, restoredBall[1] + 10)
 check((await markedCount()) > reopened, 'a stroke adds to the restored marking')
 check(await paintPreviewReady(), 'and the fit follows it')
 await click(page, '[data-test="create-element"]')

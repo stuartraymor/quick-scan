@@ -19,6 +19,9 @@ await page
   .catch(() => {})
 check(/ready/.test(await page.$eval('[data-test=kernel-status]', (el) => el.textContent)), 'the CAD kernel is ready')
 
+const inspectorButton = await page.$('[data-test=show-tool-inspector]')
+if (inspectorButton && await inspectorButton.isVisible()) await inspectorButton.click()
+await page.waitForSelector('[data-test=sketch-plane-select]', { visible: true })
 await pickOption(page, '[data-test=sketch-plane-select]', 'XY plane through the centre')
 await page.waitForSelector('[data-test=sketch-editor]')
 await page.waitForFunction(() => /slice chain/.test(document.querySelector('[data-test=sketch-plane]')?.textContent ?? ''), { timeout: 60_000 })
@@ -35,6 +38,10 @@ const draft = () =>
 
 // ---- one click: a closed profile -------------------------------------------------
 await page.evaluate(() => localStorage.removeItem('scanruler.fitoptions'))
+await page.$eval('[data-test=sketch-fit-all]', (button) => {
+  const section = button.closest('details')
+  if (section && !section.open) section.querySelector('summary').click()
+})
 await click(page, '[data-test=sketch-fit-all]')
 await sleep(1500)
 const fitted = await draft()

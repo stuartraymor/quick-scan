@@ -13,11 +13,13 @@
 //   node scripts/e2e-touch.mjs
 // Env: CHROME (chrome.exe path), APP_URL, STL (scan path), SHOT_DIR.
 import {
+  barEndPoints,
   canvasRect,
   check,
   finish,
   launchApp,
   loadScan,
+  panelClick,
   previewReady,
   repoFile,
   shotPath,
@@ -33,7 +35,6 @@ await page.setViewport({ width: 1180, height: 820, hasTouch: true, deviceScaleFa
 await loadScan(page, STL)
 
 const rect = await canvasRect(page)
-const mid = [rect.x + rect.w / 2, rect.y + rect.h / 2]
 
 // ---- touch input ----------------------------------------------------------
 // Puppeteer's own touchscreen is single-finger, so the fingers are dispatched
@@ -76,64 +77,47 @@ const tap = async (at) => {
 }
 
 // ---- reading the frame ----------------------------------------------------
-// The rendered frame is the only readable witness of the camera: a WebGL buffer
-// without preserveDrawingBuffer is cleared once composited, so it has to be
-// round-tripped through a puppeteer screenshot. The crop skips the corner gizmo
-// and the banner, which would otherwise dominate "where is the part".
+// Read the displayed camera and project the scan centre. This measures motion in
+// CSS pixels even on a gradient stage or when the edges of the scan are clipped.
 const CROP = stageCrop(rect)
-
 async function sample() {
+  const cameraState = await page.evaluate(() => {
+    const scene = window.__scanruler.scene()
+    const { camera } = scene.viewLink()
+    camera.updateMatrixWorld()
+    const box = scene.movedScanBox()
+    const center = box.getCenter(camera.position.clone()).project(camera)
+    const r = document.querySelector('.viewport canvas').getBoundingClientRect()
+    return {
+      at: [r.x + (center.x + 1) * r.width / 2, r.y + (1 - center.y) * r.height / 2],
+      scale: camera.projectionMatrix.elements[5],
+      rotation: camera.quaternion.toArray(),
+    }
+  })
   const png = await page.screenshot({ clip: CROP, encoding: 'base64' })
-  const m = await page.evaluate(
-    (b64) =>
-      new Promise((resolve) => {
-        const img = new Image()
-        img.onload = () => {
-          const W = 200
-          const H = 140
-          const c = document.createElement('canvas')
-          c.width = W
-          c.height = H
-          const ctx = c.getContext('2d')
-          ctx.drawImage(img, 0, 0, W, H)
-          const d = ctx.getImageData(0, 0, W, H).data
-          let n = 0
-          let sx = 0
-          let sy = 0
-          let red = 0
-          const hits = []
-          for (let i = 0; i < d.length; i += 4) {
-            // The pivot marker is the only saturated red on the stage.
-            if (d[i] > 150 && d[i + 1] < 110 && d[i + 2] < 110) red++
-            // The stage is a flat warm grey (0xd7d5cf); anything else is part.
-            const off = Math.abs(d[i] - 215) + Math.abs(d[i + 1] - 213) + Math.abs(d[i + 2] - 207)
-            if (off <= 40) continue
-            const p = i / 4
-            n++
-            sx += p % W
-            sy += (p / W) | 0
-            hits.push([(p % W) / W, ((p / W) | 0) / H])
-          }
-          const step = Math.max(1, Math.floor(hits.length / 40))
-          resolve({
-            red,
-            area: n / (W * H),
-            cx: n ? sx / n / W : 0.5,
-            cy: n ? sy / n / H : 0.5,
-            spots: hits.filter((_, k) => k % step === 0),
-          })
-        }
-        img.src = 'data:image/png;base64,' + b64
-      }),
-    png,
-  )
-  const toClient = ([fx, fy]) => [CROP.x + fx * CROP.width, CROP.y + fy * CROP.height]
-  return { ...m, at: toClient([m.cx, m.cy]), spots: m.spots.map(toClient) }
+  const red = await page.evaluate(async (b64) => {
+    const img = new Image()
+    img.src = 'data:image/png;base64,' + b64
+    await img.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = 300
+    canvas.height = 200
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+    let count = 0
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] > 150 && pixels[i + 1] < 110 && pixels[i + 2] < 110) count++
+    }
+    return count
+  }, png)
+  return { ...cameraState, red }
 }
+const ballTargets = async () => [...await barEndPoints(page, false), ...await barEndPoints(page, true)]
 
 // ---- one finger orbits ----------------------------------------------------
 const framed = await sample()
-check(framed.area > 0.005, `the part is on screen to begin with — area ${framed.area.toFixed(4)}`)
+check((await ballTargets()).length > 0, "the framed scan has a visible ball")
 
 let g = await sweep([framed.at], [[framed.at[0] + 190, framed.at[1] + 80]])
 const orbiting = await sample()
@@ -142,8 +126,10 @@ const afterOrbit = await sample()
 check(orbiting.red > 0, `one finger orbits — pivot marker up (${orbiting.red} px)`)
 check(afterOrbit.red === 0, `the pivot clears when the finger lifts (${afterOrbit.red} px left)`)
 check(
-  Math.abs(afterOrbit.area - framed.area) < framed.area * 0.35,
-  `the orbit turned the part rather than moving it away — area ${framed.area.toFixed(4)} → ${afterOrbit.area.toFixed(4)}`,
+  Math.abs(framed.rotation.reduce((dot, q, i) => dot + q * afterOrbit.rotation[i], 0)) < 0.999 &&
+    afterOrbit.at[0] >= rect.x && afterOrbit.at[0] < rect.x + rect.w &&
+    afterOrbit.at[1] >= rect.y && afterOrbit.at[1] < rect.y + rect.h,
+  'the gesture changes the camera orientation and leaves the scan visible',
 )
 
 // ---- pinch zooms ----------------------------------------------------------
@@ -167,8 +153,8 @@ g = await sweep(s.from, s.to)
 await g.lift()
 const zoomedIn = await sample()
 check(
-  zoomedIn.area > zoomFrom.area * 1.3,
-  `spreading two fingers zooms in — area ${zoomFrom.area.toFixed(4)} → ${zoomedIn.area.toFixed(4)}`,
+  zoomedIn.scale > zoomFrom.scale * 1.3,
+  `spreading two fingers zooms in — projection scale ${zoomFrom.scale.toFixed(4)} → ${zoomedIn.scale.toFixed(4)}`,
 )
 
 s = pinchAbout(zoomFrom.at, 190, 55)
@@ -176,8 +162,8 @@ g = await sweep(s.from, s.to)
 await g.lift()
 const zoomedOut = await sample()
 check(
-  zoomedOut.area < zoomedIn.area * 0.8,
-  `pinching back zooms out — area ${zoomedIn.area.toFixed(4)} → ${zoomedOut.area.toFixed(4)}`,
+  zoomedOut.scale < zoomedIn.scale * 0.8,
+  `pinching back zooms out — projection scale ${zoomedIn.scale.toFixed(4)} → ${zoomedOut.scale.toFixed(4)}`,
 )
 
 // ---- two fingers pan ------------------------------------------------------
@@ -185,17 +171,11 @@ check(
 // gesture is a pure pan: the part has to follow the hand 1:1 and the pivot must
 // stay away.
 //
-// Pinched small first, and deliberately so. The measure is the centroid of the
-// part's pixels inside a fixed crop, so a part big enough to reach the edge of
-// that crop loses pixels on the leading side as it travels and its centroid
-// lags the hand — an artefact of the ruler, not of the pan. Small enough to
-// stay wholly inside the crop, the two agree to a pixel or two.
 s = pinchAbout((await sample()).at, 190, 70)
 g = await sweep(s.from, s.to)
 await g.lift()
 
 const before = await sample()
-check(before.area < 0.09, `the part is clear of the crop edges to pan — area ${before.area.toFixed(4)}`)
 const PAN = [150, -60]
 const pair = [
   [before.at[0] - 60, before.at[1]],
@@ -215,8 +195,9 @@ check(
 // ---- a pinch is not a pick ------------------------------------------------
 // Both fingers land and lift inside the click threshold, which is exactly the
 // shape of a tap: without the multi-touch latch this would seed a sphere.
-await page.click('[data-test="fit-sphere"]')
-const onPart = (await sample()).spots[0] ?? mid
+await panelClick(page, '[data-test="fit-sphere"]')
+const onPart = (await ballTargets())[0]
+check(Boolean(onPart), "the two-finger tap starts on the scan")
 await send('touchStart', [onPart])
 await sleep(50)
 await send('touchStart', [onPart, [onPart[0] + 90, onPart[1]]])
@@ -233,15 +214,17 @@ check(
 // ---- a tap still picks ----------------------------------------------------
 // Sweep the frame for a point that seeds a sphere: the gestures above left the
 // part wherever they left it, and this check is about the tap, not about aim.
-const target = await sample()
-check(target.spots.length > 0, `the part is still on screen to tap — area ${target.area.toFixed(4)}`)
+const targets = await ballTargets()
+check(targets.length > 0, 'the scan is visible after navigating')
 
 let picked = false
-for (const at of target.spots) {
+let pickedAt
+for (const at of targets) {
   if (picked) break
-  if (!(await page.$('[data-test="cancel-draft"]'))) await page.click('[data-test="fit-sphere"]')
+  if (!(await page.$('[data-test="cancel-draft"]'))) await panelClick(page, '[data-test="fit-sphere"]')
   await tap(at)
   picked = await previewReady(page, { tries: 60 })
+  if (picked) pickedAt = at
   if (!picked) await page.click('[data-test="cancel-draft"]').catch(() => {})
 }
 check(picked, 'a tap still picks after navigating')
@@ -268,8 +251,7 @@ if (picked) {
       .$eval('[data-test="paint-count"]', (e) => parseInt(e.textContent.replace(/[^\d]/g, ''), 10))
       .catch(() => 0)
 
-  const armed = await sample()
-  const on = armed.spots[Math.floor(armed.spots.length / 2)] ?? mid
+  const on = pickedAt
   g = await sweep([[on[0] - 14, on[1] - 8]], [[on[0] + 14, on[1] + 8]])
   const brushing = await sample()
   await g.lift()

@@ -21,7 +21,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { writeBinarySTL } from 'meshstep'
-import { canvasRect, check, click, finish, launchApp, loadScan, pickOption, previewReady, shotPath, sleep } from '../../../scripts/e2e-lib.mjs'
+import { canvasRect, check, click, finish, launchApp, viewOption, loadScan, pickOption, previewReady, shotPath, sleep } from '../../../scripts/e2e-lib.mjs'
 import { reverseHelpers } from './lib.mjs'
 import { blockScan } from '../../../scripts/e2e-fixtures.mjs'
 
@@ -77,7 +77,7 @@ const look = await re(() => {
   const scene = window.__re.scene()
   const bodies = window.__re.reScene()
   const body = [...bodies.bodyMeshes.values()][0]
-  return { bodyOpaque: !body.material.transparent, scanOpacity: scene.mesh.material.opacity, edges: bodies.bodyPicks.edgeLines.reduce((n, l) => n + l.geo.instanceCount, 0), edgeDepth: bodies.bodyPicks.edgeMaterial.depthTest, edgeWidth: bodies.bodyPicks.edgeMaterial.linewidth }
+  return { bodyOpaque: !body.material.transparent, scanOpacity: scene.mesh.material.opacity, edges: [...bodies.bodyPicks.edgeBlocks.values()].filter(b => b.line.visible).reduce((n, l) => n + l.geo.instanceCount, 0), edgeDepth: bodies.bodyPicks.edgeMaterial.depthTest, edgeWidth: bodies.bodyPicks.edgeMaterial.linewidth }
 })
 console.log('look:', JSON.stringify(look))
 check(look.bodyOpaque && look.scanOpacity === 1, 'the body and the scan are both drawn solid, each showing where it stands proud')
@@ -88,6 +88,8 @@ await page.screenshot({ path: shotPath('reverse-cad-body.png') })
 // The body's top lies 2 mm under the scan's, past the noise a face is let
 // off by: the see-through scan hides it from nothing, a click included.
 {
+  await viewOption(page, 'toggle-scan', 'toggle-translucent')
+  await page.waitForFunction(() => window.__re.scene().mesh.material.opacity < 1)
   const [tx, ty] = await re((x, y, z) => window.__re.reScene().bodyPicks.screenProjection()(x, y, z), W / 2 + 6, D / 2, 10)
   await page.mouse.move(tx, ty)
   await sleep(200)
@@ -98,6 +100,7 @@ await page.screenshot({ path: shotPath('reverse-cad-body.png') })
     return sel?.kind === 'bodyFace' ? sel.face.fingerprint.dir : null
   })
   check(picked !== null && picked[2] > 0.99, `a click on the scan's top picks the body's top through it (${JSON.stringify(picked)})`)
+  await viewOption(page, 'toggle-scan', 'toggle-translucent')
   await page.keyboard.press('Escape')
   await sleep(200)
 }
@@ -106,7 +109,10 @@ await page.screenshot({ path: shotPath('reverse-cad-body.png') })
 const rect = await canvasRect(page)
 await click(page, '[data-test=feature-fillet]')
 await page.waitForSelector('[data-test=fillet-editor]')
-check(await page.$eval('[data-test=fillet-chain]', (el) => el.checked), 'a fillet opens with tangent propagation on')
+const chain = await page.waitForSelector('[data-test=fillet-chain]')
+check(!(await chain.evaluate((el) => el.checked)), 'a fillet opens with one edge selected at a time')
+await chain.click()
+check(await chain.evaluate((el) => el.checked), 'tangent propagation can be enabled for the round')
 // The top front edge, by its fingerprint, through the store.
 await re(() => {
   const t = window.__re.topology(window.__re.store.getState().bodies[0].id)
@@ -210,7 +216,7 @@ await re(() => {
   window.__re.store.getState().setFeatureDraft({ offset: 1, history: true })
 })
 await page.waitForSelector('[data-test=move-face-plan]')
-check(/Sketch 1: the line under this face moves 1 mm out/.test(await page.$eval('[data-test=move-face-plan]', (el) => el.textContent)), 'a wall of a rounded block is traced to its sketch line')
+check(/Sketch\(1\): the line under this face moves 1 mm out/.test(await page.$eval('[data-test=move-face-plan]', (el) => el.textContent)), 'a wall of a rounded block is traced to its sketch line')
 await page.screenshot({ path: shotPath('reverse-cad-snap-wall.png') })
 await click(page, '[data-test=move-face-create]')
 await sleep(200)
@@ -231,7 +237,8 @@ const onMesh = await re(() => {
   }
   let points = 0
   let off = 0
-  for (const l of picks.edgeLines) {
+  for (const l of picks.edgeBlocks.values()) {
+    if (!l.line.visible) continue
     const a = l.geo.attributes.instanceStart.data.array
     for (let i = 0; i < a.length; i += 3, points++) if (!places.has(`${a[i]},${a[i + 1]},${a[i + 2]}`)) off++
   }
@@ -282,7 +289,7 @@ await re(() => window.__re.store.getState().setFeatureDraft({ offset: 1, history
 await page.waitForSelector('[data-test=move-face-plan]')
 const bothPlan = await page.$eval('[data-test=move-face-plan]', (el) => el.textContent)
 console.log('two faces:', bothPlan)
-check(/Extrude 1: To 12 → 13 mm/.test(bothPlan) && /Sketch 1/.test(bothPlan), 'the top goes into the extrude’s distance and the wall into its sketch line, as one edit')
+check(/Extrude 1: To 12 → 13 mm/.test(bothPlan) && /Sketch\(1\)/.test(bothPlan), 'the top goes into the extrude’s distance and the wall into its sketch line, as one edit')
 await click(page, '[data-test=move-face-create]')
 await sleep(200)
 await built()
@@ -374,6 +381,8 @@ const tookPoint = await re(() => {
 })
 check(tookPoint, 'the Project tool is armed on the sheet')
 await page.screenshot({ path: shotPath('reverse-cad-sketch-face.png') })
-await click(page, '[data-test=sketch-finish]')
+await page.keyboard.press('Enter')
+await page.waitForFunction(() => !window.__re.store.getState().sketchDraft)
+check(true, 'Enter finishes the sketch on the face')
 
 await finish(browser, consoleErrors)

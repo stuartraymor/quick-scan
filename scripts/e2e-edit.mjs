@@ -101,17 +101,20 @@ check(await saveEnabled(), 'the re-opened fit previews from its stored seeds')
 const editedCount = (await rowTexts(page)).length
 check(editedCount === 2, `no element was added while editing (${editedCount} rows)`)
 
-await page.$eval('[data-test="draft-name"]', (e) => {
-  e.value = ''
-})
-await page.type('[data-test="draft-name"]', 'Ball A')
+const nameField = await page.waitForSelector('[data-test="draft-name"]', { visible: true })
+await nameField.click()
+await page.keyboard.down('Control')
+await page.keyboard.press('a')
+await page.keyboard.up('Control')
+await page.keyboard.type('Ball A')
+check(await nameField.evaluate((input) => input.value) === 'Ball A', 'typing replaces the entire previous name')
 await click(page, '[data-test="create-element"]')
 await sleep(400)
 
 const rowsAfter = await rowTexts(page)
 console.log('after save:', JSON.stringify(rowsAfter))
 check(rowsAfter.length === 2, `still two elements after saving (${rowsAfter.length})`)
-check(rowsAfter[0].includes('Ball A'), 'the element was renamed in place')
+check(rowsAfter[0].startsWith('Ball A'), 'the element was renamed in place')
 const diameterAfter = await diameterOf(0)
 check(
   Math.abs(diameterAfter - diameterBefore) < 1e-6,

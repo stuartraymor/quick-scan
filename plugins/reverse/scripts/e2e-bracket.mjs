@@ -22,7 +22,7 @@ import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { importStep } from 'meshstep'
-import { parsePLY } from '../../../src/core/parsers/ply.ts'
+import { createServer } from 'vite'
 import { check, click, downloadsTo, fail, finish, launchApp, loadScan, pickOption, repoFile, shotPath, sleep } from '../../../scripts/e2e-lib.mjs'
 
 const SCAN = process.env.SCAN ?? repoFile('fridgeBracket.ply')
@@ -46,7 +46,21 @@ await loadScan(page, SCAN, { timeout: 300_000 })
 // worker, the viewport, the store. An extrusion along Z then follows the
 // channel; in the scanner's frame the channel lies tilted and a prism
 // along Z leaves the scan by millimetres at both ends.
-const ply = parsePLY(readFileSync(SCAN).buffer)
+async function readScan(path) {
+  const server = await createServer({
+    configFile: false,
+    optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, hmr: false, watch: null },
+  })
+  try {
+    const { parsePLY } = await server.ssrLoadModule('/src/core/parsers/ply.ts')
+    const bytes = readFileSync(path)
+    return parsePLY(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength))
+  } finally {
+    await server.close()
+  }
+}
+const ply = await readScan(SCAN)
 const frame = principalAxes(ply.positions)
 console.log('principal spread:', frame.spread.map((v) => v.toFixed(1)))
 // The principal axis is a few degrees off the channel's: the hook at one
@@ -92,10 +106,17 @@ check(Boolean(aligned), 'the part is aligned, its length along Z')
 // is the profile that fits: the outer skin's envelope shelled would need
 // the channel's mouth opened as well as its ends. The slice is fitted, its
 // corners inferred, what stays open closed.
+const inspectorButton = await page.$('[data-test=show-tool-inspector]')
+if (inspectorButton && await inspectorButton.isVisible()) await inspectorButton.click()
+await page.waitForSelector('[data-test=sketch-plane-select]', { visible: true })
 await pickOption(page, '[data-test=sketch-plane-select]', 'XY plane through the centre')
 await page.waitForSelector('[data-test=sketch-editor]')
 await page.waitForFunction(() => /slice chain/.test(document.querySelector('[data-test=sketch-plane]')?.textContent ?? ''), { timeout: 60_000 })
 console.log('plane:', await page.$eval('[data-test=sketch-plane]', (el) => el.textContent))
+await page.$eval('[data-test=sketch-fit-all]', (button) => {
+  const section = button.closest('details')
+  if (section && !section.open) section.querySelector('summary').click()
+})
 await click(page, '[data-test=sketch-fit-all]')
 await sleep(1500)
 const counts = () => page.$eval('[data-test=sketch-counts]', (el) => el.textContent)

@@ -17,6 +17,7 @@ import {
   fail,
   finish,
   launchApp,
+  panelClick,
   loadScan,
   repoFile,
   rowTexts,
@@ -42,7 +43,8 @@ const exists = (sel) => page.$(sel).then((h) => h !== null)
 /** Fit a plane by clicking the first of the given spots that yields one. */
 async function fitPlane(spots) {
   for (const [fx, fy] of spots) {
-    await click(page, '[data-test="fit-plane"]')
+    const draft = await page.$('[data-test="draft-status"]')
+    if (!draft || !(await draft.isVisible())) await panelClick(page, '[data-test="fit-plane"]')
     await page.mouse.click(rect.x + rect.w * fx, rect.y + rect.h * fy)
     await sleep(350)
     if (await saveEnabled(4_000)) return [fx, fy]
@@ -67,11 +69,11 @@ if (!first) {
 check(await exists('[data-test="orient-ref"]'), 'the align dropdown is there from the first element on')
 const offered = await page.$$eval('[data-test="orient-ref"] option', (os) => os.map((o) => o.textContent))
 check(
-  ['XY plane', 'YZ plane', 'ZX plane'].every((n) => offered.includes(n)),
+  ['XY plane', 'YZ plane', 'XZ plane'].every((n) => offered.includes(n)),
   `the coordinate planes are offered (${JSON.stringify(offered)})`,
 )
 const baseDevs = []
-for (const name of ['XY plane', 'YZ plane', 'ZX plane']) {
+for (const name of ['XY plane', 'YZ plane', 'XZ plane']) {
   await selectByLabel(page, '[data-test="orient-ref"]', name)
   await sleep(150)
   const t = await text('[data-test="orient-deviation"]')
@@ -105,7 +107,7 @@ if (!second) {
 const measuredNote = await text('.draftbox .dro-note')
 check(!(await exists('[data-test="orient-relation"]')), 'no relation is offered before a reference is chosen')
 
-await selectByLabel(page, '[data-test="orient-ref"]', 'Plane 1')
+await selectByLabel(page, '[data-test="orient-ref"]', 'Plane(1)')
 await sleep(200)
 check(await exists('[data-test="orient-relation"]'), 'choosing a reference brings up the relation')
 const dev = await text('[data-test="orient-deviation"]')
@@ -154,7 +156,7 @@ check(
 await page.select('[data-test="orient-ref"]', '')
 await sleep(150)
 check(!(await exists('[data-test="orient-relation"]')), 'None takes the alignment off again')
-await selectByLabel(page, '[data-test="orient-ref"]', 'Plane 1')
+await selectByLabel(page, '[data-test="orient-ref"]', 'Plane(1)')
 await sleep(150)
 
 // ---- create it, re-open it -------------------------------------------------
@@ -162,11 +164,12 @@ await click(page, '[data-test="create-element"]')
 await sleep(300)
 const rows = await rowTexts(page)
 check(rows.length === 2, `two planes in the list (${JSON.stringify(rows)})`)
-const edits = await page.$$('[data-test="edit-element"]')
-await edits[1].click()
-await sleep(300)
+const repeat = await page.$('[data-test="cancel-draft"]')
+if (repeat && await repeat.isVisible()) await repeat.click()
+await page.click('button[data-test="explorer-element-2"]', { count: 2 })
+await page.waitForSelector('[data-test="orient-ref"]', { visible: true })
 const reopened = await page.$eval('[data-test="orient-ref"]', (e) => e.selectedOptions[0]?.textContent)
-check(reopened === 'Plane 1', `re-opening brings the alignment back (${reopened})`)
+check(reopened === 'Plane(1)', `re-opening brings the alignment back (${reopened})`)
 await click(page, '[data-test="cancel-draft"]')
 await page.screenshot({ path: shotPath('e2e-orient-3-created.png') })
 
