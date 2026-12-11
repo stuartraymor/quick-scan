@@ -30,6 +30,8 @@ import { ExtendSurfaceDialog, useExtendDialog } from '../ui/ExtendSurfaceDialog'
 import { PipeDialog, usePipeDialog } from '../ui/PipeDialog'
 import { AutoFreeformDialog, useAutoFreeformDialog } from '../ui/AutoFreeformDialog'
 import { WrapSurfaceDialog, useWrapSurfaceDialog } from '../ui/WrapSurfaceDialog'
+import { selectedReferenceRegions } from '../../../src/state/regionSelectionStore'
+import { regionContainsFace } from '../../../src/core/referenceRegions'
 import { FreeformSketchDialog, useFreeformSketchDialog } from '../ui/FreeformSketchDialog'
 import { Icon, type IconName } from '../../../src/ui/icons'
 import { anyChanged, PartChoice, PartKey, PartOption, type ViewSwitch } from '../../../src/ui/PartKey'
@@ -390,6 +392,12 @@ export function useReversePlugin(host: PluginHost): PluginRuntime {
     const scene = sceneRef.current
     if (!scene || !pointer || (side !== 'extrudeTo' && side !== 'extrudeFrom')) return null
     if (!useReverse.getState().extrudeDraft || !useRePrefs.getState().extrudeSnap) return null
+    const regions = selectedReferenceRegions()
+    if (regions.length) {
+      const hit = scene.scanHitAt(pointer.x, pointer.y)
+      const face = hit && scene.referenceFaceId(hit.faceIndex)
+      return hit && face !== null && regions.some(r => regionContainsFace(r.faces, face)) ? hit.point : null
+    }
     return reSceneOf(scene).scanPointAt(pointer.x, pointer.y)
   }
   const showSnap = (point: Vec3 | null) => {

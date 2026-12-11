@@ -20,9 +20,9 @@ import { DatumStage, type StagePlanes } from './datumStage'
 import { RegionColors } from './regionColors'
 import { fieldRampUniforms, setFieldRamp } from './fieldRamp'
 import { paintField, type Colormap, type FieldScale } from '../core/field/colormap'
-import { hiddenMaskOf, shownTriangles } from '../core/hiddenTriangles'
+import { hiddenMaskOf, shownTriangles, triangleLookup } from '../core/hiddenTriangles'
 import { ReferenceRegionOverlay } from './ReferenceRegionOverlay'
-import type { ReferenceRegion, RegionCut } from '../core/referenceRegions'
+import { regionContainsFace, type ReferenceRegion, type RegionCut } from '../core/referenceRegions'
 import { SurfaceMarking, colorToRgb, type PaintBrush } from './marking'
 import { ExtendGrips, isPluginSide, isSectionSide, type GripSide, type PluginGrip } from './extendGrips'
 import { liftPoint } from '../core/section/lift'
@@ -142,6 +142,8 @@ export interface PickHit {
    *  adding, where a pick can do both. */
   ctrlKey: boolean
 }
+
+export interface ReferenceRegionHover { id: number; clientX: number; clientY: number }
 
 /** A point picked on the scan while setting up an alignment — the same marker
  *  the split picker's scenes place, so it is defined once, in PickScene. */
@@ -460,6 +462,7 @@ export class SceneManager {
 
   onPick: ((hit: PickHit) => void) | null = null
   onHover: ((hit: PickHit | null) => void) | null = null
+  onReferenceRegionHover: ((hit: ReferenceRegionHover | null) => void) | null = null
   /** A click on an element while element picking is on — with where the
    *  click was, for a chip bar to stand by. */
   onElementPick: ((id: number, clientX: number, clientY: number) => void) | null = null
@@ -511,6 +514,7 @@ export class SceneManager {
         this.grips.putAwayWhile(this.marking.gestureArmed())
         this.overlays.setPreviewBrushing(this.marking.gestureArmed())
         this.updateHover()
+        if (this.referenceOverlay.updateHoverBorder(this.camera)) this.invalidate()
         this.updateWandCursor()
         // Anything held at a fixed size on screen — the picked-point markers —
         // has to be re-scaled when the zoom changes. A no-op on the frames it
@@ -961,8 +965,10 @@ export class SceneManager {
     // the pointer the grip set: the grip's stands.
     const gripCursor = this.grips.cursor()
     if (gripCursor !== null) this.viewport.renderer.domElement.style.cursor = gripCursor
+    const previewRegion = at && !covered && !stepped && !this.marking.gestureArmed() && this.referenceOverlay.hasRegions()
+    const hit = at && (this.hoverEnabled || previewRegion) ? this.pick(at.x, at.y) : null
+    this.updateReferenceHover(previewRegion ? hit : null)
     if (!this.hoverEnabled) return
-    const hit = at ? this.pick(at.x, at.y) : null
     // Silence is worth reporting once, not every frame the cursor spends off
     // the part.
     if (!hit && !this.hoverWasHit) return
@@ -1928,6 +1934,7 @@ export class SceneManager {
     dress(this.mesh, scanPlanes)
     this.referenceClip = scanPlanes
     this.referenceOverlay.clip(scanPlanes)
+    this.hoverDirty = true
     dress(this.cloudPoints, scanPlanes)
     dress(this.nominalMesh, sectioned ? planes : null)
     for (const layer of this.layers) layer.clippingChanged?.(planes, sectioned)
@@ -2348,24 +2355,87 @@ export class SceneManager {
   private fullIndex: THREE.BufferAttribute | null = null
 
   private readonly referenceOverlay = new ReferenceRegionOverlay()
+  private readonly referenceTriangleLookup = new WeakMap<Uint32Array, ReturnType<typeof triangleLookup>>()
   private referenceRegions: readonly ReferenceRegion[] = []
   private selectedReferenceRegions: readonly number[] = []
+  private focusReferenceOnly = false
+  private referenceHover: ReferenceRegionHover | null = null
 
-  setReferenceRegions(regions: readonly ReferenceRegion[], selected: readonly number[]): void {
-    if (this.referenceRegions === regions && this.selectedReferenceRegions === selected) return
+  setReferenceRegions(regions: readonly ReferenceRegion[], selected: readonly number[], focusOnly = false): void {
+    if (this.referenceRegions === regions && this.selectedReferenceRegions === selected && this.focusReferenceOnly === focusOnly) return
     this.referenceRegions = regions
     this.selectedReferenceRegions = selected
+    this.focusReferenceOnly = focusOnly
     this.drawReferenceRegions()
   }
 
   private referenceClip: THREE.Plane[] | null = null
 
   private drawReferenceRegions(): void {
+    this.updateReferenceHover(null)
     const source = this.mesh && !this.editedShown && this.referenceRegions.length ? this.scanFileTriangles() : null
     if (source && this.mesh) {
-      this.referenceOverlay.draw(this.mesh, source, this.referenceRegions, this.selectedReferenceRegions, this.hiddenTriangleMask(), this.referenceClip)
+      const own = this.scanVertexCount()
+      this.referenceOverlay.draw(this.mesh, source, this.referenceRegions, this.selectedReferenceRegions, this.hiddenTriangleMask(), this.referenceClip,
+        vertex => vertex < own ? vertex : this.copyOf[vertex - own], this.focusReferenceOnly)
     } else this.referenceOverlay.clear()
+    this.hoverDirty = true
     this.invalidate()
+  }
+
+  private updateReferenceHover(hit: PickHit | null): void {
+    const face = hit && this.referenceFaceId(hit.faceIndex)
+    const region = face === null ? undefined : this.referenceRegions.find(r =>
+      this.referenceOverlay.showsRegion(r.id) && regionContainsFace(r.faces, face))
+    const next = region && hit ? { id: region.id, clientX: hit.clientX, clientY: hit.clientY } : null
+    const previous = this.referenceHover
+    if (previous?.id !== next?.id) {
+      this.referenceOverlay.setHovered(next?.id ?? null)
+      this.invalidate()
+    }
+    if (previous?.id === next?.id && previous?.clientX === next?.clientX && previous?.clientY === next?.clientY) return
+    this.referenceHover = next
+    this.onReferenceRegionHover?.(next)
+  }
+
+  referenceRegionLabel(id: number) {
+    if (!this.mesh?.visible) return null
+    const anchor = this.referenceOverlay.anchors.get(id)
+    return anchor ? this.screenPointOf(anchor) : null
+  }
+
+  /** Stable source triangles even when the rendered scan is clipped or hidden. */
+  referenceRegionTriangles(faces: ArrayLike<number>): Uint32Array | null {
+    const source = !this.editedShown && this.scanFileTriangles()
+    if (!source || faces.length === 0) return null
+    const own = this.scanVertexCount()
+    const triangles = new Uint32Array(3 * faces.length)
+    for (let i = 0; i < faces.length; i++) {
+      const face = faces[i]
+      if (!Number.isInteger(face) || face < 0 || face * 3 + 2 >= source.length) return null
+      for (let corner = 0; corner < 3; corner++) {
+        const vertex = source[3 * face + corner]
+        const index = vertex < own ? vertex : this.copyOf[vertex - own]
+        if (index === undefined || index >= own) return null
+        triangles[3 * i + corner] = index
+      }
+    }
+    return triangles
+  }
+
+  markReferenceRegion(faces: Uint32Array, color: string): void {
+    const source = !this.editedShown && this.scanFileTriangles()
+    const index = this.mesh?.geometry.getIndex()
+    if (!source || !index) return
+    const hidden = this.hiddenTriangleMask()
+    const triples: number[] = []
+    for (const face of faces) {
+      if (!hidden?.[face] && face * 3 + 2 < source.length) {
+        triples.push(source[face * 3], source[face * 3 + 1], source[face * 3 + 2])
+      }
+    }
+    const mask = hiddenMaskOf(index.array, triples).map(unselected => unselected ? 0 : 1)
+    this.marking.setExactFaces(mask, color)
   }
 
   /** Picks and marking use the BVH's drawn order. Regions persist source face IDs. */
@@ -2374,10 +2444,27 @@ export class SceneManager {
     const source = this.scanFileTriangles()
     if (!index || !source || this.editedShown || rendered < 0 || rendered * 3 + 2 >= index.count) return null
     const a = index.getX(rendered * 3), b = index.getX(rendered * 3 + 1), c = index.getX(rendered * 3 + 2)
-    for (let at = 0; at < source.length; at += 3) {
-      if (source[at] === a && source[at + 1] === b && source[at + 2] === c) return at / 3
+    let lookup = this.referenceTriangleLookup.get(source)
+    if (!lookup) {
+      lookup = triangleLookup(source)
+      this.referenceTriangleLookup.set(source, lookup)
     }
-    return null
+    return lookup(a, b, c)
+  }
+
+  referenceFacesAlong(start: PickHit, end: PickHit): Set<number> {
+    const origin = this.screenPointOf(start.point)
+    if (!origin) return new Set<number>()
+    const dx = end.clientX - origin.x, dy = end.clientY - origin.y
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 3))
+    const faces = new Set<number>()
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps
+      const hit = this.pick(origin.x + dx * t, origin.y + dy * t)
+      const face = hit && this.referenceFaceId(hit.faceIndex)
+      if (face !== null) faces.add(face)
+    }
+    return faces
   }
 
   referenceCut(start: PickHit, end: PickHit): RegionCut | null {
@@ -2474,7 +2561,7 @@ export class SceneManager {
   /** The scan's triangles in the order its file gives them, whatever is
    *  hidden and however the picking BVH has since reordered the drawn
    *  ones: what a saved mask of the hidden triangles counts along. */
-  private scanFileTriangles(): ArrayLike<number> | null {
+  private scanFileTriangles(): Uint32Array | null {
     const geometry = this.mesh?.geometry as THREE.BufferGeometry | undefined
     const index = geometry?.getIndex()
     if (!geometry || !index || geometry.groups.length > 1) return null
@@ -3331,7 +3418,11 @@ export class SceneManager {
   }
 
   setScanVisible(visible: boolean): void {
-    if (this.mesh) this.mesh.visible = visible
+    if (this.mesh && this.mesh.visible !== visible) {
+      this.mesh.visible = visible
+      this.hoverDirty = true
+      if (!visible) this.updateReferenceHover(null)
+    }
     this.invalidate()
   }
 
@@ -3541,6 +3632,7 @@ export class SceneManager {
     if (!this.mesh) return
     // A copy of the scan that went is not a copy of this one.
     this.setEditedMesh(null)
+    this.updateReferenceHover(null)
     this.referenceOverlay.clear()
     const geometry = this.mesh.geometry as THREE.BufferGeometry
     this.marking.meshDisposed()
@@ -3909,6 +4001,7 @@ export class SceneManager {
   }
 
   private disposeMesh(): void {
+    this.updateReferenceHover(null)
     this.referenceOverlay.clear()
     if (this.cloudPoints) {
       this.cloudPoints.removeFromParent()

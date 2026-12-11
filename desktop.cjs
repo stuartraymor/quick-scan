@@ -194,10 +194,39 @@ else {
           await wait(()=>button('region-run-auto') && !button('region-run-auto').disabled);
           button('region-run-auto').click();
           await wait(()=>button('region-tree-row'));
+          const row = button('region-tree-row');
+          row.querySelector('.explorer-item').click();
+          await wait(()=>button('region-viewport-label')?.textContent.includes(row.dataset.regionKind));
+          const marker = button('region-viewport-label').getBoundingClientRect();
+          const item = row.querySelector('.explorer-item');
+          item.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+          await wait(()=>!button('region-viewport-label'));
+          const canvas = document.querySelector('.viewport canvas');
+          canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: marker.left + marker.width / 2, clientY: marker.bottom + 7 }));
+          await wait(()=>button('region-viewport-hover')?.dataset.regionKind === row.dataset.regionKind);
+          const regionHover = button('region-viewport-hover').dataset.regionKind;
+          canvas.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+          await wait(()=>!button('region-viewport-hover'));
+          item.click();
+          await wait(()=>button('region-viewport-label'));
+          row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2, clientX: 160, clientY: 370 }));
+          const regionMenu = ['rename', 'color', 'triangles', 'delete'];
+          await wait(()=>regionMenu.every(action=>button('region-menu-'+action)));
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          await wait(()=>!button('region-menu'));
+          button('ribbon-split').click();
+          await wait(()=>button('region-panel')?.dataset.tool === 'split' && button('region-split-line') && button('region-run-split-auto'));
+          const splitPanel = !button('region-sensitivity') && !button('region-tool-wand');
+          if (!splitPanel) throw Error('The Split panel showed unrelated Auto Region or selection controls');
+          button('ribbon-auto-region').click();
+          await wait(()=>button('region-sensitivity') && button('region-roughness'));
+          if (button('tool-inspector').dataset.dock !== 'left') button('dock-inspector-left').click();
+          await wait(()=>button('tool-inspector').dataset.dock === 'left');
+          const regionUI = { splitPanel, hover: regionHover, label: button('region-viewport-label').textContent, menu: regionMenu, dock: button('tool-inspector').dataset.dock };
           await wait(()=>!document.querySelector('[data-test="save-project"]').disabled);
           document.querySelector('[data-test="save-project"]').click();
           const setup = ${Boolean(process.env.QUICKSCAN_AGENT_TEST_HOME)} ? await window.quickScanAgent.setup() : null;
-          return {title:document.title, mesh:document.querySelector('.file-info').textContent, region:button('region-tree-row').dataset.regionKind, theme:document.documentElement.dataset.theme, bridges:[typeof window.quickScanFiles, typeof window.quickScanUpdater, typeof window.quickScanAgent], recent:Array.isArray(await window.quickScanFiles.recent()), ...(setup ? {agentSetup:setup.apps} : {})};
+          return {title:document.title, mesh:document.querySelector('.file-info').textContent, region:row.dataset.regionKind, regionUI, theme:document.documentElement.dataset.theme, bridges:[typeof window.quickScanFiles, typeof window.quickScanUpdater, typeof window.quickScanAgent], recent:Array.isArray(await window.quickScanFiles.recent()), ...(setup ? {agentSetup:setup.apps} : {})};
         })()`);
         const saved = path.join(app.getPath('userData'), 'desktop-smoke.scanruler');
         for (let i=0; i<80 && !fs.existsSync(saved); i++) await new Promise(r=>setTimeout(r,250));
@@ -224,11 +253,15 @@ else {
           await wait(()=>document.querySelector('.file-info')?.textContent.includes('desktop-test.obj'));
           await wait(()=>document.querySelector('[data-test="region-tree-row"]'));
           const region = document.querySelector('[data-test="region-tree-row"]').dataset.regionKind;
+          document.querySelector('[data-test="ribbon-tab-region"]').click();
+          await wait(()=>document.querySelector('[data-test="region-panel"]'));
+          const regionDock = document.querySelector('[data-test="tool-inspector"]').dataset.dock;
           document.querySelector('[data-test="workspace-reverse"]').click();
           await wait(()=>/ready/.test(document.querySelector('[data-test="kernel-status"]')?.textContent??''));
-          return {mesh:document.querySelector('.file-info').textContent, region, kernel:document.querySelector('[data-test="kernel-status"]').textContent};
+          return {mesh:document.querySelector('.file-info').textContent, region, regionDock, kernel:document.querySelector('[data-test="kernel-status"]').textContent};
         })()`);
         if (!result.region || result.region !== result.reopened.region || result.theme !== 'dark') throw Error('Reference region or theme did not survive packaged desktop verification');
+        if (result.regionUI.dock !== result.reopened.regionDock) throw Error('Reference Regions docking did not survive reload');
         result.errors = errors.slice();
         if (process.env.QUICKSCAN_AGENT_TEST_HOME) {
           result.ai = await win.webContents.executeJavaScript(`(async()=>{
@@ -243,6 +276,62 @@ else {
             if(!button('ai-cloud'))throw Error('ChatGPT workspace controls are missing');
             return {local:state.local,desktop:state.desktop,tools:state.tools,workspace:state.tunnel};
           })()`);
+        }
+        if (process.env.QUICKSCAN_TEST_REGION_BRACKET === '1') {
+          win.reload();
+          await new Promise(resolve => win.webContents.once('did-finish-load', resolve));
+          result.bracket = await win.webContents.executeJavaScript(`(async () => {
+            const button = id => document.querySelector('[data-test="'+id+'"]');
+            const wait = async fn => {
+              for (let i=0; i<120; i++) {
+                if (fn()) return;
+                await new Promise(resolve => setTimeout(resolve, 200));
+              }
+              throw Error('Timed out waiting for bracket regeneration');
+            };
+            await wait(() => button('workspace-elements') && button('save-project'));
+            button('workspace-elements').click();
+            const name = 'fridgeBracket_01-reduced.3mf';
+            const response = await fetch('/samples/' + name);
+            if (!response.ok) throw Error('The bundled bracket scan is missing');
+            const transfer = new DataTransfer();
+            transfer.items.add(new File([await response.arrayBuffer()], name));
+            window.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }));
+            await wait(() => document.querySelector('.file-info')?.textContent.includes('288,582 triangles'));
+            button('ribbon-tab-region').click();
+            await wait(() => button('ribbon-auto-region') && !button('ribbon-auto-region').disabled);
+            button('ribbon-auto-region').click();
+            await wait(() => button('region-run-auto') && !button('region-run-auto').disabled);
+            const run = async () => {
+              const action = button('region-run-auto');
+              action.click();
+              await new Promise(requestAnimationFrame);
+              await wait(() => !action.disabled && /regions? found/.test(button('region-message')?.textContent));
+              return Array.from(document.querySelectorAll('[data-test="region-tree-row"]'), row => {
+                const title = row.querySelector('.explorer-item').title.split(' · ').at(-1);
+                return { kind: row.dataset.regionKind, triangles: Number(title.replace(/[^0-9]/g, '')) };
+              });
+            };
+            const found = await run();
+            const regenerated = await run();
+            const triangles = regenerated.reduce((sum, row) => sum + row.triangles, 0);
+            const planes = regenerated.filter(row => row.kind === 'Plane' && row.triangles > 5000).length;
+            if (triangles !== 288582 || regenerated.length > 36 || planes < 4 || JSON.stringify(found) !== JSON.stringify(regenerated)) {
+              throw Error('Auto Region did not reproduce the bracket regions');
+            }
+            const plane = document.querySelector('[data-test="region-tree-row"][data-region-kind="Plane"] .explorer-item');
+            plane.click();
+            await wait(() => button('region-viewport-label')?.textContent.includes('Plane'));
+            const label = button('region-viewport-label').getBoundingClientRect();
+            plane.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+            await wait(() => !button('region-viewport-label'));
+            document.querySelector('.viewport canvas').dispatchEvent(new PointerEvent('pointermove', {
+              bubbles: true, pointerType: 'mouse', clientX: label.left + label.width / 2, clientY: label.bottom + 7,
+            }));
+            await wait(() => button('region-viewport-hover')?.dataset.regionKind === 'Plane');
+            return { regions: regenerated.length, triangles, largePlanes: planes, hoverPlane: true };
+          })()`);
+          result.errors = errors.slice();
         }
         // Render verification frames without activating a user-facing window.
         await win.webContents.executeJavaScript('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CylinderGeometry } from 'three'
-import { launchApp, loadScan, MOD, OUT_DIR, shotPath } from '../../../scripts/e2e-lib.mjs'
+import { launchApp, loadScan, MOD, OUT_DIR, shotPath, sleep } from '../../../scripts/e2e-lib.mjs'
 
 const cylinder = new CylinderGeometry(20, 20, 40, 64, 12, true)
 const vertices = cylinder.getAttribute('position'), indices = cylinder.index
@@ -13,6 +14,7 @@ for (let i = 0; i < indices.count; i += 3) obj += `f ${indices.getX(i) + 1} ${in
 const file = join(OUT_DIR, 'wrap-cylinder.obj')
 writeFileSync(file, obj)
 const { browser, page, consoleErrors } = await launchApp()
+page.on('dialog', dialog => dialog.type() === 'beforeunload' ? dialog.accept() : dialog.dismiss())
 const button = '[data-test=ribbon-wrap-surface]', dialog = '[data-test=wrap-surface-dialog]'
 const tab = name => page.evaluate(name => Array.from(document.querySelectorAll('button')).find(e => e.textContent.trim() === name).click(), name)
 try {
@@ -100,4 +102,54 @@ try {
   assert.deepEqual(consoleErrors, [])
   await page.screenshot({ path: shotPath('wrap-surface-result.png') })
   console.log('PASS Wrap Surface selected through Edit Scan, selection survives workspace change, Low default, Cancel, Medium creation, undo/redo, dark theme')
+
+  await tab('Region')
+  await page.click('[data-test=ribbon-auto-region]')
+  await page.click('[data-test=region-run-auto]')
+  const cylinderRow = '[data-test=region-tree-row][data-region-kind=Cylinder] .explorer-item'
+  await page.waitForSelector(cylinderRow)
+  await page.click(cylinderRow)
+  const reference = await page.evaluate(() => {
+    const region = window.__scanruler.measure.getState().referenceRegions.find(r => r.kind === 'Cylinder')
+    return { id: region.id, triangles: Array.from(window.__scanruler.scene().referenceRegionTriangles(region.faces)) }
+  })
+  await tab('Freeform')
+  await page.click(button)
+  await page.waitForSelector(dialog)
+  assert.equal(await page.$eval('[data-test=wrap-reference-region]', e => Number(e.value)), reference.id)
+  assert.match(await page.$eval('[data-test=wrap-selection-count]', e => e.textContent), /triangles/)
+  await page.click('[data-test=wrap-surface-preview]')
+  await page.waitForSelector('[data-test=wrap-surface-preview-ready]', { timeout: 120000 })
+  await page.click('[data-test=wrap-surface-ok]')
+  await page.waitForSelector(dialog, { hidden: true, timeout: 120000 })
+  await page.waitForFunction(() => window.__re.store.getState().bodies.length === 2, { timeout: 120000 })
+  assert.deepEqual(await page.evaluate(() => window.__re.store.getState().features.at(-1).snapPatch.triangles), reference.triangles)
+  assert.deepEqual(consoleErrors, [])
+  console.log('PASS Wrap previews and builds from the selected Reference Region and stores its exact scan triangles')
+  const downloads = mkdtempSync(join(tmpdir(), 'quickscan-wrap-reference-'))
+  const cdp = await browser.target().createCDPSession()
+  await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads })
+  await tab('Main')
+  await page.click('[data-test=ribbon-save]')
+  let project
+  for (let tries = 0; tries < 100 && !project; tries++) {
+    project = readdirSync(downloads).find(name => name.endsWith('.scanruler'))
+    if (!project) await sleep(100)
+  }
+  assert.ok(project, 'the project download contains the wrapped region')
+  await page.reload({ waitUntil: 'networkidle0' })
+  const input = await page.waitForSelector('[data-test=project-input]')
+  await input.uploadFile(join(downloads, project))
+  await tab('Freeform')
+  await page.waitForFunction(() => window.__re.store.getState().bodies.length === 2, { timeout: 120000 })
+  assert.deepEqual(await page.evaluate(() => window.__re.store.getState().features.at(-1).snapPatch.triangles), reference.triangles)
+  assert.deepEqual(consoleErrors, [])
+  console.log('PASS reopening the project rebuilds the wrapped surface from the same exact triangles')
+  await page.click(button)
+  await page.waitForSelector(dialog)
+  assert.equal(await page.$eval('[data-test=wrap-reference-region]', el => el.value), '')
+  assert.equal(await page.$eval('[data-test=wrap-surface-preview]', el => el.disabled), true)
+  await page.select('[data-test=wrap-reference-region]', String(reference.id))
+  await page.waitForSelector('[data-test=wrap-surface-preview]:enabled')
+  await page.keyboard.press('Escape')
 } finally { await browser.close() }

@@ -98,6 +98,7 @@ export function useReverseRibbonActions(onExport: () => void, onCompare: () => v
   const primitivesToTrim = useStore((s) => s.elements.some((e) => ['plane', 'cylinder', 'cone', 'sphere'].includes(e.fit?.kind ?? '')))
   const busy = useStore((s) => s.busy)
   const fileName = useStore((s) => s.fileName)
+  const hasWrapRegions = useStore(s => s.referenceRegions.some(region => region.visible))
   const extractable = useStore((s) => s.elements.some((e) => e.fit && ['plane', 'cylinder', 'cone', 'sphere', 'torus'].includes(e.fit.kind)) || s.sections.some((x) => x.kind === 'shadow'))
   const picking = useDeviation((s) => s.picking)
   const locked = busy || state.building || state.playback !== null || picking || state.editing
@@ -232,7 +233,7 @@ export function useReverseRibbonActions(onExport: () => void, onCompare: () => v
       !!conversionTarget, 'Select one Freeform surface first.'),
     freeformObj: action(chooseFreeformObj),
     freeformSketch: action(() => useFreeformSketchDialog.getState().setOpen(true), !!fileName && state.features.some(f => f.kind === 'network'), 'Create a 3D sketch on the scan first.'),
-    wrapSurface: action(openWrapSurface, !!fileName && (reverseSession()?.sceneRef.current?.paintedVertices().length ?? 0) >= SURFACE_MIN_REGION, 'Select a region of the scan first.'),
+    wrapSurface: action(openWrapSurface, !!fileName && (hasWrapRegions || (reverseSession()?.sceneRef.current?.paintedVertices().length ?? 0) >= SURFACE_MIN_REGION), 'Select a region of the scan first.'),
     newFreeform: action(() => useFreeformEditor.getState().setOpen(true), !!fileName, 'Import a scan first.'),
     autoFreeform: action(() => useAutoFreeformDialog.getState().setOpen(true), !!fileName, 'Import a scan first.'),
     surface: action(startSurfaceFit, !!fileName, 'Import a scan first.'),

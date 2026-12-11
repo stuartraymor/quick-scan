@@ -20,6 +20,7 @@ import { change, featureNamed, type Json, re, ready } from './reCommandCore'
 import { requireFreeName } from './reFeatureCommands'
 import { scanPaths } from './reNetworkCommands'
 import { regionOf, SURFACE_REGION_LIMIT, SURFACE_REGION_MAX } from './reSurfaceRegion'
+import { scanPatchPaths, type FreeformScanPatch } from '../core/freeform/scanPatch'
 
 const TOLERANCE_MM = 0.05
 const DENSITIES = ['low', 'medium', 'fine'] as const
@@ -103,7 +104,7 @@ export const freeformWrap: Command<{
 }
 
 /** Prepare the same cage for temporary preview and committed commands. */
-export async function prepareWrapCage(s: Awaited<ReturnType<typeof ready>>, region: RegionIn, density: WrapDensity, closure: WrapClosure = 'chord', axis?: { dir: Vec3; radius?: number }, iterations = 8) {
+export async function prepareWrapCage(s: Awaited<ReturnType<typeof ready>>, region: RegionIn, density: WrapDensity, closure: WrapClosure = 'chord', axis?: { dir: Vec3; radius?: number }, iterations = 8, patch?: FreeformScanPatch) {
   // The region: the vertices given, or read off the scan.
   let vertices: number[]
   if (Array.isArray(region)) {
@@ -115,7 +116,8 @@ export async function prepareWrapCage(s: Awaited<ReturnType<typeof ready>>, regi
   await s.syncScan()
   const scene = s.sceneRef.current
   const positions = scene?.scanPositions() ?? null
-  const indices = scene?.scanIndices() ?? null
+  const exact = patch && positions ? scanPatchPaths(positions, patch) : null
+  const indices = exact?.indices ?? scene?.scanIndices() ?? null
   if (!scene || !positions || !indices) throw new CommandError('unavailable', 'A wrap reads the scan as the viewport holds it — this needs the ScanRuler page with the scan shown.')
   const count = positions.length / 3
   if (vertices.some((v) => !Number.isInteger(v) || v < 0 || v >= count)) return invalid(`region: a vertex is not one of the scan’s ${count}.`)
@@ -132,7 +134,7 @@ export async function prepareWrapCage(s: Awaited<ReturnType<typeof ready>>, regi
 
   // The cage snapped over the region only: the chord closing the ring runs through the part and holds.
   const closest = regionClosest(wrap.fit, density, (() => {
-    const paths = scanPaths(s)
+    const paths = exact ?? scanPaths(s)
     return (p: Vec3) => {
       const c = paths.closest(p)
       return c ? { point: c.point, distance: c.distance } : null

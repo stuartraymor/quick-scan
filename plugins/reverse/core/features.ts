@@ -1139,13 +1139,14 @@ export interface FreeformFeature extends FeatureFlags {
   ask?: FreeformAsk
   /** Where the snap reaches, where a wrap set it; the whole scan otherwise. */
   snapRegion?: FreeformSnapRegion
+  snapPatch?: import('./freeform/scanPatch').FreeformScanPatch
   /** Made from a patch network's curves (reverse.freeform.from_sketch): which, and at what Resolution, to make the cage anew from. */
   fromSketch?: { network: number; resolution: number }
   visible: boolean
 }
 
 /** What a freeform feature holds besides its name. */
-export type FreeformData = Pick<FreeformFeature, 'positions' | 'faces' | 'creases' | 'steps' | 'snap' | 'snapType' | 'fitToScan' | 'autoFreeform' | 'refitTolerance' | 'ask' | 'snapRegion' | 'fromSketch'>
+export type FreeformData = Pick<FreeformFeature, 'positions' | 'faces' | 'creases' | 'steps' | 'snap' | 'snapType' | 'fitToScan' | 'autoFreeform' | 'refitTolerance' | 'ask' | 'snapRegion' | 'snapPatch' | 'fromSketch'>
 
 /** A Fill Surface: a surface through a grid of points (core/fill.ts), QUICKSURFACE's Fill Surface of a four-sided loop with every edge Contact. The grid is kept, so the surface is rebuilt without the scan or the sketch it was made from. A sheet body of its own. */
 export interface FillFeature extends FeatureFlags {

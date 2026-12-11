@@ -45,7 +45,9 @@ export function combineFreeforms(features: readonly FreeformFeature[]): Freeform
     if (f.suppressed) throw new Error('Suppressed Freeform surfaces cannot be merged.')
     if (f.ask || f.fromSketch) throw new Error('Merge requires editable control surfaces without Offset, Thicken or sketch regeneration.')
     if (f.steps !== first.steps || (f.fitToScan !== false) !== (first.fitToScan !== false) || f.snap !== first.snap ||
-        f.snapType !== first.snapType || f.refitTolerance !== first.refitTolerance || regionKey(f.snapRegion) !== regionKey(first.snapRegion)) {
+        f.snapType !== first.snapType || f.refitTolerance !== first.refitTolerance || regionKey(f.snapRegion) !== regionKey(first.snapRegion) ||
+        f.snapPatch?.vertexCount !== first.snapPatch?.vertexCount || f.snapPatch?.triangles.length !== first.snapPatch?.triangles.length ||
+        f.snapPatch?.triangles.some((vertex, index) => vertex !== first.snapPatch?.triangles[index])) {
       throw new Error('The Freeform surfaces must use the same refinement, surface fitting and mesh snapping settings before Merge.')
     }
   }

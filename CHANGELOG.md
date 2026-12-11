@@ -1,3 +1,29 @@
+## Quick Scan 1.4.46
+
+- Use flat interiors to keep larger faces together on dense scans and preserve smaller planar faces on the bracket.
+- Draw the visible perimeter of a hovered reference region in its assigned color.
+
+## Quick Scan 1.4.45
+
+- Keep coarse cylindrical walls whole at high Auto Region sensitivity, preserve small detached analytic surfaces, and recognize tapered shoulders as cones.
+- Add 30 Auto Region tests that check surface completeness, triangle assignment, and repeatable regeneration.
+
+## Quick Scan 1.4.44
+
+- Keep noisy planar faces together in Auto Region and absorb small scan fragments into adjacent surfaces while retaining their triangle IDs.
+- Give Split Region a focused panel with a two-point line preview, an option to limit the cut, geometry splitting, and marked-area splitting.
+- Match the Region inspector to the standard panel width, with spaced icons and horizontal scrolling when resized.
+
+## Quick Scan 1.4.43
+
+- Highlight the reference region under the pointer in the viewport and show its name and fitted geometry type.
+
+## Quick Scan 1.4.42
+
+- Add a Reference Regions context menu for rename, color, delete and exact triangle selection. Highlight selected regions and show their fitted geometry type on the model.
+- Reuse selected regions in Extrude and Wrap Surface. Wrapped surfaces keep their triangle selection when the project reopens.
+- Resize command panels, dock them left or right, or float them. Quick Scan remembers each command's layout and shows a bottom scrollbar in a narrow Region panel.
+
 ## Quick Scan 1.4.41
 
 - Add the Region tab with Auto Region, Group, Split and Insert. Use the existing scan selection tools and manage the results in Reference Regions.

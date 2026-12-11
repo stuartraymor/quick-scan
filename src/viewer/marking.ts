@@ -674,6 +674,18 @@ export class SurfaceMarking {
     return this.wandFaces?.index === index ? this.wandFaces.mask : undefined
   }
 
+  setExactFaces(mask: Uint8Array, colorHex: string): void {
+    const graph = this.triangleGraph()
+    if (!graph || mask.length !== graph.count) return
+    this.clearPaint()
+    this.ctx.setPaintColor(colorToRgb(colorHex))
+    this.finishFaceSelection(graph, mask, true)
+    const attr = this.ctx.paintAttr()
+    if (attr) attr.needsUpdate = true
+    this.ctx.invalidate()
+    this.ctx.onPaintChange(this.ctx.regions.paintCount)
+  }
+
   private copyFaceSelection(index: THREE.BufferAttribute, graph: TriangleGraph): Uint8Array {
     const current = this.selectedWandFaces(index)
     if (current) return current.slice()

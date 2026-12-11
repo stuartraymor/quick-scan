@@ -38,6 +38,7 @@ export function PlaneSelect({ value, testId, placeholder, onChange }: { value: P
     const name = { x: 'YZ', y: 'XZ', z: 'XY' }[value.axis]
     options.push({ key: planeKey(value), label: name + ' offset plane', ref: value, group: 'Coordinate planes' })
   }
+  if (value?.kind === 'fitted') options.push({ key: 'fitted', label: value.label ?? 'Fitted plane', ref: value, group: 'Fitted plane' })
   const re = useReverse
   const hint = (key: string | null) => {
     const o = key ? options.find((x) => x.key === key) : undefined

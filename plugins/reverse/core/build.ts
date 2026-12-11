@@ -28,8 +28,7 @@ import { deviationSampler } from './freeform/previewDeviation'
 // kept build holds them.
 
 import { buildEditedSurface, polynomialOfFit } from './editedSurface'
-import type { NominalSurface } from '../../../src/core/deviation/surface'
-import { emptyHit } from '../../../src/core/deviation/surface'
+import { emptyHit, NominalSurface } from '../../../src/core/deviation/surface'
 import { computeVertexNormals } from '../../../src/core/geometry/normals'
 import { roundSurface } from './roundSurface'
 import { IGES_SEW_MM, isIgesImport } from './exchange/igesToStep'
@@ -79,6 +78,7 @@ import type { ManifoldToplevel } from 'manifold-3d'
 import { HAIR_MM, JOINING, stepsOfJoin, type StepBetween } from './stepsBetween'
 import { cutElsewhereWords, cutsElsewhere } from './cutElsewhere'
 import { ScanPaths } from '../../../src/core/geometry/scanPath'
+import { scanPatchPaths } from './freeform/scanPatch'
 import { type NetworkBodies, type NetworkReading, readNetwork } from './network'
 import { EXTEND_MAX_FRACTION, EXTEND_NOT_A_PATCH, EXTEND_SAMPLES, type ExtendBoundaryEdge, type ExtendSide, extendGrid } from './extend'
 import { type FreeformMade, freeformBody } from './freeform/make'
@@ -1033,10 +1033,10 @@ export class Builder {
     if (step.snap) {
       if (!this.scan || !this.scanPositions) throw new Error('The cage is to be taken onto the scan, and the scan is not here.')
       if (!this.paths) this.paths = new ScanPaths(this.scanPositions, this.scan.index)
-      const paths = this.paths
+      const paths = step.snapPatch ? scanPatchPaths(this.scanPositions, step.snapPatch) : this.paths
       const whole = (p: Vec3) => paths.closest(p)?.point ?? null
       if (step.snapType === 'ray') {
-        const scan = this.scan
+        const scan = step.snapPatch ? new NominalSurface(paths.positions, paths.indices.slice()) : this.scan
         const reach = snapRayReach(cage)
         closest = (point, normal) => {
           const cast = (p: Vec3) => scan.projectAlong(p, normal, reach)
@@ -1045,7 +1045,7 @@ export class Builder {
       } else closest = step.snapRegion ? regionSnap(step.snapRegion, whole) : whole
     }
     const scan = this.scan
-    const smoothReference = closest && scan && (step.refitTolerance || scan.triangleCount <= 8000) && step.snapType !== 'ray' && !step.snapRegion
+    const smoothReference = closest && scan && (step.refitTolerance || scan.triangleCount <= 8000) && step.snapType !== 'ray' && !step.snapRegion && !step.snapPatch
       ? { tolerance: step.refitTolerance,
           closest: (point: Vec3) => this.paths!.closest(point)?.point ?? null,
           projectAlong: (point: Vec3, axis: Vec3, reach: number) => scan.projectAlong(point, axis, reach) }

@@ -6,6 +6,7 @@
 // others would have to reach for it.
 
 import { create } from 'zustand'
+import { useInspectorLayout } from './inspectorLayoutStore'
 
 /** The things this tool does of itself. The mesh workspaces share the scan,
  *  the scene and the camera, differing only in what is drawn on top of the
@@ -102,7 +103,10 @@ export const useShell = create<ShellState>()((set) => ({
   setAppMenuOpen: (appMenuOpen) => set({ appMenuOpen }),
   inspectorMode: 'floating',
   setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),
-  resetLayout: () => set({ ribbonTab: 'main', workspace: 'elements', inspectorMode: 'floating', inspectorOpen: true, appMenuOpen: false, regionTool: null }),
+  resetLayout: () => {
+    useInspectorLayout.getState().reset()
+    set({ ribbonTab: 'main', workspace: 'elements', inspectorMode: 'floating', inspectorOpen: true, appMenuOpen: false, regionTool: null })
+  },
   setInspectorMode: (inspectorMode) => set({ inspectorMode, inspectorOpen: true }),
   // A tab shows its commands and nothing else, as QUICKSURFACE's do: the tool
   // panel stays as it was until a command opens it.

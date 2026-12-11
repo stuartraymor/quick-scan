@@ -22,6 +22,11 @@ import { createPortal } from 'react-dom'
 import { useShell } from '../../../src/state/shellStore'
 import { useGripLabels } from '../state/gripLabelStore'
 import { useRePrefs } from '../state/rePrefs'
+import { fitPlaneTLS } from '../../../src/core/fit/plane'
+import { sketchFrameOn } from '../../../src/core/section/frame'
+import { useRegionSelection } from '../../../src/state/regionSelectionStore'
+import { useStore } from '../../../src/state/store'
+import { reverseSession } from '../app/reSession'
 
 /** QUICKSURFACE's Snapping box on an extrude: with it ticked, an end arrow
  *  dragged over the scan goes through the scan point under the cursor. The
@@ -35,7 +40,7 @@ function SnappingRow() {
       <span>
         Snapping
         <InfoDot title="Snapping">
-          <p>Drag an end arrow over the scan and the end goes through the scan point under the cursor, marked with a yellow dot. Off the scan the arrow drags freely.</p>
+          <p>Drag an end arrow over the scan to snap to the point under the cursor. A selected Reference Region limits snapping to its triangles.</p>
         </InfoDot>
       </span>
     </label>
@@ -49,6 +54,10 @@ export function ExtrudeEditor() {
   const features = useReverse((s) => s.features)
   const bodies = useReverse((s) => s.bodies)
   const preview = useReverse((s) => s.preview)
+  const selectedIds = useRegionSelection(s => s.ids)
+  const referenceRegions = useStore(s => s.referenceRegions)
+  const selectedRegions = referenceRegions.filter(region => region.visible && selectedIds.includes(region.id))
+  const planarRegion = selectedRegions.length === 1 && selectedRegions[0].kind === 'Plane' ? selectedRegions[0] : null
   const len = useLength()
   const describeFace = describeFaceIn(len.units)
   const re = useReverse
@@ -76,6 +85,16 @@ export function ExtrudeEditor() {
     re.getState().commitExtrude()
   }
   const extent = draft.extent
+  const endOnRegion = () => {
+    if (!planarRegion) return
+    const scene = reverseSession()?.sceneRef.current
+    const positions = scene?.scanPositions()
+    const triangles = scene?.referenceRegionTriangles(planarRegion.faces)
+    const fit = positions && triangles && fitPlaneTLS(positions, [...new Set(triangles)])
+    const frame = fit && sketchFrameOn({ origin: [fit.nx * fit.d, fit.ny * fit.d, fit.nz * fit.d], normal: [fit.nx, fit.ny, fit.nz] })
+    if (!frame) { useStore.getState().setStatus('Could not fit a plane to the selected region.'); return }
+    set({ extent: { kind: 'toPlane', from: 'from' in extent ? extent.from : 0, plane: { kind: 'fitted', frame, label: planarRegion.name } } })
+  }
   // The distance an extent switched to starts at: 10 mm, or half an inch.
   const start = len.fromDisplay(len.step(10))
   // A join or a cut needs a body made before this feature — a solid one: a
@@ -123,6 +142,11 @@ export function ExtrudeEditor() {
       {!draft.surface && <PreviewLine preview={preview} testPrefix="extrude" />}
       <AnalysisRow testPrefix="extrude" />
       <SnappingRow />
+      {selectedRegions.length > 0 && <p className="hint" data-test="extrude-region-snap-scope">
+        Snap scope: {selectedRegions.length === 1 ? selectedRegions[0].name : `${selectedRegions.length} reference regions`}
+      </p>}
+      <button type="button" data-test="extrude-to-reference-region" disabled={!!draft.surface || !planarRegion} onClick={endOnRegion}
+        title="Select one planar Reference Region in Objects to use its fitted plane as the end of the extrusion.">To selected plane region</button>
       {(() => {
         // QUICKSURFACE's Solid box: ticked, the closed regions as a solid;
         // unticked, the sketch's pieces — an open chain will do — as a

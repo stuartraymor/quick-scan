@@ -2,6 +2,7 @@ import { NominalSurface } from '../../../src/core/deviation/surface'
 import { snapRayReach } from '../core/freeform/snap'
 import { regionSnap } from '../core/freeform/wrap'
 import { useStore } from '../../../src/state/store'
+import { scanPatchPaths } from '../core/freeform/scanPatch'
 import { deviationSampler } from '../core/freeform/previewDeviation'
 import { useLength } from '../../../src/app/useUnits'
 import type { FreeformDeviationRange } from '../viewer/freeformEditorLayer'
@@ -177,18 +178,25 @@ export function FreeformEditor() {
   const [newSnapType, setNewSnapType] = useState<'closest' | 'ray'>('closest')
   const snapType = feature ? feature.snapType ?? 'closest' : newSnapType
   const snapRegion = feature?.snapRegion
+  const snapPatch = feature?.snapPatch
   const scanName = useStore(state => state.fileName)
   const scanTriangles = useStore(state => state.triangleCount)
   const scanAlignment = useStore(state => state.appliedAlignment)
   const deviationReference = useMemo(() => ({}), [scene, scanName, scanTriangles, scanAlignment])
-  const refitPreview = !!feature?.refitTolerance && !feature.ask && !snapRegion && feature.fitToScan !== false && snapType !== 'ray'
+  const refitPreview = !!feature?.refitTolerance && !feature.ask && !snapRegion && !snapPatch && feature.fitToScan !== false && snapType !== 'ray'
+  const patchPaths = useMemo(() => {
+    const positions = scene?.scanPositions()
+    if (!positions || !snapPatch) return null
+    try { return scanPatchPaths(positions, snapPatch) } catch { return null }
+  }, [scene, scanName, scanTriangles, scanAlignment, snapPatch])
   const raySurface = useMemo(() => {
     if ((!snap || (snapType !== 'ray' && !refitPreview)) && display !== 'deviation' || !scanName || !scanTriangles) return null
     const session = reverseSession()
     if (!session) return null
-    const paths = scanPaths(session)
+    const paths = snapPatch ? patchPaths : scanPaths(session)
+    if (!paths) return null
     return new NominalSurface(paths.positions, paths.indices.slice())
-  }, [snap, snapType, refitPreview, display, scene, scanName, scanTriangles, scanAlignment])
+  }, [snap, snapType, refitPreview, display, scene, scanName, scanTriangles, scanAlignment, snapPatch, patchPaths])
   const refitProjector = useMemo(() => refitPreview && raySurface
     ? raySurface.projectAlong.bind(raySurface) : undefined, [refitPreview, raySurface])
   const measureLiveDeviation = useMemo(() => raySurface
@@ -205,10 +213,11 @@ export function FreeformEditor() {
     if (!snap) return undefined
     const session = reverseSession()
     if (!session) return undefined
-    const closest = (point: Vec3) => scanPaths(session).closest(point)
+    if (snapPatch && !patchPaths) return undefined
+    const closest = (point: Vec3) => (patchPaths ?? scanPaths(session)).closest(point)
     const project = snapRegion ? regionClosestIn(snapRegion, closest) : closest
     return (point: Vec3) => project(point)?.point ?? null
-  }, [snap, snapRegion, scene])
+  }, [snap, snapRegion, snapPatch, patchPaths, scene])
   useEffect(() => {
     if (!scene) return
     const restoreOutput = scene.useAnalysisOutput(wide => backdrop.current?.toggleAttribute('data-wide-gamut', wide))
@@ -678,7 +687,7 @@ export function FreeformEditor() {
       {display === 'deviation' && <div className="ff-tolerance">
           <button type="button" data-test="freeform-refit-tolerance"
             title="Refit an open, uncreased quad surface using Closest Point snapping"
-            disabled={!cage || !snap || working || snapType === 'ray' || !!feature?.ask || !!feature?.snapRegion ||
+            disabled={!cage || !snap || working || snapType === 'ray' || !!feature?.ask || !!feature?.snapRegion || !!feature?.snapPatch ||
               cage.creases.length > 0 || cage.faces.length > 32 || cage.faces.some(face => face.length !== 4) || topology(cage).closed || tolerance <= .001}
             onClick={() => cage && void commit(cage, selection, snap, snapType, true, tolerance)}>Refit to tolerance</button>
         <div className={'ff-tolerance-ramp' + (colouring === 'pass-fail' ? ' ff-pass-fail' : '')} aria-hidden="true" />

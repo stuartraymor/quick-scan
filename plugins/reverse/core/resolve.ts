@@ -473,7 +473,7 @@ export function resolveFeatures(
     if (f.kind === 'freeform') {
       if (f.faces.length === 0) cages.set(f.id, null)
       else {
-        const cage = { kind: 'freeform' as const, id: f.id, name: f.name, positions: f.positions, faces: f.faces, creases: f.creases, steps: f.steps, snap: f.snap && f.fitToScan !== false, ...(f.snapType ? { snapType: f.snapType } : {}), ...(f.refitTolerance ? { refitTolerance: f.refitTolerance } : {}), ...(f.ask ? { ask: f.ask } : {}), ...(f.snapRegion ? { snapRegion: f.snapRegion } : {}) }
+        const cage = { kind: 'freeform' as const, id: f.id, name: f.name, positions: f.positions, faces: f.faces, creases: f.creases, steps: f.steps, snap: f.snap && f.fitToScan !== false, ...(f.snapType ? { snapType: f.snapType } : {}), ...(f.refitTolerance ? { refitTolerance: f.refitTolerance } : {}), ...(f.ask ? { ask: f.ask } : {}), ...(f.snapRegion ? { snapRegion: f.snapRegion } : {}), ...(f.snapPatch ? { snapPatch: f.snapPatch } : {}) }
         cages.set(f.id, cage)
         steps.push(cage)
       }

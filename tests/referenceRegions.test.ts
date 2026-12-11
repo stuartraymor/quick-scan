@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest'
-import { CylinderGeometry, LatheGeometry, SphereGeometry, TorusGeometry, Vector2, type BufferGeometry } from 'three'
+import { BoxGeometry, CylinderGeometry, LatheGeometry, SphereGeometry, TorusGeometry, Vector2, type BufferGeometry } from 'three'
 import { buildMeshGraph } from '../src/core/geometry/buildGraph'
 import { appendRegions, DEFAULT_REGION_OPTIONS, RegionClassifier } from '../src/core/referenceRegions'
 import { packRegions, unpackRegions } from '../src/core/project/referenceRegions'
@@ -24,6 +24,29 @@ describe('Reference Regions', () => {
     const patches = new RegionClassifier(graph).segment(options)
     expect(patches.map(r => r.kind).sort()).toEqual(['Cylinder', 'Plane', 'Plane', 'Sphere'])
     expect(patches.flatMap(r => Array.from(r.faces)).sort((a, b) => a - b)).toEqual(Array.from({ length: graph.triangleCount }, (_, i) => i))
+  })
+
+  it('keeps six noisy planar sides as planes across the sensitivity range', () => {
+    const geometry = new BoxGeometry(40, 26, 16, 50, 36, 24)
+    const positions = Float32Array.from(geometry.attributes.position.array)
+    for (let i = 0; i < positions.length; i += 3) {
+      const x = positions[i], y = positions[i + 1], z = positions[i + 2]
+      const wave = Math.sin(8.17 * x + 3.67 * y + 5.21 * z)
+      positions[i] += 0.07 * wave
+      positions[i + 1] += 0.07 * Math.sin(4.41 * x - 7.19 * y + 6.13 * z)
+      positions[i + 2] += 0.07 * Math.sin(6.11 * x + 5.37 * y - 3.47 * z)
+    }
+    const graph = buildMeshGraph({ kind: 'indexed', positions, indices: Uint32Array.from(geometry.index!.array) })
+    const classifier = new RegionClassifier(graph)
+    for (const sensitivity of [1, 5, 10]) {
+      const patches = classifier.segment({ sensitivity, roughness: 4 })
+      expect(patches.map(p => p.kind), 'sensitivity ' + sensitivity).toEqual(Array(6).fill('Plane'))
+      for (const side of geometry.groups) {
+        const first = side.start / 3, end = first + side.count / 3
+        const matching = patches.map(p => p.faces.filter(face => face >= first && face < end).length)
+        expect(Math.max(...matching)).toBeGreaterThan((end - first) * 0.99)
+      }
+    }
   })
 
   it('automatically splits a grouped patch and classifies the pieces inside its scope', () => {

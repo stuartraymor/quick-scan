@@ -22,6 +22,34 @@ const hashOf = (a: number, b: number, c: number): number => {
   return (h ^ (h >>> 16)) >>> 0
 }
 
+function triangleSlots(triangles: ArrayLike<number>): Uint32Array {
+  const count = Math.floor(triangles.length / 3)
+  let size = 16
+  while (size < count * 2) size *= 2
+  const slots = new Uint32Array(size)
+  for (let t = 0; t < count; t++) {
+    let at = hashOf(triangles[t * 3], triangles[t * 3 + 1], triangles[t * 3 + 2]) & (size - 1)
+    while (slots[at] !== 0) at = (at + 1) & (size - 1)
+    slots[at] = t + 1
+  }
+  return slots
+}
+
+/** Find an ordered corner triple in source order. For coincident duplicates,
+ * the first matching triangle is the same one a sequential lookup finds. */
+export function triangleLookup(triangles: ArrayLike<number>): (a: number, b: number, c: number) => number | null {
+  const slots = triangleSlots(triangles)
+  const mask = slots.length - 1
+  return (a, b, c) => {
+    let at = hashOf(a, b, c) & mask
+    for (let s = slots[at]; s !== 0; at = (at + 1) & mask, s = slots[at]) {
+      const k = 3 * (s - 1)
+      if (triangles[k] === a && triangles[k + 1] === b && triangles[k + 2] === c) return s - 1
+    }
+    return null
+  }
+}
+
 /** Which of `full`'s triangles `shown` leaves out: a byte a triangle, 1 where
  *  it is hidden. Both are corner triples, and a triangle is the same one
  *  when its three corners are, in their order — the BVH moves whole
@@ -36,15 +64,8 @@ export function hiddenMaskOf(full: ArrayLike<number>, shown: ArrayLike<number>):
   // An open-addressed table of the shown triangles, each slot a triangle's
   // number plus one; a triangle found is taken out of the table's reckoning
   // by its `used` flag, so a second copy in `full` looks further.
-  let bits = 4
-  while (1 << bits < count * 2) bits++
-  const size = 1 << bits
-  const slots = new Uint32Array(size)
-  for (let t = 0; t < count; t++) {
-    let at = hashOf(shown[t * 3], shown[t * 3 + 1], shown[t * 3 + 2]) & (size - 1)
-    while (slots[at] !== 0) at = (at + 1) & (size - 1)
-    slots[at] = t + 1
-  }
+  const slots = triangleSlots(shown)
+  const size = slots.length
   const used = new Uint8Array(count)
   for (let t = 0; t < total; t++) {
     const a = full[t * 3]

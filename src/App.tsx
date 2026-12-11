@@ -65,6 +65,9 @@ import { explorerConfirms, useExplorer } from './state/explorerStore'
 import { ToolInspector } from './ui/ToolInspector'
 import { ReferenceRegionPanel } from './ui/ReferenceRegionPanel'
 import { useReferenceRegions } from './app/useReferenceRegions'
+import { ReferenceRegionLabels } from './ui/ReferenceRegionLabels'
+import { ReferenceRegionCutPreview } from './ui/ReferenceRegionSplit'
+import { useRegionHover } from './state/regionSelectionStore'
 import { RecoveryBar } from './ui/RecoveryBar'
 import { ModelRolledBar } from './ui/ModelRolledBar'
 import { AgentDataWarning } from './ui/AgentDataWarning'
@@ -2162,7 +2165,8 @@ export default function App() {
           }}
         />
         <ToolInspector regionCommand={region.active && region.tool ? {
-          title: ({ select: 'Reference Regions', auto: 'Auto Region', group: 'Group', split: 'Split', insert: 'Insert' })[region.tool],
+          title: ({ select: 'Reference Regions', auto: 'Auto Region', group: 'Group', split: 'Split Region', insert: 'Insert' })[region.tool],
+          layoutKey: region.tool === 'split' ? 'split-region' : undefined,
           body: <ReferenceRegionPanel region={region} selection={{ onClear: region.clear, onHide: () => handleHideTriangles('selected'), onIsolate: () => handleHideTriangles('unselected'), onShowAll: handleShowHidden }} />,
         } : undefined} suspended={picking} context={active?.toolContext} onScanStep={handlePrepareStep} scanFooter={<PrepareScanWizard onStep={handlePrepareStep} commitBlocked={active?.panelCommitBlocked} />}>
         {onDeviation ? (
@@ -2253,6 +2257,7 @@ export default function App() {
             <Viewer
               onReady={(s) => {
                 sceneRef.current = s
+                s.onReferenceRegionHover = (hover) => useRegionHover.setState({ hover })
                 // What is hidden is the viewport's to hold; the count the
                 // ribbon reads and the mask the project saves follow it,
                 // whoever hid, showed or replaced the scan.
@@ -2477,6 +2482,8 @@ export default function App() {
                 : 'UNCALIBRATED — the file declares no scale, so sizes are pixels. Calibrate against a known length in the panel.'}
             </div>
           )}
+          {(workspace === 'elements' || workspace === 'reverse') && <ReferenceRegionLabels scene={sceneRef} regions={region.regions} selected={region.selected} />}
+          {region.active && region.lineStart && <ReferenceRegionCutPreview start={region.lineStart} scene={sceneRef} />}
           {!region.active && !interactiveAlignOpen && stageHint && workspace === 'elements' && <div className="hintchip">{stageHint}</div>}
           {!region.active && !interactiveAlignOpen && !stageHint && workspace === 'elements' && fileName && hintText && (
             <div className="hintchip" data-test="hint-chip">

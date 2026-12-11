@@ -17,14 +17,14 @@
 .desktop-ribbon .ribbon-menu button:hover:not(:disabled) { background: #cce8ff; }
 .desktop-ribbon .ribbon-menu button:disabled { color: #999; opacity: 1; }
 .re-menu, .picklist, .partmenu { border-radius: 0; }
-.tool-inspector[data-mode='floating'] { width: 286px; border-radius: 1px; box-shadow: 0 3px 12px #0003; }
+.tool-inspector[data-mode='floating'] { width: var(--inspector-width, 286px); border-radius: 1px; box-shadow: 0 3px 12px #0003; }
 .tool-inspector .inspector-titlebar { min-height: 28px; padding: 0 2px 0 8px; gap: 3px; border-bottom: 0; background: #f0f0f0; }
 .tool-inspector .inspector-titlebar > .icon { display: none; }
 .tool-inspector .inspector-titlebar > strong { font: 11px/1.4 var(--ui); }
 .tool-inspector .inspector-titlebar > button { width: 26px; height: 26px; border-radius: 0; font-size: 17px; }
 .tool-inspector .inspector-titlebar > button:last-child:hover { background: #c42b1c; color: #fff; border-color: transparent; }
-.tool-inspector [data-test='toggle-inspector-dock'] { opacity: 0; }
-.tool-inspector:hover [data-test='toggle-inspector-dock'], .tool-inspector:focus-within [data-test='toggle-inspector-dock'] { opacity: 1; }
+.tool-inspector :is([data-test='toggle-inspector-dock'], .inspector-dock-left) { opacity: 0; }
+.tool-inspector:is(:hover, :focus-within) :is([data-test='toggle-inspector-dock'], .inspector-dock-left) { opacity: 1; }
 .tool-inspector .inspector-body > .panel { padding: 8px 10px 10px; font: 11px/1.4 var(--ui); }
 .tool-inspector .inspector-body[hidden], .tool-inspector .inspector-command-slot[hidden] { display: none; }
 .tool-inspector .group { padding: 0 0 9px; margin: 0 0 9px; gap: 5px; }

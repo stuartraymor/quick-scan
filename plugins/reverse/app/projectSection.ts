@@ -270,6 +270,13 @@ export function validateFeatureJson(e: Record<string, unknown>): void {
       }
       for (const k of ['radius', 't0', 't1', 'start', 'sweep', 'margin']) fields(r, k, 'number', 'freeform.snapRegion')
     }
+    if (e.snapPatch !== undefined) {
+      const patch = object(e.snapPatch, 'freeform.snapPatch')
+      const triangles = array(patch.triangles, 'freeform.snapPatch.triangles')
+      const count = patch.vertexCount
+      if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 3 || !triangles.length || triangles.length % 3 ||
+          triangles.some(v => typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v >= count)) invalid('freeform.snapPatch')
+    }
     if (e.fromSketch !== undefined) {
       const from = object(e.fromSketch, 'freeform.fromSketch')
       fields(from, 'network', 'number', 'freeform.fromSketch')
