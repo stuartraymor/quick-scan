@@ -75,7 +75,8 @@ function NumberField({ value, onValid, min, label, test, disabled }: { value: nu
     onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); e.currentTarget.blur() } }} />
 }
 
-export function ExtractSelection({ count, onHide, onIsolate, onShowAll, onClear }: {
+export function ExtractSelection({ count, onHide, onIsolate, onShowAll, onClear, prefix = 'extract', onGesture, pickingRegions = false, hasRegionSelection = false }: {
+  prefix?: string; onGesture?: () => void; pickingRegions?: boolean; hasRegionSelection?: boolean
   count: number; onHide: () => void; onIsolate: () => void; onShowAll: () => void; onClear: () => void
 }) {
   const m = useMark()
@@ -83,17 +84,17 @@ export function ExtractSelection({ count, onHide, onIsolate, onShowAll, onClear 
   const canSelectThrough = m.gesture !== null && m.gesture !== 'wand'
   const throughTitle = m.gesture === 'wand' ? 'Magic Wand grows from the clicked sheet'
     : m.gesture === null ? 'Choose a marking tool to select through the mesh' : 'Select through all mesh layers'
-  const toolOn = (t: Tool) => t.id === 'through' ? canSelectThrough && m.backfaces : m.gesture === t.id
+  const toolOn = (t: Tool) => t.id === 'through' ? canSelectThrough && m.backfaces : !pickingRegions && m.gesture === t.id
   const pick = (t: Tool) => {
     if (t.id === 'through') m.setBackfaces(!m.backfaces)
-    else m.setGesture(t.id)
+    else { onGesture?.(); m.setGesture(t.id) }
   }
   const none = count === 0
   return <>
       <div className="qs-iconrow qs-extract-tools" role="toolbar" aria-label="Selection tools">
         {extractionTools.map((t) => (
           <button key={String(t.id)} className={toolOn(t) ? 'on' : undefined} aria-pressed={toolOn(t)}
-            data-test={`extract-tool-${t.id ?? 'navigate'}`} disabled={t.id === 'through' && !canSelectThrough}
+            data-test={`${prefix}-tool-${t.id ?? 'navigate'}`} disabled={t.id === 'through' && !canSelectThrough}
             title={t.id === 'through' ? throughTitle : t.title} aria-label={t.title} onClick={() => pick(t)}>
             <Icon name={t.icon} size={20} />
           </button>
@@ -101,28 +102,28 @@ export function ExtractSelection({ count, onHide, onIsolate, onShowAll, onClear 
       </div>
       <div className="qs-degrees">
         {m.gesture === 'segments' ? <input type="range" min={0} max={100} step={1}
-          aria-label="Segment sensitivity" data-test="extract-segment-slider" value={m.segmentSensitivity}
+          aria-label="Segment sensitivity" data-test={`${prefix}-segment-slider`} value={m.segmentSensitivity}
           onChange={e => m.setSegmentSensitivity(Number(e.target.value))} /> : <>
         <input type="range" min={WAND_MIN_DEG} max={WAND_MAX_DEG} step={0.01} value={m.wandDegrees} disabled={m.wandConnected} aria-label="Sensitivity in degrees"
-          data-test="extract-degrees-slider" onChange={(e) => m.setWandDegrees(Number(e.target.value))} />
-        <WandDegreesField />
+          data-test={`${prefix}-degrees-slider`} onChange={(e) => m.setWandDegrees(Number(e.target.value))} />
+        <WandDegreesField testId={`${prefix}-degrees`} />
         <span>degrees</span></>}
       </div>
       <label className="checkrow">
-        <input type="checkbox" checked={m.wandConnected} disabled={m.gesture === 'segments'} data-test="extract-connected" onChange={(e) => m.setWandConnected(e.target.checked)} />
+        <input type="checkbox" checked={m.wandConnected} disabled={m.gesture === 'segments'} data-test={`${prefix}-connected`} onChange={(e) => m.setWandConnected(e.target.checked)} />
         <span>Select all connected triangles</span>
       </label>
       <div className="qs-iconrow" role="toolbar" aria-label="Selection options">
-        <button data-test="extract-enlarge" disabled={none} title="Enlarge currently selected area" onClick={() => m.resize(1)}><Icon name="enlarge" size={20} /></button>
-        <button data-test="extract-shrink" disabled={none} title="Shrink currently selected area" onClick={() => m.resize(-1)}><Icon name="shrink" size={20} /></button>
-        <button data-test="extract-isolate" disabled={none} title="Isolate (leave selected and hide others)" onClick={onIsolate}><Icon name="isolate" size={20} /></button>
-        <button data-test="extract-hide" disabled={none} title="Hide selected triangles" onClick={onHide}><Icon name="hide" size={20} /></button>
-        <button data-test="extract-show-all" disabled={hidden === 0} title="Shows all hidden triangles if any" onClick={onShowAll}><Icon name="show" size={20} /></button>
-        <button data-test="extract-deselect" disabled={none} title="Deselect all selected triangles (Ctrl + Q)" onClick={onClear}><Icon name="deselect" size={20} /></button>
+        <button data-test={`${prefix}-enlarge`} disabled={none} title="Enlarge currently selected area" onClick={() => m.resize(1)}><Icon name="enlarge" size={20} /></button>
+        <button data-test={`${prefix}-shrink`} disabled={none} title="Shrink currently selected area" onClick={() => m.resize(-1)}><Icon name="shrink" size={20} /></button>
+        <button data-test={`${prefix}-isolate`} disabled={none} title="Isolate (leave selected and hide others)" onClick={onIsolate}><Icon name="isolate" size={20} /></button>
+        <button data-test={`${prefix}-hide`} disabled={none} title="Hide selected triangles" onClick={onHide}><Icon name="hide" size={20} /></button>
+        <button data-test={`${prefix}-show-all`} disabled={hidden === 0} title="Shows all hidden triangles if any" onClick={onShowAll}><Icon name="show" size={20} /></button>
+        <button data-test={`${prefix}-deselect`} disabled={none && !hasRegionSelection} title="Deselect all selected triangles (Ctrl + Q)" onClick={onClear}><Icon name="deselect" size={20} /></button>
         {/* QUICKSURFACE ends this row with Select all; inverting an empty selection selects everything. */}
-        <button data-test="extract-select-all" title="Select all triangles" onClick={() => { onClear(); m.invert() }}><Icon name="all" size={20} /></button>
+        <button data-test={`${prefix}-select-all`} title="Select all triangles" onClick={() => { onClear(); m.invert() }}><Icon name="all" size={20} /></button>
       </div>
-      <p className="qs-count" data-test="extract-count">{none ? 'Nothing selected' : `${count.toLocaleString('en-US')} points selected`}</p>
+      <p className="qs-count" data-test={`${prefix}-count`}>{none ? 'Nothing selected' : `${count.toLocaleString('en-US')} points selected`}</p>
   </>
 }
 

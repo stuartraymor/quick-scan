@@ -187,10 +187,17 @@ else {
           const d = new DataTransfer(); d.items.add(new File(['v 0 0 0\\nv 10 0 0\\nv 0 10 0\\nf 1 2 3\\n'], 'desktop-test.obj'));
           window.dispatchEvent(new DragEvent('drop', {dataTransfer:d,bubbles:true,cancelable:true}));
           await wait(()=>document.querySelector('.file-info')?.textContent.includes('1 triangles'));
+          const button = id => document.querySelector('[data-test="'+id+'"]');
+          button('ribbon-tab-region').click();
+          await wait(()=>button('ribbon-auto-region') && !button('ribbon-auto-region').disabled);
+          button('ribbon-auto-region').click();
+          await wait(()=>button('region-run-auto') && !button('region-run-auto').disabled);
+          button('region-run-auto').click();
+          await wait(()=>button('region-tree-row'));
           await wait(()=>!document.querySelector('[data-test="save-project"]').disabled);
           document.querySelector('[data-test="save-project"]').click();
           const setup = ${Boolean(process.env.QUICKSCAN_AGENT_TEST_HOME)} ? await window.quickScanAgent.setup() : null;
-          return {title:document.title, mesh:document.querySelector('.file-info').textContent, bridges:[typeof window.quickScanFiles, typeof window.quickScanUpdater, typeof window.quickScanAgent], recent:Array.isArray(await window.quickScanFiles.recent()), ...(setup ? {agentSetup:setup.apps} : {})};
+          return {title:document.title, mesh:document.querySelector('.file-info').textContent, region:button('region-tree-row').dataset.regionKind, theme:document.documentElement.dataset.theme, bridges:[typeof window.quickScanFiles, typeof window.quickScanUpdater, typeof window.quickScanAgent], recent:Array.isArray(await window.quickScanFiles.recent()), ...(setup ? {agentSetup:setup.apps} : {})};
         })()`);
         const saved = path.join(app.getPath('userData'), 'desktop-smoke.scanruler');
         for (let i=0; i<80 && !fs.existsSync(saved); i++) await new Promise(r=>setTimeout(r,250));
@@ -215,10 +222,13 @@ else {
           const d = new DataTransfer(); d.items.add(new File([new Uint8Array(${JSON.stringify(bytes)})], 'desktop-smoke.scanruler'));
           window.dispatchEvent(new DragEvent('drop',{dataTransfer:d,bubbles:true,cancelable:true}));
           await wait(()=>document.querySelector('.file-info')?.textContent.includes('desktop-test.obj'));
+          await wait(()=>document.querySelector('[data-test="region-tree-row"]'));
+          const region = document.querySelector('[data-test="region-tree-row"]').dataset.regionKind;
           document.querySelector('[data-test="workspace-reverse"]').click();
           await wait(()=>/ready/.test(document.querySelector('[data-test="kernel-status"]')?.textContent??''));
-          return {mesh:document.querySelector('.file-info').textContent, kernel:document.querySelector('[data-test="kernel-status"]').textContent};
+          return {mesh:document.querySelector('.file-info').textContent, region, kernel:document.querySelector('[data-test="kernel-status"]').textContent};
         })()`);
+        if (!result.region || result.region !== result.reopened.region || result.theme !== 'dark') throw Error('Reference region or theme did not survive packaged desktop verification');
         result.errors = errors.slice();
         if (process.env.QUICKSCAN_AGENT_TEST_HOME) {
           result.ai = await win.webContents.executeJavaScript(`(async()=>{

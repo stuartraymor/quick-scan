@@ -220,6 +220,7 @@ export function createProjectIo(deps: ProjectIoDeps) {
       // A member saved in other units is read in millimetres from them again,
       // the way it was when it came in; the manifest checked the value.
       if (scanFile) scan = await prepareScan(meshClient, sceneRef.current, bundleFiles([scanFile, ...companions])!, creaseSetting(useStore.getState()), alignment ?? undefined, meshUnitsOf(manifest.scan?.units) ?? 'mm') // units-ok: the file's own units, an id
+      if (manifest.scan?.referenceRegions && manifest.scan.referenceRegions.triangleCount !== scan?.mesh.triangleCount) throw new Error('Reference Regions do not match the project scan.')
       if (nominalFile) nominal = await prepareNominal(meshClient, sceneRef.current, nominalFile, meshUnitsOf(ref?.units) ?? 'mm') // units-ok: the file's own units, an id
       if (imageFile) image = await prepareImage(imageFile)
 

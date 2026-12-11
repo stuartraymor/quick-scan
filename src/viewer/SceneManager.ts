@@ -21,6 +21,8 @@ import { RegionColors } from './regionColors'
 import { fieldRampUniforms, setFieldRamp } from './fieldRamp'
 import { paintField, type Colormap, type FieldScale } from '../core/field/colormap'
 import { hiddenMaskOf, shownTriangles } from '../core/hiddenTriangles'
+import { ReferenceRegionOverlay } from './ReferenceRegionOverlay'
+import type { ReferenceRegion, RegionCut } from '../core/referenceRegions'
 import { SurfaceMarking, colorToRgb, type PaintBrush } from './marking'
 import { ExtendGrips, isPluginSide, isSectionSide, type GripSide, type PluginGrip } from './extendGrips'
 import { liftPoint } from '../core/section/lift'
@@ -1237,6 +1239,7 @@ export class SceneManager {
     this.fieldWritten = null
     this.writeFieldAttrs()
     geometry.computeBoundsTree()
+    this.drawReferenceRegions()
     // A cap over the closed shells alone is cut from the old triangles.
     this.applySlice()
     this.invalidate()
@@ -1923,6 +1926,8 @@ export class SceneManager {
     }
     const scanPlanes = this.clipBoxPlanes ? [...(planes ?? []), ...this.clipBoxPlanes] : planes
     dress(this.mesh, scanPlanes)
+    this.referenceClip = scanPlanes
+    this.referenceOverlay.clip(scanPlanes)
     dress(this.cloudPoints, scanPlanes)
     dress(this.nominalMesh, sectioned ? planes : null)
     for (const layer of this.layers) layer.clippingChanged?.(planes, sectioned)
@@ -2342,6 +2347,68 @@ export class SceneManager {
   private readonly scanTriangleOrder = new WeakMap<THREE.BufferAttribute, Uint32Array>()
   private fullIndex: THREE.BufferAttribute | null = null
 
+  private readonly referenceOverlay = new ReferenceRegionOverlay()
+  private referenceRegions: readonly ReferenceRegion[] = []
+  private selectedReferenceRegions: readonly number[] = []
+
+  setReferenceRegions(regions: readonly ReferenceRegion[], selected: readonly number[]): void {
+    if (this.referenceRegions === regions && this.selectedReferenceRegions === selected) return
+    this.referenceRegions = regions
+    this.selectedReferenceRegions = selected
+    this.drawReferenceRegions()
+  }
+
+  private referenceClip: THREE.Plane[] | null = null
+
+  private drawReferenceRegions(): void {
+    const source = this.mesh && !this.editedShown && this.referenceRegions.length ? this.scanFileTriangles() : null
+    if (source && this.mesh) {
+      this.referenceOverlay.draw(this.mesh, source, this.referenceRegions, this.selectedReferenceRegions, this.hiddenTriangleMask(), this.referenceClip)
+    } else this.referenceOverlay.clear()
+    this.invalidate()
+  }
+
+  /** Picks and marking use the BVH's drawn order. Regions persist source face IDs. */
+  referenceFaceId(rendered: number): number | null {
+    const index = this.mesh?.geometry.getIndex()
+    const source = this.scanFileTriangles()
+    if (!index || !source || this.editedShown || rendered < 0 || rendered * 3 + 2 >= index.count) return null
+    const a = index.getX(rendered * 3), b = index.getX(rendered * 3 + 1), c = index.getX(rendered * 3 + 2)
+    for (let at = 0; at < source.length; at += 3) {
+      if (source[at] === a && source[at + 1] === b && source[at + 2] === c) return at / 3
+    }
+    return null
+  }
+
+  referenceCut(start: PickHit, end: PickHit): RegionCut | null {
+    const first = new THREE.Vector3(...start.point)
+    const across = new THREE.Vector3(...end.point).sub(first)
+    this.partGroup.updateWorldMatrix(true, false)
+    const view = this.camera.getWorldDirection(new THREE.Vector3()).transformDirection(this.partGroup.matrixWorld.clone().invert())
+    const normal = across.cross(view)
+    if (normal.length() < this.modelRadius * 1e-5) return null
+    return { point: start.point, normal: normal.normalize().toArray() }
+  }
+
+  markedReferenceFaces(): Uint32Array {
+    const source = this.scanFileTriangles()
+    const index = this.mesh?.geometry.getIndex()
+    if (!source || !index || this.editedShown || this.paintedVertices().length === 0) return new Uint32Array(0)
+    const wand = this.marking.selectedWandFaces(index)
+    const marked: number[] = []
+    for (let at = 0; at < index.count; at += 3) {
+      const a = index.getX(at), b = index.getX(at + 1), c = index.getX(at + 2)
+      const selected = wand ? wand[at / 3] !== 0 : this.regions.isMarked(this.graphVertex(a)) && this.regions.isMarked(this.graphVertex(b)) && this.regions.isMarked(this.graphVertex(c))
+      if (selected) marked.push(a, b, c)
+    }
+    const unselected = hiddenMaskOf(source, marked)
+    const out = new Uint32Array(marked.length / 3)
+    let count = 0
+    for (let face = 0; face < unselected.length; face++) if (!unselected[face]) out[count++] = face
+    return out.subarray(0, count)
+  }
+
+
   /** Hide the selected triangles ('selected'), or everything but them
    *  ('unselected', Isolate). A triangle counts as selected when all three
    *  corners are. Returns how many triangles are now hidden; 0 when nothing
@@ -2376,7 +2443,7 @@ export class SceneManager {
     geometry.setIndex(new THREE.BufferAttribute(Uint32Array.from(kept), 1))
     geometry.disposeBoundsTree?.()
     geometry.computeBoundsTree()
-    this.invalidate()
+    this.drawReferenceRegions()
     const hidden = (this.fullIndex.count - kept.length) / 3
     this.onHiddenChange?.(hidden)
     return hidden
@@ -2398,7 +2465,7 @@ export class SceneManager {
     geometry.setIndex(new THREE.BufferAttribute(Uint32Array.from(kept), 1))
     geometry.disposeBoundsTree?.()
     geometry.computeBoundsTree()
-    this.invalidate()
+    this.drawReferenceRegions()
     const hidden = (this.fullIndex.count - kept.length) / 3
     this.onHiddenChange?.(hidden)
     return hidden
@@ -2443,7 +2510,7 @@ export class SceneManager {
     geometry.setIndex(new THREE.BufferAttribute(kept, 1))
     geometry.disposeBoundsTree?.()
     geometry.computeBoundsTree()
-    this.invalidate()
+    this.drawReferenceRegions()
     const hidden = (file.length - kept.length) / 3
     this.onHiddenChange?.(hidden)
     return hidden
@@ -2465,7 +2532,7 @@ export class SceneManager {
     this.fullIndex = null
     geometry.disposeBoundsTree?.()
     geometry.computeBoundsTree()
-    this.invalidate()
+    this.drawReferenceRegions()
     this.onHiddenChange?.(0)
   }
 
@@ -3095,6 +3162,7 @@ export class SceneManager {
     }
     // So does whatever the layers keep in the scan's frame.
     for (const layer of this.layers) layer.partMoved?.(m)
+    this.drawReferenceRegions()
     // Keep framing the part broadside: its long axis moved with it.
     this.scanAxis = rotatedDirection(m, this.scanAxis)
     this.frameCamera(geometry.boundingBox!, this.scanAxis)
@@ -3432,6 +3500,7 @@ export class SceneManager {
     this.paintAttr.needsUpdate = true
     this.other = waiting
     this.editedShown = !this.editedShown
+    this.drawReferenceRegions()
     // The slice's cap is cut from the geometry on screen.
     this.applySlice()
     this.hoverDirty = true
@@ -3472,6 +3541,7 @@ export class SceneManager {
     if (!this.mesh) return
     // A copy of the scan that went is not a copy of this one.
     this.setEditedMesh(null)
+    this.referenceOverlay.clear()
     const geometry = this.mesh.geometry as THREE.BufferGeometry
     this.marking.meshDisposed()
     // Keyed by vertex number, like the colouring: whoever moves this scan
@@ -3839,6 +3909,7 @@ export class SceneManager {
   }
 
   private disposeMesh(): void {
+    this.referenceOverlay.clear()
     if (this.cloudPoints) {
       this.cloudPoints.removeFromParent()
       this.cloudPoints.geometry.dispose()
@@ -3888,6 +3959,7 @@ export class SceneManager {
     this.gizmo.dispose()
     this.disposeNominal()
     this.disposeMesh()
+    this.referenceOverlay.dispose()
     this.viewport.dispose()
   }
 

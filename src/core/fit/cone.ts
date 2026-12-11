@@ -209,7 +209,7 @@ export function fitConeOnAxis(
  *  direction is perturbed by two angles in that same plane, exactly as for
  *  the cylinder, so the parametrisation never leaves the unit sphere and the
  *  slide-along-the-axis degeneracy is simply not present. */
-function refineConeGeometric(
+export function refineConeGeometric(
   positions: Float32Array,
   idx: ArrayLike<number>,
   init: Cone,

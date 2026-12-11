@@ -34,6 +34,7 @@ import {
   type ThicknessPart,
 } from '../core/project/manifest'
 import type { ArchiveMember } from '../core/project/archive'
+import { packRegions, unpackRegions } from '../core/project/referenceRegions'
 import { DEFAULT_MAP_FACING_DEG } from '../core/deviation/deviation'
 
 /** The original bytes of every model the session holds, kept from the moment
@@ -83,6 +84,7 @@ export function sessionIsDirty(): boolean {
     s.elements.length > 0 ||
     s.dimensions.length > 0 ||
     s.sections.length > 0 ||
+    s.referenceRegions.length > 0 ||
     sheetHasWork(f) ||
     Object.values(f.sheets).some(sheetHasWork) ||
     projectSections().some((p) => p.holdsWork?.())
@@ -102,6 +104,7 @@ export function sessionHolds(): Record<string, number> {
   add('elements', s.elements.length)
   add('dimensions', s.dimensions.length)
   add('sections', s.sections.length)
+  add('referenceRegions', s.referenceRegions.length)
   // The 2D sheets, the one in hand and those put aside, as one count.
   for (const sheet of [f, ...Object.values(f.sheets)]) {
     add('sheetItems', sheet.elements.length + sheet.dimensions.length + sheet.counts.length + sheet.notes.length)
@@ -258,7 +261,10 @@ function coreProject(
       members.push({ name: extra, bytes: c.bytes })
       return { fileName: c.name, member: extra }
     })
+    const regions = s.referenceRegions.length ? packRegions(s.referenceRegions, s.triangleCount) : null
+    if (regions) members.push(regions.member)
     scan = {
+      ...(regions ? { referenceRegions: regions.part } : {}),
       fileName: s.fileName,
       member,
       ...(companions.length > 0 ? { companions } : {}),
@@ -416,8 +422,8 @@ function scanPartState(p: DatumPart): Partial<ReturnType<typeof useStore.getStat
   }
 }
 
-export function applyScanPart(p: ScanPart): void {
-  useStore.setState(scanPartState(p))
+export function applyScanPart(p: ScanPart, members: ReadonlyMap<string, Uint8Array> = new Map()): void {
+  useStore.setState({ ...scanPartState(p), referenceRegions: unpackRegions(p.referenceRegions, members) })
 }
 
 function deviationPartState(p: DeviationPart): Partial<ReturnType<typeof useDeviation.getState>> {
@@ -565,6 +571,7 @@ export function prepareProjectState(m: ProjectManifest, members: ReadonlyMap<str
     if (arrays.some((a) => !Array.isArray(a))) throw new Error(`Malformed project: ${name} entries.`)
   }
   const scan = datums ? scanPartState(datums) : null
+  const referenceRegions = unpackRegions(m.scan?.referenceRegions, members)
   const deviation = deviationPartState(m.deviation)
   const thickness = thicknessPartState(m.thickness)
   const flat = flatPartState(m.flat, scan?.sections ?? [])
@@ -574,7 +581,7 @@ export function prepareProjectState(m: ProjectManifest, members: ReadonlyMap<str
   const projectName = typeof m.name === 'string' && m.name.trim() !== '' ? m.name.trim() : null
   return () => {
     // The scan's colour is the project's: one without a scan part has none.
-    useStore.setState({ projectName, scanTint: null })
+    useStore.setState({ projectName, scanTint: null, referenceRegions })
     if (scan) useStore.setState(scan)
     useDeviation.setState(deviation)
     useThickness.setState(thickness)

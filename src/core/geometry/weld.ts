@@ -63,6 +63,43 @@ function hash3(a: number, b: number, c: number): number {
   return h >>> 0
 }
 
+/** A shared ID for vertices with identical float coordinates — −0 read
+ *  as 0 — through an open-addressing table, as weldTriangleSoup does. */
+export function weldIds(positions: Float32Array): { id: Int32Array; count: number } {
+  const n = Math.floor(positions.length / 3)
+  const bits = new Uint32Array(positions.buffer, positions.byteOffset, n * 3)
+  const bit = (i: number) => (bits[i] === 0x80000000 ? 0 : bits[i])
+  let cap = 16
+  while (cap < n * 2) cap <<= 1
+  const mask = cap - 1
+  const table = new Int32Array(cap).fill(-1)
+  const first = new Int32Array(n)
+  const id = new Int32Array(n)
+  let count = 0
+  for (let v = 0; v < n; v++) {
+    const bx = bit(3 * v)
+    const by = bit(3 * v + 1)
+    const bz = bit(3 * v + 2)
+    let h = hash3(bx, by, bz) & mask
+    for (;;) {
+      const slot = table[h]
+      if (slot === -1) {
+        table[h] = count
+        first[count] = v
+        id[v] = count++
+        break
+      }
+      const w = first[slot]
+      if (bit(3 * w) === bx && bit(3 * w + 1) === by && bit(3 * w + 2) === bz) {
+        id[v] = slot
+        break
+      }
+      h = (h + 1) & mask
+    }
+  }
+  return { id, count }
+}
+
 /** Drop triangles that reference the same vertex twice (zero-area after welding). */
 export function filterDegenerateTriangles(indices: Uint32Array): Uint32Array {
   let write = 0

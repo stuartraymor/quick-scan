@@ -24,6 +24,7 @@ import type { AxialWindow, ElementKind, FitOutput, FitSettings, TextureNote, Vec
 import type { ObjCompanions } from './parsers/objTexture'
 import type { FitGuide } from './fit/guide'
 import type { PlaneRegionReport, Segmentation, SegmentOptions } from './fit/segment'
+import type { RegionCut, RegionOptions, RegionPatch } from './referenceRegions'
 import type { RayGrid } from './geometry/scanQa'
 import type { WorkerRequest, WorkerResponse } from './workerProtocol'
 
@@ -486,6 +487,12 @@ export class MeshWorkerClient {
   async segment(options: SegmentOptions): Promise<Segmentation> {
     const requestId = this.nextId++
     return (await this.request<Extract<WorkerResponse, { type: 'segment-ok' }>>({ type: 'segment', requestId, options })).result
+  }
+
+  async referenceRegions(mode: 'classify' | 'segment', options: RegionOptions, scopes?: Uint32Array[], cut?: RegionCut): Promise<RegionPatch[][]> {
+    const requestId = this.nextId++
+    const response = await this.request<Extract<WorkerResponse, { type: 'reference-regions-ok' }>>({ type: 'reference-regions', requestId, mode, options, scopes, cut })
+    return response.result
   }
 
   /** A place on the scan named without a click: the vertex asked for, or

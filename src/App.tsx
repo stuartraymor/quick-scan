@@ -63,6 +63,8 @@ import { DesktopRibbon } from './ui/DesktopRibbon'
 import { ObjectExplorer } from './ui/ObjectExplorer'
 import { explorerConfirms, useExplorer } from './state/explorerStore'
 import { ToolInspector } from './ui/ToolInspector'
+import { ReferenceRegionPanel } from './ui/ReferenceRegionPanel'
+import { useReferenceRegions } from './app/useReferenceRegions'
 import { RecoveryBar } from './ui/RecoveryBar'
 import { ModelRolledBar } from './ui/ModelRolledBar'
 import { AgentDataWarning } from './ui/AgentDataWarning'
@@ -179,6 +181,12 @@ export default function App() {
     findSymmetry: handleFindSymmetry,
     symmetryPreview,
   } = session.measure
+  const regionDrafting = useStore(s => Boolean(s.draft || s.dimDraft || s.alignDraft || s.sectionDraft))
+  const regionPicker = useDeviation(s => s.picking)
+  const regionAlign = useInteractiveAlign(s => s.open)
+  const regionRollback = useDocumentOrder(s => s.rollbackAt !== null)
+  const regionSections = useShell(s => s.multipleSectionsOpen)
+  const region = useReferenceRegions({ clientRef, sceneRef, clearPaint, blocked: regionDrafting || regionPicker || regionAlign || regionRollback || regionSections })
   const { commitScan, openScan: openFile } = session.scan
   // In development the viewport, the worker and the Measure store are
   // reachable from the console and the browser checks — nothing in a
@@ -819,6 +827,7 @@ export default function App() {
     // An agent's command has the panel's box open: a click now would land in
     // it. The person watches until it is done.
     if (commandRunning()) return
+    if (region.active) { region.pickFace(hit); return }
     const store = useStore.getState()
     // On either map a click pins the reading under it; alignment points are
     // picked in the split view, which has its own scenes.
@@ -2078,6 +2087,7 @@ export default function App() {
       />
       {readout && <ExplorerProperties heading={readout.label} title={readout.subject} rows={[[readout.label, readout.value]]} onClose={() => setReadout(null)} />}
       <DesktopRibbon
+        onRegionTool={region.open}
         scanKey={active?.scanKey}
         onExample={id => void openExample(id)}
         exampleBusy={exampleBusy}
@@ -2125,6 +2135,10 @@ export default function App() {
       <ExtractPrimitives onType={(k) => void handleExtractType(k)} preview={extractPreview} onCreate={createExtracted} onClearPreview={clearExtractedPreview} onClose={closeExtract} onClear={clearPaint} fitting={extractFitting} onHide={() => handleHideTriangles('selected')} onIsolate={() => handleHideTriangles('unselected')} onShowAll={handleShowHidden} onAnalyse={applyExtractAnalysis} onAnalysisOff={clearExtractAnalysis} />
       <div className="mid desktop-mid">
         <ObjectExplorer
+          regionActions={{ ...region, onGroup: () => {
+            useShell.getState().setRibbonTab('region', 'elements')
+            region.open('group')
+          } }}
           pluginObjects={runtimes.map((runtime, index) => <Fragment key={index}>{runtime.explorerObjects}</Fragment>)}
           pluginHistoryEntries={runtimes.flatMap(runtime => [...(runtime.explorerHistoryEntries ?? [])])}
           pluginCoreItems={key => runtimes.flatMap(runtime => [...(runtime.explorerCoreItems?.(key) ?? [])])}
@@ -2147,7 +2161,10 @@ export default function App() {
             properties: scanProperties,
           }}
         />
-        <ToolInspector suspended={picking} context={active?.toolContext} onScanStep={handlePrepareStep} scanFooter={<PrepareScanWizard onStep={handlePrepareStep} commitBlocked={active?.panelCommitBlocked} />}>
+        <ToolInspector regionCommand={region.active && region.tool ? {
+          title: ({ select: 'Reference Regions', auto: 'Auto Region', group: 'Group', split: 'Split', insert: 'Insert' })[region.tool],
+          body: <ReferenceRegionPanel region={region} selection={{ onClear: region.clear, onHide: () => handleHideTriangles('selected'), onIsolate: () => handleHideTriangles('unselected'), onShowAll: handleShowHidden }} />,
+        } : undefined} suspended={picking} context={active?.toolContext} onScanStep={handlePrepareStep} scanFooter={<PrepareScanWizard onStep={handlePrepareStep} commitBlocked={active?.panelCommitBlocked} />}>
         {onDeviation ? (
           <DeviationPanel
             onOpenScan={(f) => void openFile(f)}
@@ -2460,8 +2477,8 @@ export default function App() {
                 : 'UNCALIBRATED — the file declares no scale, so sizes are pixels. Calibrate against a known length in the panel.'}
             </div>
           )}
-          {!interactiveAlignOpen && stageHint && workspace === 'elements' && <div className="hintchip">{stageHint}</div>}
-          {!interactiveAlignOpen && !stageHint && workspace === 'elements' && fileName && hintText && (
+          {!region.active && !interactiveAlignOpen && stageHint && workspace === 'elements' && <div className="hintchip">{stageHint}</div>}
+          {!region.active && !interactiveAlignOpen && !stageHint && workspace === 'elements' && fileName && hintText && (
             <div className="hintchip" data-test="hint-chip">
               {hintText}
             </div>

@@ -40,6 +40,7 @@ import { meshCentroid } from './geometry/centroid'
 import { trianglesWithin } from './geometry/region'
 import { floodByNormal } from './fit/regionGrow'
 import { planeRegionReport, segmentPlanes } from './fit/segment'
+import { RegionClassifier } from './referenceRegions'
 import { meanCurvature } from './geometry/curvature'
 import { scanSpot } from './geometry/nearest'
 import { boundsOf } from './geometry/bounds'
@@ -71,6 +72,7 @@ let nominal: NominalSurface | null = null
  *  use — most sessions never ask for it — and dropped whenever the scan's
  *  vertices change under it. */
 let scanSolid: MeshBVH | null = null
+let referenceClassifier: RegionClassifier | null = null
 /** The scan prepared for closest-point queries, for the symmetry search —
  *  the same structure a reference gets. Built on first use, and remembered
  *  with the graph it describes so a new scan or moved vertices drop it. */
@@ -267,6 +269,7 @@ function scanSurfaceOf(g: MeshGraph, progress: (t: string) => void, why: string)
 /** The scan was replaced or taken away: the plugins let go of what they made
  *  of the one before. */
 const scanReplaced = () => {
+  referenceClassifier = null
   for (const p of workerPlugins) p.scanReplaced?.()
 }
 
@@ -498,6 +501,7 @@ function handle(msg: Exclude<WorkerRequest, { type: 'align-abort' }>): void {
     // new frame. Rigid, so the adjacency graph and bbox diagonal still hold.
     rigidApplyToPoints(msg.transform, graph.positions)
     rigidRotateVectors(msg.transform, graph.normals)
+    referenceClassifier = null
     // What the plugins keep in the scan's frame stays in it.
     for (const p of workerPlugins) p.transformed?.(msg.transform)
     // The vertices moved, so the tree built over them no longer describes
@@ -517,6 +521,21 @@ function handle(msg: Exclude<WorkerRequest, { type: 'align-abort' }>): void {
     }
     const vertices = floodByNormal(graph, msg.seed, msg.maxAngleDeg, msg.limit)
     post({ type: 'flood-ok', requestId: msg.requestId, vertices }, [vertices.buffer])
+    return
+  }
+
+  if (msg.type === 'reference-regions') {
+    try {
+      if (!graph) throw new Error('No model loaded.')
+      const classifier = referenceClassifier ??= new RegionClassifier(graph)
+      const cut = msg.cut
+      const result = cut ? (msg.scopes ?? []).map(scope => classifier.splitByLine(scope, cut, msg.options)) : msg.mode === 'segment'
+        ? (msg.scopes ?? [undefined]).map(scope => classifier.segment(msg.options, scope))
+        : (msg.scopes ?? []).map(scope => [classifier.classify(scope, msg.options)])
+      post({ type: 'reference-regions-ok', requestId: msg.requestId, result }, result.flat().map(region => region.faces.buffer))
+    } catch (e) {
+      post({ type: 'error', requestId: msg.requestId, message: errorText(e) })
+    }
     return
   }
 

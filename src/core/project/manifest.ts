@@ -25,6 +25,7 @@ import type { FlatDatum } from '../flat/datum'
 import type { PixelsPerMm } from '../flat/image'
 import type { Vec2 } from '../flat/types'
 import { validateProjectParts } from './validation'
+import type { ReferenceRegionsPart } from './referenceRegions'
 
 export const PROJECT_APP = 'ScanRuler'
 export const PROJECT_SCHEMA = 1
@@ -121,6 +122,7 @@ export function alignFromJson(a: AlignResultJson): AlignResult {
 
 /** The Measure workspace and the scan it shares with the other 3D ones. */
 export interface ScanPart extends DatumPart {
+  referenceRegions?: ReferenceRegionsPart
   fileName: string
   /** Archive member holding the original file bytes. */
   member: string

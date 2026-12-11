@@ -18,14 +18,15 @@ function inspectorBottom(parent: HTMLElement): number {
 }
 
 /** Modeless controls: docking changes CSS, never the editor or viewport tree. */
-export function ToolInspector({ context, children, scanFooter, onScanStep, suspended = false }: { suspended?: boolean; scanFooter?: ReactNode; onScanStep?: (step: number | null) => void; context?: PluginRuntime['toolContext']; children: ReactNode }) {
+export function ToolInspector({ context, children, scanFooter, onScanStep, regionCommand, suspended = false }: { suspended?: boolean; regionCommand?: { title: string; body: ReactNode }; scanFooter?: ReactNode; onScanStep?: (step: number | null) => void; context?: PluginRuntime['toolContext']; children: ReactNode }) {
   const modelRolled = useDocumentOrder(s => s.rollbackAt !== null)
   const open = useShell(s => s.inspectorOpen)
   const mode = useShell(s => s.inspectorMode)
   const workspace = useShell(s => s.workspace)
   // A command takes over this modeless container; docking remains an extra
   // QuickScan option, while the reference normally uses floating dialogs.
-  const docked = useShell(s => s.extractOpen)
+  const extracting = useShell(s => s.extractOpen)
+  const docked = extracting || Boolean(regionCommand)
   const draft = useStore(s => s.draft)
   const section = useStore(s => s.sectionDraft)
   const align = useStore(s => s.alignDraft)
@@ -42,8 +43,8 @@ export function ToolInspector({ context, children, scanFooter, onScanStep, suspe
   const file = useStore(s => s.fileName)
   const scanPanel = edit || step !== null
   const detailTitle = edit && context?.active ? context.title : null
-  const title = detailTitle || (edit ? `Edit '${file ?? ''}'` : step === 1 ? 'Symmetry Plane' : step === 3 ? 'Align by Coordinate System' : docked ? 'Extract primitives' : context?.title || coreTitle || ({ elements: 'Primitives & measurement', deviation: 'Compare', thickness: 'Wall thickness', flat: '2D Measure', reverse: 'CAD tools', mesh: 'Edit scan' } as Record<string, string>)[workspace] || 'Tool properties')
-  const activity = context?.key || coreTitle || ''
+  const title = detailTitle || (edit ? `Edit '${file ?? ''}'` : step === 1 ? 'Symmetry Plane' : step === 3 ? 'Align by Coordinate System' : extracting ? 'Extract primitives' : regionCommand?.title || context?.title || coreTitle || ({ elements: 'Primitives & measurement', deviation: 'Compare', thickness: 'Wall thickness', flat: '2D Measure', reverse: 'CAD tools', mesh: 'Edit scan' } as Record<string, string>)[workspace] || 'Tool properties')
+  const activity = regionCommand?.title || context?.key || coreTitle || ''
   const active = Boolean(context?.active || coreTitle)
   const node = useRef<HTMLElement>(null)
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null)
@@ -76,7 +77,7 @@ export function ToolInspector({ context, children, scanFooter, onScanStep, suspe
 
   return <>
     {!open && !suspended && <button className="inspector-reopen" data-test="show-tool-inspector" onClick={() => useShell.getState().setInspectorOpen(true)} title={`Show ${title}`}><Icon name="settings" size={16}/><span>{title}</span></button>}
-    <section ref={node} className="tool-inspector" hidden={!open || suspended} data-scan-panel={scanPanel ? step ?? 'edit' : undefined} data-mode={mode} data-command={docked ? 'extract' : active ? 'active' : 'dashboard'} data-test="tool-inspector" aria-label={title}
+    <section ref={node} className="tool-inspector" hidden={!open || suspended} data-scan-panel={scanPanel ? step ?? 'edit' : undefined} data-mode={mode} data-command={extracting ? 'extract' : regionCommand ? 'region' : active ? 'active' : 'dashboard'} data-test="tool-inspector" aria-label={title}
       style={mode === 'floating' && position ? { left: position.x, top: position.y } : undefined}>
       <div className="inspector-titlebar" data-test="inspector-drag-handle"
         onPointerDown={event => {
@@ -104,7 +105,7 @@ export function ToolInspector({ context, children, scanFooter, onScanStep, suspe
           }
         }}>×</button>
       </div>
-      <div id="inspector-command-slot" className="inspector-command-slot" data-test="inspector-command-slot" hidden={!docked} />
+      <div id="inspector-command-slot" className="inspector-command-slot" data-test="inspector-command-slot" hidden={!docked}>{regionCommand?.body}</div>
       <div className="inspector-body" hidden={docked}>{modelRolled && <p className="empty" data-test="model-history-edit-lock">Restore End of Model in History before creating or editing geometry. <button type="button" data-test="model-history-to-end" onClick={() => documentHistoryToEnd()}>To End of Model</button></p>}<div className="inspector-model-controls" style={{ display: 'contents' }} inert={modelRolled || undefined} aria-disabled={modelRolled || undefined}>{children}</div></div>
       {scanPanel && scanFooter}
     </section>

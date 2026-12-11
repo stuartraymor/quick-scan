@@ -18,6 +18,7 @@ export const CORE_WORKSPACES: readonly CoreWorkspace[] = ['elements', 'deviation
 /** A core workspace, or one a plugin adds under its own id — see
  *  plugins/api.ts. */
 export type Workspace = CoreWorkspace | (string & {})
+export type RegionTool = 'select' | 'auto' | 'group' | 'split' | 'insert'
 
 /** The workspaces the Analysis ribbon tab opens: see setRibbonTab. */
 const ANALYSIS_WORKSPACES: readonly Workspace[] = ['deviation', 'thickness', 'flat']
@@ -35,6 +36,8 @@ interface ShellState {
   setExportModelOpen: (open: boolean) => void
   /** The Extract primitives dialog (ui/ExtractPrimitives) is open. */
   extractOpen: boolean
+  regionTool: RegionTool | null
+  setRegionTool: (tool: RegionTool | null) => void
   /** What is selected in the Objects tree and by a box drawn on the stage:
    *  'scan', 'element:<id>', 'section:<id>'. */
   selection: string[]
@@ -78,6 +81,8 @@ export const useShell = create<ShellState>()((set) => ({
   exportModelOpen: false,
   setExportModelOpen: (exportModelOpen) => set({ exportModelOpen }),
   extractOpen: false,
+  regionTool: null,
+  setRegionTool: (regionTool) => set({ regionTool, ...(regionTool ? { inspectorOpen: true } : {}) }),
   selection: [],
   multipleSectionsOpen: false,
   setMultipleSectionsOpen: (multipleSectionsOpen) => set({ multipleSectionsOpen }),
@@ -86,18 +91,18 @@ export const useShell = create<ShellState>()((set) => ({
   gripPointOf: null,
   setSelection: (selection) => set({ selection }),
   editScanOpen: false,
-  openEditScan: (prepare = false) => set({ workspace: 'mesh', inspectorOpen: true, editScanOpen: true, extractOpen: false, prepareStep: prepare ? 0 : null }),
+  openEditScan: (prepare = false) => set({ workspace: 'mesh', inspectorOpen: true, editScanOpen: true, extractOpen: false, regionTool: null, prepareStep: prepare ? 0 : null }),
   prepareStep: null,
   setPrepareStep: (prepareStep) => set({ prepareStep }),
   hiddenTriangles: 0,
   setHiddenTriangles: (hiddenTriangles) => set({ hiddenTriangles }),
   // The dialog brings the panel; closing it takes the panel away again, as
   // QUICKSURFACE's dialog goes — the stage is left as it was.
-  setExtractOpen: (extractOpen) => set((s) => ({ extractOpen, ...(extractOpen ? { inspectorOpen: true } : s.extractOpen ? { inspectorOpen: false } : {}) })),
+  setExtractOpen: (extractOpen) => set((s) => ({ extractOpen, ...(extractOpen ? { inspectorOpen: true, regionTool: null } : s.extractOpen ? { inspectorOpen: false } : {}) })),
   setAppMenuOpen: (appMenuOpen) => set({ appMenuOpen }),
   inspectorMode: 'floating',
   setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),
-  resetLayout: () => set({ ribbonTab: 'main', workspace: 'elements', inspectorMode: 'floating', inspectorOpen: true, appMenuOpen: false }),
+  resetLayout: () => set({ ribbonTab: 'main', workspace: 'elements', inspectorMode: 'floating', inspectorOpen: true, appMenuOpen: false, regionTool: null }),
   setInspectorMode: (inspectorMode) => set({ inspectorMode, inspectorOpen: true }),
   // A tab shows its commands and nothing else, as QUICKSURFACE's do: the tool
   // panel stays as it was until a command opens it.
@@ -107,8 +112,10 @@ export const useShell = create<ShellState>()((set) => ({
   // its ribbon tabs; the tab's Compare key is the way to the deviation map.
   setRibbonTab: (ribbonTab, workspace) => set((s) => ({
     ribbonTab,
+    regionTool: ribbonTab === 'region' ? s.regionTool ?? 'select' : null,
+    ...(ribbonTab === 'region' ? { inspectorOpen: true } : {}),
     ...(workspace && !(ANALYSIS_WORKSPACES.includes(workspace) && ANALYSIS_WORKSPACES.includes(s.workspace)) ? { workspace } : {}),
   })),
   // Starting a command keeps the ribbon tab it was started from, as in QUICKSURFACE.
-  setWorkspace: (workspace) => set({ workspace, inspectorOpen: true, editScanOpen: false, prepareStep: null }),
+  setWorkspace: (workspace) => set({ workspace, inspectorOpen: true, editScanOpen: false, prepareStep: null, ...(workspace !== 'elements' ? { regionTool: null } : {}) }),
 }))

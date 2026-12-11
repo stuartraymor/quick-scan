@@ -98,6 +98,7 @@ export function scanSwap({
       scanColors: Boolean(mesh.colors),
       vertexCount: mesh.vertexCount,
       triangleCount: mesh.triangleCount,
+      referenceRegions: [],
       modelBounds: scene?.scanBounds?.() ?? bounds,
       modelSize: scene?.modelSize() ?? bounds!.radius,
       modelCenter: scene?.modelCenter() ?? bounds!.center,

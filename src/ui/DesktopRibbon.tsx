@@ -5,7 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { draftHolds, useStore } from '../state/store'
 import { useDocumentOrder } from '../state/documentOrderStore'
 import { useNavigationView } from '../state/navigationViewStore'
-import { useShell } from '../state/shellStore'
+import { useShell, type RegionTool } from '../state/shellStore'
 import { usePrefs } from '../state/prefsStore'
 import { useDeviation } from '../state/deviationStore'
 import { useMark } from '../state/markStore'
@@ -35,6 +35,7 @@ import type { StandardView } from '../viewer/orthoViewport'
 
 type Props = {
   onFit: (kind: ElementKind) => void
+  onRegionTool?: (tool: RegionTool) => void
   /** A single section — a cut or a shadow, kept for the 2D sheet, DXF and
    *  STEP: the Analysis tab's Section key (Inspection group). The view bar's Section key is the
    *  look-inside view, and Multiple sections has its own dialog. */
@@ -90,12 +91,13 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Familiar command positions, backed by the existing session and plugin verbs. */
-export function DesktopRibbon({ scanKey, onFit, onSection, onAlign, onAutoAlign, onFineAlign, onPointAlign, onResetAlignment, onRestoreDraft, canRegister, registrationOpen, onExport, onExportVisible, onExportElements, onExportCloud, onOpen, onExample, exampleBusy = false, onSave, onSaveAs, onDeselect, onSnapshot, onSurfaceArea, onVolume, onHideSelected, onIsolate, onShowHidden, onInvertHidden, onAutoColorize, onDefaultColor, onView, onFitView, currentPlane, savable, cadActions, measureReady = false }: Props) {
+export function DesktopRibbon({ scanKey, onFit, onRegionTool, onSection, onAlign, onAutoAlign, onFineAlign, onPointAlign, onResetAlignment, onRestoreDraft, canRegister, registrationOpen, onExport, onExportVisible, onExportElements, onExportCloud, onOpen, onExample, exampleBusy = false, onSave, onSaveAs, onDeselect, onSnapshot, onSurfaceArea, onVolume, onHideSelected, onIsolate, onShowHidden, onInvertHidden, onAutoColorize, onDefaultColor, onView, onFitView, currentPlane, savable, cadActions, measureReady = false }: Props) {
   const file = useStore(s => s.fileName)
   const busy = useStore(s => s.busy)
   const interactive = useInteractiveAlign(s => s.open)
   const drafting = useStore(s => Boolean(s.draft || s.sectionDraft || s.alignDraft || s.dimDraft)) || interactive
   const tab = useShell(s => s.ribbonTab)
+  const extractOpen = useShell(s => s.extractOpen)
   const coordinates = useNavigationView(s => s.coordinates)
   const picking = useDeviation(s => s.picking)
   const wireframe = useStore(s => s.wireframe)
@@ -639,6 +641,12 @@ export function DesktopRibbon({ scanKey, onFit, onSection, onAlign, onAutoAlign,
           </div>
         </Group>
       </>
+      : tab === 'region' ? <>{fileGroup}<Group label="Reference Regions">
+        {tool('Auto Region', 'scan', () => { dropEmptyBox(); onRegionTool?.('auto') }, holdsWork || !file || cloud || extractOpen, 'Find and classify regions across the scan')}
+        {tool('Group', 'pattern', () => { dropEmptyBox(); onRegionTool?.('group') }, holdsWork || !file || cloud || extractOpen, 'Combine selected regions')}
+        {tool('Split', 'splitView', () => { dropEmptyBox(); onRegionTool?.('split') }, holdsWork || !file || cloud || extractOpen, 'Split regions by geometry, picked line, or selection')}
+        {tool('Insert', 'select', () => { dropEmptyBox(); onRegionTool?.('insert') }, holdsWork || !file || cloud || extractOpen, 'Create a region from selected triangles')}
+      </Group></>
       : tab === 'freeform' ? freeformTab
       : tab === 'surfacing' ? surfacingTab
       : tab === 'cad' ? cadTab

@@ -188,7 +188,9 @@ export function useGlobalShortcuts({
       if (useDocumentOrder.getState().rollbackAt !== null) return
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'q') {
         e.preventDefault()
-        deselectAll()
+        const regions = document.querySelector<HTMLButtonElement>('[data-test="region-deselect"]:enabled')
+        if (regions) regions.click()
+        else deselectAll()
         return
       }
       // The arrow keys step through what lies under the cursor in the 3D
@@ -245,6 +247,14 @@ export function useGlobalShortcuts({
         return
       }
       const store = useStore.getState()
+      if (e.key === 'Escape' && useShell.getState().regionTool && document.querySelector('[data-test="region-panel"]')) {
+        e.preventDefault()
+        const line = document.querySelector<HTMLButtonElement>('[data-test="region-split-line"][aria-pressed="true"]')
+        if (line) line.click()
+        else if (useMark.getState().gesture !== null) useMark.getState().setGesture(null)
+        else document.querySelector<HTMLButtonElement>('[data-test="region-close"]')?.click()
+        return
+      }
       if (useShell.getState().extractOpen) {
         if (e.key === 'Enter') { e.preventDefault(); extractConfirm()?.click() }
         else if (e.key === 'Escape') {

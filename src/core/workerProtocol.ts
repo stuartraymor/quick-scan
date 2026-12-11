@@ -21,6 +21,7 @@ import type { SeedPlane, SymmetryAnalysis, SymmetryPlane } from './symmetry'
 import type { AutoAlignResult } from './autoAlign'
 import type { ScanSpot } from './geometry/nearest'
 import type { PlaneRegionReport, Segmentation, SegmentOptions } from './fit/segment'
+import type { RegionCut, RegionOptions, RegionPatch } from './referenceRegions'
 import type { SectionFrame } from './section/frame'
 import type { ShadowShape } from './section/shadow'
 
@@ -175,6 +176,7 @@ export type WorkerRequest =
   | { type: 'plane-region'; requestId: number; vertices: Uint32Array; normal?: Vec3; seed?: number; cylinder?: { center: Vec3; axis: Vec3; radius: number } }
   /** The scan's flat regions, the largest first — see fit/segment. */
   | { type: 'segment'; requestId: number; options: SegmentOptions }
+  | { type: 'reference-regions'; requestId: number; mode: 'classify' | 'segment'; options: RegionOptions; scopes?: Uint32Array[]; cut?: RegionCut }
   /** The scan's mean curvature at every vertex, 1/mm, convex positive, for
    *  colouring the scan by it. See geometry/curvature. */
   | { type: 'curvature'; requestId: number }
@@ -313,6 +315,7 @@ export type WorkerResponse =
   | { type: 'flood-ok'; requestId: number; vertices: Uint32Array }
   | { type: 'plane-region-ok'; requestId: number; result: PlaneRegionReport }
   | { type: 'segment-ok'; requestId: number; result: Segmentation }
+  | { type: 'reference-regions-ok'; requestId: number; result: RegionPatch[][] }
   | { type: 'curvature-ok'; requestId: number; values: Float32Array }
   | { type: 'auto-align-ok'; requestId: number; result: AutoAlignResult }
   | { type: 'nearest-ok'; requestId: number; result: ScanSpot }

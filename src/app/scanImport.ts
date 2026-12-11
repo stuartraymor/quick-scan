@@ -14,6 +14,7 @@ import { useDeviation } from '../state/deviationStore'
 import { clearHistory } from '../state/historyStore'
 import { useManualMove } from '../state/manualMoveStore'
 import { useMark } from '../state/markStore'
+import { useShell } from '../state/shellStore'
 import { useStore } from '../state/store'
 import { useThickness } from '../state/thicknessStore'
 import { meshUnitsFor } from '../state/unitsPromptStore'
@@ -122,6 +123,7 @@ export function scanImport({ clientRef, sceneRef, sources, imports, maps, clearP
     // Nothing is marked on a part that is being replaced, and no gesture should
     // survive the swap.
     useMark.getState().reset()
+    useShell.getState().setHiddenTriangles(0)
     sources.current.scan = prepared?.source ?? null
     store.beginLoad(prepared?.source.name ?? '')
     useStore.setState({ scanColors: Boolean(prepared?.mesh.colors) })

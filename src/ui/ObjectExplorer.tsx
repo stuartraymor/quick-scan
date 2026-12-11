@@ -15,6 +15,7 @@ import { dimHolds, historyAction } from '../state/historyStore'
 import { dimensionTypeInfo, type Dimension } from '../core/dimensions'
 import type { ExplorerCoreItem, ExplorerHistoryEntry } from '../plugins/api'
 import { ExplorerCheckbox, ExplorerGroup } from './ExplorerVisibility'
+import { RegionRows, type RegionTreeActions } from './ReferenceRegionRows'
 import { canDisableAllNext, documentHistoryStep, documentHistoryToEnd, endOfModelAfter, placeEndOfModelAtStart, setDocumentHistoryBoundary, useDocumentOrder } from '../state/documentOrderStore'
 import { panelAllows, panelRefusal, usePanelAccess, type PanelOperation } from '../state/panelAccess'
 import { useUnits } from '../app/useUnits'
@@ -87,9 +88,9 @@ type MenuState =
   | { kind: 'group'; at: ExplorerMenuAt; label: string; group: 'element' | 'section'; ids: number[] }
   | { kind: 'end'; at: ExplorerMenuAt }
 
-export function ObjectExplorer({ pluginObjects, pluginHistoryEntries = [], pluginCoreItems, pluginVisibility = [], coreVisibility, onEditElement, onEditSection, onDeleteElement, onDeleteSection, onPickReference, scanVisibility, scanActions }: { pluginObjects?: ReactNode; pluginHistoryEntries?: readonly ExplorerHistoryEntry[]; pluginCoreItems?: (key: string) => readonly ExplorerCoreItem[]; pluginVisibility?: { values: readonly boolean[]; disabled: boolean; setVisible(on: boolean): void }[]; coreVisibility?: { on: boolean; set(on: boolean): void }; onDeleteElement?: (id: number) => void; onDeleteSection?: (id: number) => void; onEditElement?: (id: number) => void; onEditSection?: (id: number) => void; onPickReference?: (key: string) => boolean; scanVisibility?: { shown: boolean; toggle: () => void; disabled?: boolean;
+export function ObjectExplorer({ pluginObjects, pluginHistoryEntries = [], pluginCoreItems, pluginVisibility = [], coreVisibility, onEditElement, onEditSection, onDeleteElement, onDeleteSection, onPickReference, scanVisibility, scanActions, regionActions }: { pluginObjects?: ReactNode; pluginHistoryEntries?: readonly ExplorerHistoryEntry[]; pluginCoreItems?: (key: string) => readonly ExplorerCoreItem[]; pluginVisibility?: { values: readonly boolean[]; disabled: boolean; setVisible(on: boolean): void }[]; coreVisibility?: { on: boolean; set(on: boolean): void }; onDeleteElement?: (id: number) => void; onDeleteSection?: (id: number) => void; onEditElement?: (id: number) => void; onEditSection?: (id: number) => void; onPickReference?: (key: string) => boolean; scanVisibility?: { shown: boolean; toggle: () => void; disabled?: boolean;
   /** Why the workspace holds the scan's eye — the open tool works on the scan itself — for the box to say. */
-  reason?: string }; scanActions?: ExplorerScanActions } = {}) {
+  reason?: string }; scanActions?: ExplorerScanActions; regionActions?: RegionTreeActions } = {}) {
   const explorer = useRef<HTMLElement>(null)
   const coordinates = useNavigationView(s => s.coordinates)
   const [historyMode, setHistoryMode] = useState<'history' | 'parents'>('history')
@@ -112,6 +113,7 @@ export function ObjectExplorer({ pluginObjects, pluginHistoryEntries = [], plugi
   const count = cloud ? `${vertices.toLocaleString()} points` : `${triangles.toLocaleString()} triangles`
   const elements = useStore(s => s.elements)
   const sections = useStore(s => s.sections)
+  const referenceRegions = useStore(s => s.referenceRegions)
   // Dimensions and GD&T tolerances, listed as QUICKSURFACE lists its objects
   // (1.3.74): before, they were seen only as pins in the view.
   const dimensions = useStore(s => s.dimensions)
@@ -615,6 +617,7 @@ export function ObjectExplorer({ pluginObjects, pluginHistoryEntries = [], plugi
       <ExplorerGroup label={cloud ? "Point Clouds" : "Meshes"} values={fileName ? [scanShown] : []} disabled={scanDisabled} onSet={setScanVisible} testId="explorer-meshes" title={scanWhy}>
         {fileName && scanRow('object')}
       </ExplorerGroup>
+      {fileName && !cloud && <RegionRows regions={referenceRegions} actions={regionActions} locked={rollbackAt !== null || access.structure !== null || displayOff} />}
       {pluginObjects}
       {elementGroups.map(([kind, label]) => { const items = elements.filter(el => el.kind === kind); return <ExplorerGroup key={kind} label={label} values={items.map(el => el.visible && coreMask)} disabled={displayOff} onSet={shown => setCoreVisible('element', items.map(el => el.id), shown)} testId={`explorer-${kind}-group`} onContextMenu={groupMenu(label, 'element', items.map(el => el.id))}>
         {items.map(el => elementRow(el, 'object'))}

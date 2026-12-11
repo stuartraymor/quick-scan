@@ -193,6 +193,9 @@ export function useSceneSync({
   const markBackfaces = useMark((s) => s.backfaces)
   const brushDiameter = useMark((s) => s.diameter)
   const extractBrushPixels = useMark((s) => s.extractBrushPixels)
+  const regionTool = useShell(s => Boolean(s.regionTool && !s.extractOpen && s.workspace === 'elements' && !s.multipleSectionsOpen))
+  const regionDrafting = useStore(s => Boolean(s.draft || s.dimDraft || s.sectionDraft || s.alignDraft) || !s.triangleCount)
+  const regionSession = regionTool && !regionDrafting
   const paintSession = painting && paintWorkspace
   const markSession = marking && markWorkspace
   // A plugin's workspace marks with the same tools, in a colour of its own —
@@ -202,7 +205,7 @@ export function useSceneSync({
   const editRegion = useRef(false)
   const pluginMarkColor = plugin?.marking?.color ?? null
   const pluginGestures = plugin?.marking?.gestures ?? false
-  const selectWandFaces = extractSession || !!plugin?.marking?.selectWandFaces
+  const selectWandFaces = extractSession || regionSession || !!plugin?.marking?.selectWandFaces
   // The third session that marks is the split-screen picker's, and it marks the
   // same mask through a viewport of its own. So the main one stands aside
   // entirely while it is open: disarming here would rub the selection out
@@ -213,9 +216,9 @@ export function useSceneSync({
     const scene = sceneRef.current
     if (!scene || picking) return
     if (editScan && !paintWorkspace) editRegion.current = true
-    else if (!paintWorkspace || paintSession || markSession || extractSession) editRegion.current = false
-    const holdSelection = !paintSession && !markSession && !extractSession && pluginMarkColor === null && (sectionsOpen || editRegion.current)
-    if (!holdSelection && !paintSession && !markSession && !extractSession && pluginMarkColor === null) {
+    else if (!paintWorkspace || paintSession || markSession || extractSession || regionSession) editRegion.current = false
+    const holdSelection = !paintSession && !markSession && !extractSession && !regionSession && pluginMarkColor === null && (sectionsOpen || editRegion.current)
+    if (!holdSelection && !paintSession && !markSession && !extractSession && !regionSession && pluginMarkColor === null) {
       scene.setPaintBrush(null)
       if (useMark.getState().count !== 0) useMark.getState().setCount(0)
       return
@@ -224,7 +227,7 @@ export function useSceneSync({
       segmentSensitivity,
       toggleWand: editScan,
       selectWandFaces,
-      color: scene.isPointCloud() && (editScan || holdSelection) ? '#ed4844' : extractSession || paintSession ? EXTRACT_MARK_COLOR : (pluginMarkColor ?? MARK_COLOR),
+      color: scene.isPointCloud() && (editScan || holdSelection) ? '#ed4844' : extractSession || regionSession || paintSession ? EXTRACT_MARK_COLOR : (pluginMarkColor ?? MARK_COLOR),
       diameter: brushDiameter,
       pixelDiameter: extractSession ? extractBrushPixels : undefined,
       erase: markErase,
@@ -237,6 +240,7 @@ export function useSceneSync({
     paintSession,
     markSession,
     extractSession,
+    regionSession,
     sectionsOpen,
     paintWorkspace,
     pluginMarkColor,
@@ -791,11 +795,11 @@ export function useSceneSync({
   // a click on a plane element drawn over a body took the body's face.
   const coreSetsPicks = coreSetsElementPicks(plugin)
   useEffect(() => {
-    if (coreSetsPicks) sceneRef.current?.setElementPickEnabled(wantsElementPicks)
-  }, [wantsElementPicks, coreSetsPicks])
+    if (coreSetsPicks) sceneRef.current?.setElementPickEnabled(wantsElementPicks && !regionSession)
+  }, [wantsElementPicks, coreSetsPicks, regionSession])
   // A section being made lights the element under the cursor, as it lights
   // the coordinate planes on offer: either is what a click would cut along.
-  const sectionLights = elementsWorkspace && draft === null && !extractSession
+  const sectionLights = elementsWorkspace && draft === null && !extractSession && !regionSession
   useEffect(() => {
     sceneRef.current?.setElementHoverLights(sectionLights)
   }, [sectionLights])

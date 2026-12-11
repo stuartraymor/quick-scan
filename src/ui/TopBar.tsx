@@ -408,6 +408,7 @@ export function TopBar({
           { tab: 'view', label: 'Edit / View', workspace: undefined },
           { tab: 'scan', label: 'Scan Data', workspace: 'mesh' },
           { tab: 'construct', label: 'Construct', workspace: 'elements' },
+          { tab: 'region', label: 'Region', workspace: 'elements' },
           { tab: 'freeform', label: 'Freeform', workspace: 'reverse' },
           { tab: 'surfacing', label: 'Surfacing', workspace: 'reverse' },
           { tab: 'cad', label: 'CAD', workspace: 'reverse' },

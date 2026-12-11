@@ -11,6 +11,7 @@
 import type { Extent } from '../core/geometry/bounds'
 import type { HiddenTrianglesJson } from '../core/hiddenTriangles'
 import { create } from 'zustand'
+import type { ReferenceRegion } from '../core/referenceRegions'
 import { elementKindInfo, elementNameStem } from '../core/elements/kinds'
 import {
   creationMethod,
@@ -134,6 +135,7 @@ interface AppState {
   alignDraft: AlignDraft | null
   /** The scan cut with planes, for the 2D workspace — see Section. */
   sections: Section[]
+  referenceRegions: ReferenceRegion[]
   sectionDraft: SectionDraft | null
   /** Sections are named "Section 1", "Section 2", … on a counter of their own. */
   nextSectionNumber: number
@@ -501,6 +503,7 @@ function freshScanState() {
     alignDraft: null,
     // Sections are cuts through this scan and go with it.
     sections: [],
+    referenceRegions: [],
     sectionDraft: null,
     nextSectionNumber: 1,
     appliedAlignment: null,

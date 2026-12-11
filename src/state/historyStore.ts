@@ -21,7 +21,7 @@ export const pick = <T, K extends keyof T>(state: T, keys: readonly K[]): Pick<T
 
 function captureCore() {
   return {
-    measure: pick(useStore.getState(), ['elements', 'dimensions', 'sections', 'nextId', 'nextNumber', 'nextOfKind', 'nextDimensionId', 'nextOfDimGroup', 'nextSectionNumber', 'appliedAlignment', 'modelCenter', 'modelBounds', 'scanHidden', 'elementsHidden']),
+    measure: pick(useStore.getState(), ['elements', 'dimensions', 'sections', 'referenceRegions', 'nextId', 'nextNumber', 'nextOfKind', 'nextDimensionId', 'nextOfDimGroup', 'nextSectionNumber', 'appliedAlignment', 'modelCenter', 'modelBounds', 'scanHidden', 'elementsHidden']),
     flat: pick(useFlat.getState(), ['subject', 'sheets', 'pxPerMm', 'calSource', 'elements', 'nextId', 'nameCounts', 'dimensions', 'nextDimId', 'dimCounts', 'datum', 'counts', 'nextCountId', 'notes', 'nextNoteId', 'turns', 'mirror', 'splitAxes', 'edgeSensitivity', 'showEdges', 'snapToEdge', 'showGrid']),
     deviation: pick(useDeviation.getState(), ['source', 'align', 'globalAlign', 'pairs', 'localMaxDistance', 'targetId', 'targetSide', 'targetFacingDeg', 'mapFacingDeg', 'targetScope', 'scopeCount', 'showElement', 'range', 'rangeAuto', 'maxDistance', 'maxDistanceAuto', 'bands', 'tolerance', 'showHistogram', 'showNominal', 'showScan', 'showMap', 'mapOn', 'split', 'probes', 'nextProbeId']),
     thickness: pick(useThickness.getState(), ['method', 'maxThickness', 'maxThicknessAuto', 'coneRays', 'coneAngleDeg', 'normalDeviationDeg', 'low', 'high', 'scaleAuto', 'bands', 'limit', 'showHistogram', 'probes', 'nextProbeId']),
@@ -150,7 +150,7 @@ export function clearHistory(): void {
 const sameValue = (a: unknown, b: unknown) => a === b ||
   (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((value, index) => value === b[index]))
 const same = (a: object, b: object) => Object.keys(a).every((k) => sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
-function record(before: HistorySnapshot, after: HistorySnapshot, label: string, workspace: Workspace, generation: number) {
+function record(before: HistorySnapshot, after: HistorySnapshot, label: string, workspace: Workspace, generation: number, actionGroup = group) {
   if (generation !== epoch) return // A source replacement starts another document.
   const keys = Object.keys(before).filter((key) =>
     comparedByIdentity(key) ? before[key] !== after[key] : !same(before[key] as object, after[key] as object))
@@ -158,8 +158,8 @@ function record(before: HistorySnapshot, after: HistorySnapshot, label: string, 
   const previous = pick(before, keys), next = pick(after, keys)
   useHistory.setState((state) => {
     const last = state.past.at(-1)
-    const entry = { before: previous, after: next, label, workspace, group }
-    if (group && !state.future.length && last?.group === group && last.workspace === workspace) {
+    const entry = { before: previous, after: next, label, workspace, group: actionGroup }
+    if (actionGroup && !state.future.length && last?.group === actionGroup && last.workspace === workspace) {
       return { past: [...state.past.slice(0, -1), { ...last, before: { ...previous, ...last.before }, after: { ...last.after, ...next } }], future: [] }
     }
     return { past: [...state.past.slice(-(LIMIT - 1)), entry], future: [] }
@@ -167,12 +167,12 @@ function record(before: HistorySnapshot, after: HistorySnapshot, label: string, 
 }
 
 /** Wrap a user command, including nested store actions, as a single step. */
-export function historyAction<T>(label: string, job: () => T): T {
+export function historyAction<T>(label: string, job: () => T, options?: { independent?: boolean }): T {
   if (depth || paused || useHistory.getState().restoring || useStore.getState().busy || hooks.blocked()) return job()
   const before = captureHistory(), workspace = useShell.getState().workspace, generation = epoch
   depth++
   try { return job() }
-  finally { depth--; record(before, captureHistory(), label, workspace, generation) }
+  finally { depth--; record(before, captureHistory(), label, workspace, generation, options?.independent ? 0 : group) }
 }
 
 /** Async geometry commands must complete before their after-state is recorded. */
