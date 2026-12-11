@@ -31,6 +31,17 @@ const rows = () => page.$$eval(selector('region-tree-row'), els => els.map(row =
 })))
 const waitForRows = count => page.waitForFunction(n => document.querySelectorAll('[data-test="region-tree-row"]').length === n, {}, count)
 const pickRow = kind => page.click(`[data-region-kind="${kind}"] .explorer-item`)
+const regionLayout = () => page.$eval(selector('tool-inspector'), inspector => {
+  const panel = inspector.getBoundingClientRect()
+  const toolbars = [...inspector.querySelectorAll('[data-test="region-panel"] [role="toolbar"]')]
+  return {
+    width: panel.width,
+    fits: panel.right <= window.innerWidth && toolbars.length === 2 && toolbars.every(toolbar => {
+      const buttons = [...toolbar.querySelectorAll('button')].map(button => button.getBoundingClientRect())
+      return buttons.length > 0 && buttons.every(button => button.width >= 32 && button.top === buttons[0].top && button.right <= panel.right)
+    }),
+  }
+})
 const classified = () => page.evaluate(() => {
   const { triangleCount, referenceRegions } = window.__scanruler.measure.getState()
   const ids = referenceRegions.flatMap(r => [...r.faces])
@@ -56,7 +67,18 @@ try {
   await click('ribbon-tab-region')
   const styles = await page.$eval(selector('tool-inspector'), el => [document.documentElement.dataset.theme, getComputedStyle(el).backgroundColor])
   check(styles.join('/') === 'dark/rgb(37, 40, 44)', 'Region shares the dark Extract primitives styling')
+  check((await page.$$('.desktop-ribbon :is([data-test="ribbon-open"], [data-test="ribbon-save"])')).length === 0, 'the Region ribbon leaves out Open and Save')
   check((await page.$$(selector('region-tool-brush'))).length === 1 && (await page.$$(selector('region-tool-wand'))).length === 1, 'Region provides Brush and Magic Wand')
+  const floating = await regionLayout()
+  check(floating.width >= 400 && floating.fits, 'the wider floating Region inspector fits both selection toolbars')
+  await page.screenshot({ path: shotPath('reference-regions-inspector.png') })
+  const viewport = page.viewport()
+  await page.setViewport({ ...viewport, width: 1000, height: 650 })
+  await click('toggle-inspector-dock')
+  const docked = await regionLayout()
+  check(docked.width >= 400 && docked.fits, 'the docked Region inspector fits its selection toolbars at the minimum desktop window size')
+  await click('toggle-inspector-dock')
+  await page.setViewport(viewport)
   await click('ribbon-auto-region')
   await click('region-run-auto')
   await page.waitForFunction(() => {
@@ -176,6 +198,7 @@ try {
   const downloads = mkdtempSync(join(tmpdir(), 'quickscan-regions-'))
   const cdp = await browser.target().createCDPSession()
   await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads })
+  await click('workspace-elements')
   await click('ribbon-save')
   let project
   for (let retry = 0; retry < 100 && !project; retry++) {

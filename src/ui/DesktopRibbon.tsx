@@ -641,12 +641,12 @@ export function DesktopRibbon({ scanKey, onFit, onRegionTool, onSection, onAlign
           </div>
         </Group>
       </>
-      : tab === 'region' ? <>{fileGroup}<Group label="Reference Regions">
+      : tab === 'region' ? <Group label="Reference Regions">
         {tool('Auto Region', 'scan', () => { dropEmptyBox(); onRegionTool?.('auto') }, holdsWork || !file || cloud || extractOpen, 'Find and classify regions across the scan')}
         {tool('Group', 'pattern', () => { dropEmptyBox(); onRegionTool?.('group') }, holdsWork || !file || cloud || extractOpen, 'Combine selected regions')}
         {tool('Split', 'splitView', () => { dropEmptyBox(); onRegionTool?.('split') }, holdsWork || !file || cloud || extractOpen, 'Split regions by geometry, picked line, or selection')}
         {tool('Insert', 'select', () => { dropEmptyBox(); onRegionTool?.('insert') }, holdsWork || !file || cloud || extractOpen, 'Create a region from selected triangles')}
-      </Group></>
+      </Group>
       : tab === 'freeform' ? freeformTab
       : tab === 'surfacing' ? surfacingTab
       : tab === 'cad' ? cadTab

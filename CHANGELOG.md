@@ -1,6 +1,7 @@
 ## Quick Scan 1.4.41
 
 - Add the Region tab with Auto Region, Group, Split and Insert. Use the existing scan selection tools and manage the results in Reference Regions.
+- Widen the Region inspector to fit its selection icons and dedicate the Region ribbon to region commands.
 - Classify surfaces and label Arc, Curve and Freeform. Split by geometry, a two-point viewport line or a painted selection and reclassify the resulting regions.
 
 ## Quick Scan 1.4.40
